@@ -145,10 +145,18 @@ The Makefile assumes vbcc is installed at `/opt/vbcc` and uses the `+aos68k` con
 make
 ```
 
-For a clean release/debug rebuild:
+For a clean rebuild of the handler and Amiga-side tools:
 
 ```sh
-make clean all && make debug
+make clean all
+```
+
+`make debug` performs a safe clean rebuild of the same handler/tools without enabling handler-side DOS file logging. Do not enable DOS-file logging for normal Workbench testing: writing `SYS:fatso.log` from inside packet handling can reenter DOS and make Workbench rename/delete paths crash.
+
+There is an explicit unsafe diagnostic target for narrow CLI/emulator experiments only:
+
+```sh
+make unsafe-log
 ```
 
 You may need environment variables expected by `vbcc/config/aos68k`, for example:
@@ -215,7 +223,7 @@ fatso-dostest persist-create
 fatso-dostest persist-check
 ```
 
-On AmigaOS versions where `dos.library` computes `SameLock()` internally, `fatso-dostest` may print warnings if public `SameLock()` returns `LOCK_SAME_VOLUME` while direct `ACTION_SAME_LOCK` returns `LOCK_SAME`. That is treated as a compatibility quirk rather than a handler failure.
+`fatso` replies to `ACTION_SAME_LOCK` using the compatibility values needed for public `SameLock()` to match the documented `LOCK_SAME` / `LOCK_SAME_VOLUME` behavior on the tested AmigaOS 2.x Workbench path.
 
 ## Manual Workbench checklist
 

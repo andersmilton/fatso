@@ -841,6 +841,91 @@ static void test_compat_packets(void) {
   report(DeleteFile((STRPTR)path) != 0, "delete compat test file");
 }
 
+static void test_workbench_rename_stress(void) {
+  char dir_a[BUF_SIZE];
+  char dir_b[BUF_SIZE];
+  char info_a[BUF_SIZE];
+  char info_b[BUF_SIZE];
+  const char *name_a = "wb-rename-a";
+  const char *name_b = "wb-rename-b";
+  const char *info_name_a = "wb-rename-a.info";
+  const char *info_name_b = "wb-rename-b.info";
+  BPTR lock;
+  int ok = 1;
+  int i;
+
+  join_path(dir_a, TEST_DIR, name_a);
+  join_path(dir_b, TEST_DIR, name_b);
+  join_path(info_a, TEST_DIR, info_name_a);
+  join_path(info_b, TEST_DIR, info_name_b);
+
+  cleanup_path(info_a);
+  cleanup_path(info_b);
+  cleanup_path(dir_a);
+  cleanup_path(dir_b);
+
+  printf("TEST Workbench-style repeated drawer rename\n");
+
+  lock = CreateDir((STRPTR)dir_a);
+  if (lock != 0) {
+    UnLock(lock);
+  }
+  report(lock != 0, "create rename-stress drawer");
+  report(write_file(info_a, "fake workbench icon\n"),
+         "write rename-stress .info");
+
+  for (i = 0; i < 16 && ok; i++) {
+    const char *from_dir = (i & 1) ? dir_b : dir_a;
+    const char *to_dir = (i & 1) ? dir_a : dir_b;
+    const char *from_info = (i & 1) ? info_b : info_a;
+    const char *to_info = (i & 1) ? info_a : info_b;
+    BPTR root1;
+    BPTR root2;
+
+    root1 = Lock(TEST_DIR, ACCESS_READ);
+    root2 = Lock(TEST_DIR, ACCESS_READ);
+    if (root1 != 0 && root2 != 0) {
+      check_same_lock("SameLock rename-stress parent", root1, root2);
+    } else {
+      printf("  Lock parent failed root1=%lx root2=%lx IoErr=%ld\n",
+             (ULONG)root1, (ULONG)root2, IoErr());
+      report(0, "lock rename-stress parent twice");
+      ok = 0;
+    }
+    if (root1 != 0) {
+      UnLock(root1);
+    }
+    if (root2 != 0) {
+      UnLock(root2);
+    }
+
+    if (!Rename((STRPTR)from_dir, (STRPTR)to_dir)) {
+      printf("  Rename stress dir iteration=%d IoErr=%ld\n", i, IoErr());
+      report(0, "rename-stress drawer rename");
+      ok = 0;
+      break;
+    }
+    if (!Rename((STRPTR)from_info, (STRPTR)to_info)) {
+      printf("  Rename stress info iteration=%d IoErr=%ld\n", i, IoErr());
+      report(0, "rename-stress .info rename");
+      ok = 0;
+      break;
+    }
+  }
+
+  report(ok, "rename drawer and .info repeatedly");
+
+  lock = Lock((STRPTR)dir_a, ACCESS_READ);
+  if (lock != 0) {
+    UnLock(lock);
+    cleanup_path(info_a);
+    cleanup_path(dir_a);
+  } else {
+    cleanup_path(info_b);
+    cleanup_path(dir_b);
+  }
+}
+
 static void test_set_file_size(void) {
   char path[BUF_SIZE];
   BPTR fh;
@@ -1237,6 +1322,7 @@ static void run_default_tests(void) {
   test_large_file();
   test_mode_readwrite_create();
   test_compat_packets();
+  test_workbench_rename_stress();
   test_set_file_size();
   test_set_file_date();
   test_set_protection();

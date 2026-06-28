@@ -65,9 +65,15 @@ diag: CFLAGS += -DFATSO_DIAG_NO_FATFS
 
 diag: clean build/fatso build/fatso-probe
 
-debug: CFLAGS += -DFATSO_RAM_LOG
-
+# Safe debug/tool rebuild.  Do not enable DOS-file logging in the handler here:
+# logging to SYS:fatso.log from inside packet handling can reenter DOS and make
+# Workbench rename/delete paths crash.
 debug: clean build/fatso build/fatso-probe build/fatso-fatfs-probe build/fatso-dostest build/fatso-wbtrace
+
+# Explicitly unsafe diagnostic build.  Use only for narrow CLI/emulator tests,
+# not for Workbench interaction.
+unsafe-log: CFLAGS += -DFATSO_UNSAFE_DOS_LOG
+unsafe-log: clean build/fatso build/fatso-probe build/fatso-fatfs-probe build/fatso-dostest build/fatso-wbtrace
 
 clean:
 	rm -rf build

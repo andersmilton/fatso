@@ -91,20 +91,37 @@ PASS delete MODE_READWRITE-created file
 TEST compatibility packets
 PASS write compat test file
 PASS lock same file twice
-  WARN SameLock() returned 1, direct ACTION_SAME_LOCK returned 0
 PASS SameLock same file
 PASS open compat file
 PASS ExamineFH size
 PASS DupLockFromFH
-  WARN SameLock() returned 1, direct ACTION_SAME_LOCK returned 0
 PASS SameLock DupLockFromFH
 PASS ParentOfFH
-  WARN SameLock() returned 1, direct ACTION_SAME_LOCK returned 0
 PASS SameLock ParentOfFH
 PASS lock for OpenFromLock
 PASS OpenFromLock
 PASS read OpenFromLock file
 PASS delete compat test file
+TEST Workbench-style repeated drawer rename
+PASS create rename-stress drawer
+PASS write rename-stress .info
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS SameLock rename-stress parent
+PASS rename drawer and .info repeatedly
 TEST SetFileSize
 PASS write size test file
 PASS truncate to absolute size

@@ -31,6 +31,7 @@ struct FatsoVolume {
     char device_name[256];
     struct DosList *volume_node;
     UBYTE *volume_name;
+    UBYTE volume_name_capacity;
     BPTR volume_root_lock;
     BYTE volume_in_list;
     BYTE volume_register_pending;
@@ -71,7 +72,7 @@ void *fatso_packet_ptr(LONG arg);
 LONG fatso_set_volume_name(const char *name);
 void fatso_notify_change(const char *path);
 
-#ifdef FATSO_RAM_LOG
+#ifdef FATSO_UNSAFE_DOS_LOG
 void fatso_log(const char *fmt, ...);
 void fatso_log_close(void);
 #else

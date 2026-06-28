@@ -244,7 +244,8 @@ static LONG register_volume_node(const char *name) {
   }
 
   g_fatso_volume.volume_node->dol_Task = g_fatso_volume.handler_port;
-  g_fatso_volume.volume_node->dol_Lock = g_fatso_volume.volume_root_lock;
+  /* Keep the internal root lock alive, but match FFS public volume nodes. */
+  g_fatso_volume.volume_node->dol_Lock = 0;
   g_fatso_volume.volume_node->dol_misc.dol_volume.dol_LockList = 0;
   g_fatso_volume.volume_node->dol_misc.dol_volume.dol_DiskType = FATSO_DOSTYPE;
   DateStamp(&g_fatso_volume.volume_node->dol_misc.dol_volume.dol_VolumeDate);
@@ -280,16 +281,54 @@ static void free_volume_node(void) {
     g_fatso_volume.volume_node = NULL;
   }
   g_fatso_volume.volume_name = NULL;
+  g_fatso_volume.volume_name_capacity = 0;
   g_fatso_volume.volume_root_lock = 0;
   g_fatso_volume.volume_in_list = FALSE;
   g_fatso_volume.volume_register_pending = FALSE;
 }
 
+static void set_volume_node_bstr_name(struct DosList *node, const char *name) {
+  UBYTE *bstr;
+  UBYTE len;
+
+  if (node == NULL || node->dol_Name == 0) {
+    return;
+  }
+
+  bstr = (UBYTE *)BADDR(node->dol_Name);
+  if (bstr == NULL || TypeOfMem(bstr) == 0) {
+    return;
+  }
+
+  len = (UBYTE)strlen(name);
+  bstr[0] = len;
+  memcpy(&bstr[1], name, len);
+  bstr[len + 1] = '\0';
+}
+
 LONG fatso_set_volume_name(const char *name) {
   struct DosList *new_node;
+  char allocation_name[32];
+  ULONG len;
+  ULONG capacity;
 
   if (name == NULL || name[0] == '\0') {
     name = "FAT0";
+  }
+
+  len = strlen(name);
+  if (len >= sizeof(allocation_name)) {
+    return ERROR_INVALID_COMPONENT_NAME;
+  }
+
+  if (g_fatso_volume.volume_node != NULL &&
+      len <= g_fatso_volume.volume_name_capacity) {
+    /* Existing public volume: mutate only the BSTR name in place.  Keep the
+       node pointer, volume date, lock fields, and lock bindings stable so an
+       open Workbench window can continue to identify the same volume. */
+    set_volume_node_bstr_name(g_fatso_volume.volume_node, name);
+    g_fatso_volume.volume_name = NULL;
+    return 0;
   }
 
   if (g_fatso_volume.volume_in_list) {
@@ -299,7 +338,11 @@ LONG fatso_set_volume_name(const char *name) {
     }
   }
 
-  new_node = MakeDosEntry((STRPTR)name, DLT_VOLUME);
+  capacity = len < 31 ? 31 : len;
+  memset(allocation_name, 'X', capacity);
+  allocation_name[capacity] = '\0';
+
+  new_node = MakeDosEntry((STRPTR)allocation_name, DLT_VOLUME);
   if (new_node == NULL) {
     return ERROR_NO_FREE_STORE;
   }
@@ -307,12 +350,14 @@ LONG fatso_set_volume_name(const char *name) {
   new_node->dol_Task = g_fatso_volume.handler_port;
   new_node->dol_misc.dol_volume.dol_DiskType = FATSO_DOSTYPE;
   DateStamp(&new_node->dol_misc.dol_volume.dol_VolumeDate);
+  set_volume_node_bstr_name(new_node, name);
 
   if (g_fatso_volume.volume_node != NULL) {
     FreeDosEntry(g_fatso_volume.volume_node);
   }
 
   g_fatso_volume.volume_node = new_node;
+  g_fatso_volume.volume_name_capacity = (UBYTE)capacity;
   g_fatso_volume.volume_name = NULL;
   fatso_rebind_volume_locks(g_fatso_volume.volume_node);
   return 0;

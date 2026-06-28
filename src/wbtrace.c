@@ -161,10 +161,25 @@ static void print_lock_and_fib(const char *label, const char *path) {
   UnLock(lock);
 }
 
+static LONG direct_same_lock(BPTR lock1, BPTR lock2) {
+  struct FileLock *fl;
+
+  if (lock1 == 0) {
+    return LOCK_DIFFERENT;
+  }
+  fl = (struct FileLock *)BADDR(lock1);
+  if (fl == NULL || fl->fl_Task == NULL) {
+    return LOCK_DIFFERENT;
+  }
+  return DoPkt(fl->fl_Task, ACTION_SAME_LOCK, (LONG)lock1, (LONG)lock2, 0, 0,
+               0);
+}
+
 static void print_same_lock(const char *label, const char *a, const char *b) {
   BPTR la;
   BPTR lb;
   LONG same;
+  LONG direct;
 
   la = Lock((STRPTR)a, ACCESS_READ);
   lb = Lock((STRPTR)b, ACCESS_READ);
@@ -172,9 +187,19 @@ static void print_same_lock(const char *label, const char *a, const char *b) {
     printf("%s SameLock setup failed la=%lx lb=%lx IoErr=%ld\n", label,
            (ULONG)la, (ULONG)lb, IoErr());
   } else {
+    struct FileLock *fa = (struct FileLock *)BADDR(la);
+    struct FileLock *fb = (struct FileLock *)BADDR(lb);
     same = SameLock(la, lb);
-    printf("%s SameLock %s vs %s -> %ld IoErr=%ld\n", label, a, b, same,
-           IoErr());
+    direct = direct_same_lock(la, lb);
+    printf("%s SameLock %s vs %s public=%ld direct=%ld IoErr=%ld\n", label, a,
+           b, same, direct, IoErr());
+    if (fa != NULL && fb != NULL) {
+      printf("%s SameLock locks la=%lx akey=%ld atask=%lx avol=%lx lb=%lx "
+             "bkey=%ld btask=%lx bvol=%lx\n",
+             label, (ULONG)la, fa->fl_Key, (ULONG)fa->fl_Task,
+             (ULONG)fa->fl_Volume, (ULONG)lb, fb->fl_Key, (ULONG)fb->fl_Task,
+             (ULONG)fb->fl_Volume);
+    }
   }
   if (la != 0) {
     UnLock(la);
@@ -272,6 +297,8 @@ static void run_trace(void) {
   join_path(new_info, base_path, "FATSO_WBTRACE_RENAMED.info");
 
   printf("fatso-wbtrace target=%s\n", base_path);
+  printf("LOCK constants same=%ld same-volume=%ld different=%ld\n",
+         (LONG)LOCK_SAME, (LONG)LOCK_SAME_VOLUME, (LONG)LOCK_DIFFERENT);
   printf("paths old_dir=%s old_info=%s new_dir=%s new_info=%s\n", old_dir,
          old_info, new_dir, new_info);
 
@@ -280,6 +307,7 @@ static void run_trace(void) {
 
   print_info("initial", base_path);
   print_lock_and_fib("initial-parent", base_path);
+  print_same_lock("initial root-vs-root", base_path, base_path);
   print_exall("initial-parent", base_path);
 
   lock = CreateDir((STRPTR)old_dir);
@@ -295,12 +323,23 @@ static void run_trace(void) {
   write_small_file(old_info);
   print_lock_and_fib("after-info-parent", base_path);
   print_lock_and_fib("after-info-file", old_info);
+  print_same_lock("after-info info-vs-info", old_info, old_info);
   print_exall("after-info-parent", base_path);
 
-  printf("Rename dir %s -> %s result=%ld IoErr=%ld\n", old_dir, new_dir,
-         Rename((STRPTR)old_dir, (STRPTR)new_dir), IoErr());
-  printf("Rename info %s -> %s result=%ld IoErr=%ld\n", old_info, new_info,
-         Rename((STRPTR)old_info, (STRPTR)new_info), IoErr());
+  {
+    LONG result;
+    LONG ioerr;
+
+    result = Rename((STRPTR)old_dir, (STRPTR)new_dir);
+    ioerr = IoErr();
+    printf("Rename dir %s -> %s result=%ld IoErr=%ld\n", old_dir, new_dir,
+           result, ioerr);
+
+    result = Rename((STRPTR)old_info, (STRPTR)new_info);
+    ioerr = IoErr();
+    printf("Rename info %s -> %s result=%ld IoErr=%ld\n", old_info, new_info,
+           result, ioerr);
+  }
   print_lock_and_fib("after-rename-parent", base_path);
   print_lock_and_fib("after-rename-dir", new_dir);
   print_lock_and_fib("after-rename-info", new_info);
@@ -309,10 +348,18 @@ static void run_trace(void) {
   print_exall("after-rename-parent", base_path);
 
   print_exall("before-delete-dir", new_dir);
-  printf("Delete dir %s result=%ld IoErr=%ld\n", new_dir,
-         DeleteFile((STRPTR)new_dir), IoErr());
-  printf("Delete info %s result=%ld IoErr=%ld\n", new_info,
-         DeleteFile((STRPTR)new_info), IoErr());
+  {
+    LONG result;
+    LONG ioerr;
+
+    result = DeleteFile((STRPTR)new_dir);
+    ioerr = IoErr();
+    printf("Delete dir %s result=%ld IoErr=%ld\n", new_dir, result, ioerr);
+
+    result = DeleteFile((STRPTR)new_info);
+    ioerr = IoErr();
+    printf("Delete info %s result=%ld IoErr=%ld\n", new_info, result, ioerr);
+  }
   print_lock_and_fib("after-delete-parent", base_path);
   print_exall("after-delete-parent", base_path);
   print_info("final", base_path);

@@ -1,4 +1,11 @@
-#ifdef FATSO_RAM_LOG
+#ifdef FATSO_UNSAFE_DOS_LOG
+/*
+ * This logger performs DOS file I/O from inside the filehandler process.
+ * That is unsafe for Workbench-sensitive packet paths because it can reenter
+ * dos.library/handlers while Workbench is mid-refresh.  Keep it behind the
+ * explicit FATSO_UNSAFE_DOS_LOG flag and do not enable it for normal debug
+ * builds.
+ */
 #include <proto/dos.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -7,15 +14,22 @@
 #include "fatso.h"
 
 static BPTR log_fh = 0;
+static BYTE log_busy = FALSE;
 
 void fatso_log(const char *fmt, ...) {
   char buf[512];
   va_list ap;
   int len;
 
+  if (log_busy) {
+    return;
+  }
+  log_busy = TRUE;
+
   if (log_fh == 0) {
     log_fh = Open("SYS:fatso.log", MODE_NEWFILE);
     if (log_fh == 0) {
+      log_busy = FALSE;
       return;
     }
   }
@@ -25,6 +39,7 @@ void fatso_log(const char *fmt, ...) {
   va_end(ap);
 
   if (len < 0) {
+    log_busy = FALSE;
     return;
   }
 
@@ -34,11 +49,12 @@ void fatso_log(const char *fmt, ...) {
 
   buf[len++] = '\n';
   Write(log_fh, buf, len);
-  Flush(log_fh);
+  log_busy = FALSE;
 }
 
 void fatso_log_close(void) {
   if (log_fh != 0) {
+    Flush(log_fh);
     Close(log_fh);
     log_fh = 0;
   }

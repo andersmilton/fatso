@@ -1,12 +1,15 @@
 fatso-wbtrace target=DH0:
+LOCK constants same=0 same-volume=1 different=-1
 paths old_dir=DH0:FATSO_WBTRACE old_info=DH0:FATSO_WBTRACE.info new_dir=DH0:FATSO_WBTRACE_RENAMED new_info=DH0:FATSO_WBTRACE_RENAMED.info
-initial Info unit=0 state=82 blocks=1044286 used=65774 bsize=512 type=444f5303 vnode=10000cce inuse=268630090
+initial Info unit=0 state=82 blocks=1044286 used=65727 bsize=512 type=444f5303 vnode=10000cce inuse=268632746
 initial Volume name=Workbench task=4001082c lock=0 disktype=00000000 locklist=0
 initial days=16916 mins=1331 ticks=2026
-initial-parent Lock path=DH0: bptr=1002f84a key=522144 access=-2 task=4001082c volume=10000cce
+initial-parent Lock path=DH0: bptr=100302aa key=522144 access=-2 task=4001082c volume=10000cce
 initial-parent FIB name=Workbench entry=2 direntry=2 diskkey=522144 size=522147 blocks=1020 prot=7f7a2
-initial-parent days=17710 mins=850 ticks=2602
-initial-parent ExAll more=0 IoErr=232 entries=42 lastkey=587869
+initial-parent days=17710 mins=1107 ticks=1205
+initial root-vs-root SameLock DH0: vs DH0: public=0 direct=-1 IoErr=0
+initial root-vs-root SameLock locks la=100302aa akey=522144 atask=4001082c avol=10000cce lb=10035726 bkey=522144 btask=4001082c bvol=10000cce
+initial-parent ExAll more=0 IoErr=232 entries=42 lastkey=587870
 initial-parent ExAll entry name=Trashcan type=2 size=0 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
 initial-parent ExAll entry name=Trashcan.info type=-3 size=1172 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
 initial-parent ExAll entry name=Prefs type=2 size=0 prot=0 days=16916 mins=1339 ticks=2150 comment=(null)
@@ -27,15 +30,16 @@ initial-parent ExAll entry name=Expansion.info type=-3 size=628 prot=2 days=1691
 initial-parent ExAll entry name=System.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
 initial-parent ExAll entry name=Utilities.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
 initial-parent ExAll entry name=WBStartup.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
-CreateDir DH0:FATSO_WBTRACE lock=1002f84a IoErr=0
-after-create-parent Lock path=DH0: bptr=1002f84a key=522144 access=-2 task=4001082c volume=10000cce
+CreateDir DH0:FATSO_WBTRACE lock=100302aa IoErr=0
+after-create-parent Lock path=DH0: bptr=100302aa key=522144 access=-2 task=4001082c volume=10000cce
 after-create-parent FIB name=Workbench entry=2 direntry=2 diskkey=522144 size=522147 blocks=1020 prot=7f7a2
-after-create-parent days=17710 mins=852 ticks=442
-after-create-dir Lock path=DH0:FATSO_WBTRACE bptr=1002f84a key=587940 access=-2 task=4001082c volume=10000cce
-after-create-dir FIB name=FATSO_WBTRACE entry=2 direntry=2 diskkey=587940 size=0 blocks=1 prot=0
-after-create-dir days=17710 mins=852 ticks=442
-after-create root-vs-dir SameLock DH0: vs DH0:FATSO_WBTRACE -> 1 IoErr=0
-after-create-parent ExAll more=0 IoErr=232 entries=43 lastkey=587940
+after-create-parent days=17710 mins=1108 ticks=649
+after-create-dir Lock path=DH0:FATSO_WBTRACE bptr=100302aa key=587892 access=-2 task=4001082c volume=10000cce
+after-create-dir FIB name=FATSO_WBTRACE entry=2 direntry=2 diskkey=587892 size=0 blocks=1 prot=0
+after-create-dir days=17710 mins=1108 ticks=649
+after-create root-vs-dir SameLock DH0: vs DH0:FATSO_WBTRACE public=1 direct=0 IoErr=0
+after-create root-vs-dir SameLock locks la=100302aa akey=522144 atask=4001082c avol=10000cce lb=10035726 bkey=587892 btask=4001082c bvol=10000cce
+after-create-parent ExAll more=0 IoErr=232 entries=43 lastkey=587892
 after-create-parent ExAll entry name=Trashcan type=2 size=0 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
 after-create-parent ExAll entry name=Trashcan.info type=-3 size=1172 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
 after-create-parent ExAll entry name=Prefs type=2 size=0 prot=0 days=16916 mins=1339 ticks=2150 comment=(null)
@@ -57,13 +61,15 @@ after-create-parent ExAll entry name=System.info type=-3 size=628 prot=2 days=16
 after-create-parent ExAll entry name=Utilities.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
 after-create-parent ExAll entry name=WBStartup.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
 Write file DH0:FATSO_WBTRACE.info written=64 IoErr=0
-after-info-parent Lock path=DH0: bptr=1002f84a key=522144 access=-2 task=4001082c volume=10000cce
+after-info-parent Lock path=DH0: bptr=100302aa key=522144 access=-2 task=4001082c volume=10000cce
 after-info-parent FIB name=Workbench entry=2 direntry=2 diskkey=522144 size=522147 blocks=1020 prot=7f7a2
-after-info-parent days=17710 mins=852 ticks=443
-after-info-file Lock path=DH0:FATSO_WBTRACE.info bptr=1002f84a key=587941 access=-2 task=4001082c volume=10000cce
-after-info-file FIB name=FATSO_WBTRACE.info entry=-3 direntry=-3 diskkey=587941 size=64 blocks=1 prot=0
-after-info-file days=17710 mins=852 ticks=443
-after-info-parent ExAll more=0 IoErr=232 entries=44 lastkey=587941
+after-info-parent days=17710 mins=1108 ticks=650
+after-info-file Lock path=DH0:FATSO_WBTRACE.info bptr=100302aa key=587893 access=-2 task=4001082c volume=10000cce
+after-info-file FIB name=FATSO_WBTRACE.info entry=-3 direntry=-3 diskkey=587893 size=64 blocks=1 prot=0
+after-info-file days=17710 mins=1108 ticks=650
+after-info info-vs-info SameLock DH0:FATSO_WBTRACE.info vs DH0:FATSO_WBTRACE.info public=0 direct=-1 IoErr=0
+after-info info-vs-info SameLock locks la=100302aa akey=587893 atask=4001082c avol=10000cce lb=10035726 bkey=587893 btask=4001082c bvol=10000cce
+after-info-parent ExAll more=0 IoErr=232 entries=44 lastkey=587893
 after-info-parent ExAll entry name=Trashcan type=2 size=0 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
 after-info-parent ExAll entry name=Trashcan.info type=-3 size=1172 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
 after-info-parent ExAll entry name=Prefs type=2 size=0 prot=0 days=16916 mins=1339 ticks=2150 comment=(null)
@@ -86,18 +92,20 @@ after-info-parent ExAll entry name=Utilities.info type=-3 size=628 prot=2 days=1
 after-info-parent ExAll entry name=WBStartup.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
 Rename dir DH0:FATSO_WBTRACE -> DH0:FATSO_WBTRACE_RENAMED result=-1 IoErr=0
 Rename info DH0:FATSO_WBTRACE.info -> DH0:FATSO_WBTRACE_RENAMED.info result=-1 IoErr=0
-after-rename-parent Lock path=DH0: bptr=1002f84a key=522144 access=-2 task=4001082c volume=10000cce
+after-rename-parent Lock path=DH0: bptr=100302aa key=522144 access=-2 task=4001082c volume=10000cce
 after-rename-parent FIB name=Workbench entry=2 direntry=2 diskkey=522144 size=522147 blocks=1020 prot=7f7a2
-after-rename-parent days=17710 mins=852 ticks=443
-after-rename-dir Lock path=DH0:FATSO_WBTRACE_RENAMED bptr=1002f84a key=587940 access=-2 task=4001082c volume=10000cce
-after-rename-dir FIB name=FATSO_WBTRACE_RENAMED entry=2 direntry=2 diskkey=587940 size=0 blocks=1 prot=0
-after-rename-dir days=17710 mins=852 ticks=442
-after-rename-info Lock path=DH0:FATSO_WBTRACE_RENAMED.info bptr=1002f84a key=587941 access=-2 task=4001082c volume=10000cce
-after-rename-info FIB name=FATSO_WBTRACE_RENAMED.info entry=-3 direntry=-3 diskkey=587941 size=64 blocks=1 prot=0
-after-rename-info days=17710 mins=852 ticks=443
-after-rename root-vs-root SameLock DH0: vs DH0: -> 0 IoErr=0
-after-rename root-vs-dir SameLock DH0: vs DH0:FATSO_WBTRACE_RENAMED -> 1 IoErr=0
-after-rename-parent ExAll more=0 IoErr=232 entries=44 lastkey=587941
+after-rename-parent days=17710 mins=1108 ticks=651
+after-rename-dir Lock path=DH0:FATSO_WBTRACE_RENAMED bptr=100302aa key=587892 access=-2 task=4001082c volume=10000cce
+after-rename-dir FIB name=FATSO_WBTRACE_RENAMED entry=2 direntry=2 diskkey=587892 size=0 blocks=1 prot=0
+after-rename-dir days=17710 mins=1108 ticks=649
+after-rename-info Lock path=DH0:FATSO_WBTRACE_RENAMED.info bptr=100302aa key=587893 access=-2 task=4001082c volume=10000cce
+after-rename-info FIB name=FATSO_WBTRACE_RENAMED.info entry=-3 direntry=-3 diskkey=587893 size=64 blocks=1 prot=0
+after-rename-info days=17710 mins=1108 ticks=650
+after-rename root-vs-root SameLock DH0: vs DH0: public=0 direct=-1 IoErr=0
+after-rename root-vs-root SameLock locks la=100302aa akey=522144 atask=4001082c avol=10000cce lb=10035726 bkey=522144 btask=4001082c bvol=10000cce
+after-rename root-vs-dir SameLock DH0: vs DH0:FATSO_WBTRACE_RENAMED public=1 direct=0 IoErr=0
+after-rename root-vs-dir SameLock locks la=100302aa akey=522144 atask=4001082c avol=10000cce lb=10035726 bkey=587892 btask=4001082c bvol=10000cce
+after-rename-parent ExAll more=0 IoErr=232 entries=44 lastkey=587893
 after-rename-parent ExAll entry name=Trashcan type=2 size=0 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
 after-rename-parent ExAll entry name=Trashcan.info type=-3 size=1172 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
 after-rename-parent ExAll entry name=Prefs type=2 size=0 prot=0 days=16916 mins=1339 ticks=2150 comment=(null)
@@ -119,12 +127,12 @@ after-rename-parent ExAll entry name=System.info type=-3 size=628 prot=2 days=16
 after-rename-parent ExAll entry name=Utilities.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
 after-rename-parent ExAll entry name=WBStartup.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
 before-delete-dir ExAll more=0 IoErr=232 entries=0 lastkey=0
-Delete dir DH0:FATSO_WBTRACE_RENAMED result=-1 IoErr=232
+Delete dir DH0:FATSO_WBTRACE_RENAMED result=-1 IoErr=0
 Delete info DH0:FATSO_WBTRACE_RENAMED.info result=-1 IoErr=0
-after-delete-parent Lock path=DH0: bptr=1002f84a key=522144 access=-2 task=4001082c volume=10000cce
+after-delete-parent Lock path=DH0: bptr=100302aa key=522144 access=-2 task=4001082c volume=10000cce
 after-delete-parent FIB name=Workbench entry=2 direntry=2 diskkey=522144 size=522147 blocks=1020 prot=7f7a2
-after-delete-parent days=17710 mins=852 ticks=444
-after-delete-parent ExAll more=0 IoErr=232 entries=42 lastkey=587869
+after-delete-parent days=17710 mins=1108 ticks=653
+after-delete-parent ExAll more=0 IoErr=232 entries=42 lastkey=587870
 after-delete-parent ExAll entry name=Trashcan type=2 size=0 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
 after-delete-parent ExAll entry name=Trashcan.info type=-3 size=1172 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
 after-delete-parent ExAll entry name=Prefs type=2 size=0 prot=0 days=16916 mins=1339 ticks=2150 comment=(null)
@@ -145,6 +153,6 @@ after-delete-parent ExAll entry name=Expansion.info type=-3 size=628 prot=2 days
 after-delete-parent ExAll entry name=System.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
 after-delete-parent ExAll entry name=Utilities.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
 after-delete-parent ExAll entry name=WBStartup.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
-final Info unit=0 state=82 blocks=1044286 used=65774 bsize=512 type=444f5303 vnode=10000cce inuse=268630090
+final Info unit=0 state=82 blocks=1044286 used=65727 bsize=512 type=444f5303 vnode=10000cce inuse=268632746
 final Volume name=Workbench task=4001082c lock=0 disktype=00000000 locklist=0
 final days=16916 mins=1331 ticks=2026

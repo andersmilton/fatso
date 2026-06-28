@@ -1,479 +1,184 @@
-wb alloc_lock path=0:/ bptr=100476e9 key=1253196256 access=-2 dir=1
-wb locate path=0:/ access=-2 base=0 name=268743892
-wb alloc_lock path=0:/ bptr=10048819 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=10048819 key=1253196256
-wb locate path=0:/ access=-2 base=0 name=268743890
-wb alloc_lock path=0:/ bptr=1004b62b key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=1004b62b key=1253196256
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb locate path=0:/ access=-2 base=268744235 name=268743889
-wb alloc_lock path=0:/ bptr=1004b6c1 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=1004b6c1 key=1253196256
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb free_lock path=0:/ bptr=1004b6c1 key=1253196256
-wb locate path=0:/ access=-2 base=268744235 name=268743891
-wb alloc_lock path=0:/ bptr=1004b6c1 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=1004b6c1 key=1253196256
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb examine_next parent=0:/ name=test.txt key=851118898
-wb copy_dir src=0:/ srclock=1004b6c1 key=1253196256
-wb alloc_lock path=0:/ bptr=1004e223 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004e223 key=1253196256
-wb examine_next parent=0:/ name=long test file name.txt key=749403421
-wb examine_next parent=0:/ name=ENC_TEST key=1226172461
-wb examine_next parent=0:/ name=‚†„”.txt key=374435358
-wb examine_next end path=0:/
-wb free_lock path=0:/ bptr=1004b6c1 key=1253196256
-wb free_lock path=0:/ bptr=1004e223 key=1253196256
-wb free_lock path=0:/ bptr=10048819 key=1253196256
-wb free_lock path=0:/ bptr=1004b62b key=1253196256
-wb info type=25 blocks=20000 used=134 bsize=512 vnode=10039043 state=82
-wb locate path=0:/ access=-2 base=0 name=268648049
-wb alloc_lock path=0:/ bptr=10048643 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=10048643 key=1253196256
-wb info type=26 blocks=20000 used=134 bsize=512 vnode=10039043 state=82
-wb locate path=0:/Disk.info access=-2 base=268731971 name=268647894
+wb alloc_lock path=0:/ bptr=10048f9d key=1 access=-2 dir=1
+wb info type=25 blocks=20000 used=154 bsize=512 vnode=100397b1 state=82
+wb locate path=0:/ access=-2 base=0 name=268649963
+wb alloc_lock path=0:/ bptr=10048ddf key=1 access=-2 dir=1
+wb info type=26 blocks=20000 used=154 bsize=512 vnode=100397b1 state=82
+wb locate path=0:/Disk.info access=-2 base=268733919 name=268649808
 wb locate failed path=0:/Disk.info fr=4 err=205
-wb locate path=0:/ access=-2 base=0 name=268648047
-wb alloc_lock path=0:/ bptr=100487e5 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=100487e5 key=1253196256
-wb free_lock path=0:/ bptr=10048643 key=1253196256
-wb free_lock path=0:/ bptr=100487e5 key=1253196256
-wb locate path=0:/ access=-2 base=0 name=268648004
-wb alloc_lock path=0:/ bptr=100487e5 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=100487e5 key=1253196256
-wb info type=26 blocks=20000 used=134 bsize=512 vnode=10039043 state=82
-wb info type=26 blocks=20000 used=134 bsize=512 vnode=10039043 state=82
+wb locate path=0:/ access=-2 base=0 name=268649961
+wb alloc_lock path=0:/ bptr=10048eff key=1 access=-2 dir=1
+wb free_lock path=0:/ bptr=10048ddf key=1
+wb free_lock path=0:/ bptr=10048eff key=1
+wb locate path=0:/ access=-2 base=0 name=268649918
+wb alloc_lock path=0:/ bptr=10048eff key=1 access=-2 dir=1
+wb info type=26 blocks=20000 used=154 bsize=512 vnode=100397b1 state=82
+wb info type=26 blocks=20000 used=154 bsize=512 vnode=100397b1 state=82
 wb examine_object path=0:/ dir=1
 wb examine_object opendir path=0:/ fr=0
 wb examine_object path=0:/ dir=1
 wb examine_object opendir path=0:/ fr=0
-wb examine_next parent=0:/ name=test.txt key=851118898
-wb examine_next parent=0:/ name=long test file name.txt key=749403421
-wb examine_next parent=0:/ name=ENC_TEST key=1226172461
-wb examine_next parent=0:/ name=‚†„”.txt key=374435358
+wb examine_next parent=0:/ name=Renamed.info key=1000
+wb locate path=0:/Renamed.info access=-2 base=268734207 name=268649615
+wb alloc_lock path=0:/Renamed.info bptr=1004b61d key=1000 access=-2 dir=0
+wb examine_object path=0:/Renamed.info dir=0
+wb free_lock path=0:/Renamed.info bptr=1004b61d key=1000
+wb open path=0:/Renamed.info mode=1 write=0
+wb open ok path=0:/Renamed.info fharg=1004b61d
+wb end path=0:/Renamed.info write=0
+wb end result path=0:/Renamed.info sync=0 close=0
+wb examine_next parent=0:/ name=test.txt key=1001
+wb examine_next parent=0:/ name=long test file name.txt key=1002
+wb examine_next parent=0:/ name=ENC_TEST key=1003
+wb examine_next parent=0:/ name=‚†„”.txt key=1004
+wb examine_next parent=0:/ name=Renamed2.info key=1005
+wb locate path=0:/Renamed2.info access=-2 base=268734207 name=268649615
+wb alloc_lock path=0:/Renamed2.info bptr=1004ba5b key=1005 access=-2 dir=0
+wb examine_object path=0:/Renamed2.info dir=0
+wb free_lock path=0:/Renamed2.info bptr=1004ba5b key=1005
+wb open path=0:/Renamed2.info mode=1 write=0
+wb open ok path=0:/Renamed2.info fharg=1004ba5b
+wb end path=0:/Renamed2.info write=0
+wb end result path=0:/Renamed2.info sync=0 close=0
+wb examine_next parent=0:/ name=Renamed key=1006
+wb examine_next parent=0:/ name=Renamed3.info key=1007
+wb locate path=0:/Renamed3.info access=-2 base=268734207 name=268649615
+wb alloc_lock path=0:/Renamed3.info bptr=1004bdf7 key=1007 access=-2 dir=0
+wb examine_object path=0:/Renamed3.info dir=0
+wb free_lock path=0:/Renamed3.info bptr=1004bdf7 key=1007
+wb open path=0:/Renamed3.info mode=1 write=0
+wb open ok path=0:/Renamed3.info fharg=1004bdf7
+wb end path=0:/Renamed3.info write=0
+wb end result path=0:/Renamed3.info sync=0 close=0
+wb examine_next parent=0:/ name=Renamed2 key=1008
+wb examine_next parent=0:/ name=Renamed4.info key=1009
+wb locate path=0:/Renamed4.info access=-2 base=268734207 name=268649615
+wb alloc_lock path=0:/Renamed4.info bptr=1004da49 key=1009 access=-2 dir=0
+wb examine_object path=0:/Renamed4.info dir=0
+wb free_lock path=0:/Renamed4.info bptr=1004da49 key=1009
+wb open path=0:/Renamed4.info mode=1 write=0
+wb open ok path=0:/Renamed4.info fharg=1004db2b
+wb end path=0:/Renamed4.info write=0
+wb end result path=0:/Renamed4.info sync=0 close=0
+wb examine_next parent=0:/ name=Renamed3 key=1010
+wb examine_next parent=0:/ name=Renamed5.info key=1011
+wb locate path=0:/Renamed5.info access=-2 base=268734207 name=268649615
+wb alloc_lock path=0:/Renamed5.info bptr=1004ed3f key=1011 access=-2 dir=0
+wb examine_object path=0:/Renamed5.info dir=0
+wb free_lock path=0:/Renamed5.info bptr=1004ed3f key=1011
+wb open path=0:/Renamed5.info mode=1 write=0
+wb open ok path=0:/Renamed5.info fharg=1004ed3f
+wb end path=0:/Renamed5.info write=0
+wb end result path=0:/Renamed5.info sync=0 close=0
+wb examine_next parent=0:/ name=Renamed4 key=1012
+wb examine_next parent=0:/ name=Renamed5 key=1013
 wb examine_next end path=0:/
-wb info type=25 blocks=20000 used=134 bsize=512 vnode=10039043 state=82
-wb info type=26 blocks=20000 used=134 bsize=512 vnode=10039043 state=82
-wb info type=26 blocks=20000 used=134 bsize=512 vnode=10039043 state=82
-wb locate path=0:/Rename_Me access=-2 base=268732389 name=268647899
+wb info type=26 blocks=20000 used=154 bsize=512 vnode=100397b1 state=82
+wb locate path=0:/Rename_Me access=-2 base=268734207 name=268649813
 wb locate failed path=0:/Rename_Me fr=4 err=205
-wb copy_dir src=0:/ srclock=100487e5 key=1253196256
-wb alloc_lock path=0:/ bptr=1004adcd key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004adcd key=1253196256
-wb copy_dir src=0:/ srclock=1004adcd key=1253196256
-wb alloc_lock path=0:/ bptr=1004b62b key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004b62b key=1253196256
-wb locate path=0:/ access=-2 base=268744235 name=268828165
-wb alloc_lock path=0:/ bptr=1004b6cf key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=1004b6cf key=1253196256
-wb free_lock path=0:/ bptr=1004b6cf key=1253196256
-wb copy_dir src=0:/ srclock=1004adcd key=1253196256
-wb alloc_lock path=0:/ bptr=1004fddd key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004fddd key=1253196256
+wb copy_dir src=0:/ srclock=10048eff key=1
+wb alloc_lock path=0:/ bptr=1004ef57 key=1 access=-2 dir=1
+wb copy_dir ok src=0:/ dstlock=1004ef57 key=1
+wb copy_dir src=0:/ srclock=1004ef57 key=1
+wb alloc_lock path=0:/ bptr=1004fae5 key=1 access=-2 dir=1
+wb copy_dir ok src=0:/ dstlock=1004fae5 key=1
+wb locate path=0:/ access=-2 base=268761829 name=268761781
+wb alloc_lock path=0:/ bptr=1004fb8f key=1 access=-2 dir=1
+wb free_lock path=0:/ bptr=1004fb8f key=1
+wb copy_dir src=0:/ srclock=1004ef57 key=1
+wb alloc_lock path=0:/ bptr=1004fd39 key=1 access=-2 dir=1
+wb copy_dir ok src=0:/ dstlock=1004fd39 key=1
+wb info type=25 blocks=20000 used=154 bsize=512 vnode=100397b1 state=82
+wb info type=26 blocks=20000 used=154 bsize=512 vnode=100397b1 state=82
 wb create_dir path=0:/Rename_Me
-wb alloc_lock path=0:/Rename_Me bptr=10063ae3 key=345928225 access=-2 dir=1
-wb create_dir ok path=0:/Rename_Me lock=10063ae3
-wb free_lock path=0:/Rename_Me bptr=10063ae3 key=345928225
-wb locate path=0:/Rename_Me.info access=-2 base=268742093 name=268800295
+wb close_dir_scan path=0:/
+wb alloc_lock path=0:/Rename_Me bptr=10065173 key=1014 access=-2 dir=1
+wb create_dir ok path=0:/Rename_Me lock=10065173
+wb free_lock path=0:/Rename_Me bptr=10065173 key=1014
+wb locate path=0:/Rename_Me.info access=-2 base=268758871 name=268802357
 wb locate failed path=0:/Rename_Me.info fr=4 err=205
 wb open path=0:/Rename_Me.info mode=10 write=1
-wb open ok path=0:/Rename_Me.info fharg=10063b01
+wb open ok path=0:/Rename_Me.info fharg=1006519f
 wb write path=0:/Rename_Me.info req=628 actual=628
 wb end path=0:/Rename_Me.info write=1
 wb end result path=0:/Rename_Me.info sync=0 close=0
-wb locate path=0:/Rename_Me.info access=-2 base=268742093 name=268800295
-wb alloc_lock path=0:/Rename_Me.info bptr=10063afb key=313079949 access=-2 dir=0
-wb locate ok path=0:/Rename_Me.info lock=10063afb key=313079949
+wb locate path=0:/Rename_Me.info access=-2 base=268758871 name=268802357
+wb alloc_lock path=0:/Rename_Me.info bptr=1006518b key=1015 access=-2 dir=0
 wb examine_object path=0:/Rename_Me.info dir=0
-wb free_lock path=0:/Rename_Me.info bptr=10063afb key=313079949
-wb locate path=0:/Rename_Me.info access=-2 base=268742093 name=268800323
-wb alloc_lock path=0:/Rename_Me.info bptr=10063ae3 key=313079949 access=-2 dir=0
-wb locate ok path=0:/Rename_Me.info lock=10063ae3 key=313079949
+wb free_lock path=0:/Rename_Me.info bptr=1006518b key=1015
+wb locate path=0:/Rename_Me.info access=-2 base=268758871 name=268802385
+wb alloc_lock path=0:/Rename_Me.info bptr=10065173 key=1015 access=-2 dir=0
 wb examine_object path=0:/Rename_Me.info dir=0
-wb free_lock path=0:/Rename_Me.info bptr=10063ae3 key=313079949
-wb locate path=0:/ access=-2 base=268742093 name=268800406
-wb alloc_lock path=0:/ bptr=10063ae3 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=10063ae3 key=1253196256
-wb copy_dir src=0:/ srclock=10063ae3 key=1253196256
-wb alloc_lock path=0:/ bptr=10063b79 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10063b79 key=1253196256
-wb free_lock path=0:/ bptr=10063ae3 key=1253196256
-wb locate path=0:/ access=-2 base=268744235 name=268828164
-wb alloc_lock path=0:/ bptr=10050169 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=10050169 key=1253196256
-wb same_lock a=0:/ alock=268732389 akey=1253196256 b=0:/ block=268843897 bkey=1253196256
-wb same_lock result same
-wb free_lock path=0:/ bptr=10063b79 key=1253196256
-wb free_lock path=0:/ bptr=10050169 key=1253196256
-wb free_lock path=0:/ bptr=1004b62b key=1253196256
-wb free_lock path=0:/ bptr=1004fddd key=1253196256
-wb free_lock path=0:/ bptr=1004adcd key=1253196256
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb examine_next parent=0:/ name=Rename_Me key=345928225
-wb examine_next parent=0:/ name=test.txt key=851118898
-wb examine_next parent=0:/ name=long test file name.txt key=749403421
-wb examine_next parent=0:/ name=ENC_TEST key=1226172461
-wb examine_next parent=0:/ name=‚†„”.txt key=374435358
-wb examine_next parent=0:/ name=Rename_Me.info key=313079949
-wb locate path=0:/Rename_Me.info access=-2 base=268732389 name=268647564
-wb alloc_lock path=0:/Rename_Me.info bptr=1004adeb key=313079949 access=-2 dir=0
-wb locate ok path=0:/Rename_Me.info lock=1004adeb key=313079949
+wb free_lock path=0:/Rename_Me.info bptr=10065173 key=1015
+wb locate path=0:/ access=-2 base=268758871 name=268802468
+wb alloc_lock path=0:/ bptr=10065173 key=1 access=-2 dir=1
+wb copy_dir src=0:/ srclock=10065173 key=1
+wb alloc_lock path=0:/ bptr=10065209 key=1 access=-2 dir=1
+wb copy_dir ok src=0:/ dstlock=10065209 key=1
+wb free_lock path=0:/ bptr=10065173 key=1
+wb locate path=0:/ access=-2 base=268761829 name=268761780
+wb alloc_lock path=0:/ bptr=1004fe47 key=1 access=-2 dir=1
+wb same_lock aarg=268734207 a=40123bfc akey=1 barg=268849673 b=40194824 bkey=1 reply=1
+wb locate path=0:/Rename_Me access=-2 base=268849673 name=268649848
+wb alloc_lock path=0:/Rename_Me bptr=1004ff8f key=1014 access=-2 dir=1
+wb examine_object path=0:/Rename_Me dir=1
+wb examine_object opendir path=0:/Rename_Me fr=0
+wb locate path=0:/Rename_Me.info access=-2 base=268849673 name=268649699
+wb alloc_lock path=0:/Rename_Me.info bptr=10050531 key=1015 access=-2 dir=0
 wb examine_object path=0:/Rename_Me.info dir=0
-wb free_lock path=0:/Rename_Me.info bptr=1004adeb key=313079949
+wb free_lock path=0:/Rename_Me.info bptr=10050531 key=1015
 wb open path=0:/Rename_Me.info mode=1 write=0
-wb open ok path=0:/Rename_Me.info fharg=1004e223
+wb open ok path=0:/Rename_Me.info fharg=10050531
 wb end path=0:/Rename_Me.info write=0
 wb end result path=0:/Rename_Me.info sync=0 close=0
-wb examine_next end path=0:/
-wb info type=25 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb info type=26 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb copy_dir src=0:/ srclock=100487e5 key=1253196256
-wb alloc_lock path=0:/ bptr=1004e223 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004e223 key=1253196256
-wb free_lock path=0:/ bptr=1004e223 key=1253196256
-wb copy_dir src=0:/ srclock=100487e5 key=1253196256
-wb alloc_lock path=0:/ bptr=1004fddd key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004fddd key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=10050169 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10050169 key=1253196256
-wb locate path=0:/ access=-2 base=268763497 name=268781805
-wb alloc_lock path=0:/ bptr=100501ff key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=100501ff key=1253196256
-wb free_lock path=0:/ bptr=100501ff key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=100501ff key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=100501ff key=1253196256
-wb rename old=0:/Rename_Me new=0:/Rename_Me2
-wb rename ok old=0:/Rename_Me new=0:/Rename_Me2
-wb rename old=0:/Rename_Me.info new=0:/Rename_Me2.info
-wb rename ok old=0:/Rename_Me.info new=0:/Rename_Me2.info
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=10056289 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10056289 key=1253196256
-wb same_lock a=0:/ alock=268788361 akey=1253196256 b=0:/ block=268732389 bkey=1253196256
-wb same_lock result same
-wb free_lock path=0:/ bptr=10056289 key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=10056289 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10056289 key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=100563a3 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=100563a3 key=1253196256
-wb same_lock a=0:/ alock=268732389 akey=1253196256 b=0:/ block=268788361 bkey=1253196256
-wb same_lock result same
-wb free_lock path=0:/ bptr=10056289 key=1253196256
-wb parent root src=0:/ -> 0
-wb free_lock path=0:/ bptr=100563a3 key=1253196256
-wb locate path=0:/ access=-2 base=268762589 name=268672656
-wb alloc_lock path=0:/ bptr=1005627d key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=1005627d key=1253196256
-wb locate path=0:/ access=-2 base=268728041 name=268788517
-wb alloc_lock path=0:/ bptr=100563a3 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=100563a3 key=1253196256
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb same_lock a=0:/ alock=268732389 akey=1253196256 b=0:/ block=268788643 bkey=1253196256
-wb same_lock result same
-wb locate path=0:/Rename_Me access=-2 base=268732389 name=268647933
-wb locate failed path=0:/Rename_Me fr=4 err=205
-wb free_lock path=0:/ bptr=100563a3 key=1253196256
-wb free_lock path=0:/ bptr=1005627d key=1253196256
-wb locate path=0:/ access=-2 base=268763497 name=268781804
-wb alloc_lock path=0:/ bptr=10050295 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=10050295 key=1253196256
-wb free_lock path=0:/ bptr=10050295 key=1253196256
-wb free_lock path=0:/ bptr=10050169 key=1253196256
-wb free_lock path=0:/ bptr=100501ff key=1253196256
-wb free_lock path=0:/ bptr=1004fddd key=1253196256
-wb info type=25 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb info type=26 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb copy_dir src=0:/ srclock=100487e5 key=1253196256
-wb alloc_lock path=0:/ bptr=1004e223 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004e223 key=1253196256
-wb free_lock path=0:/ bptr=1004e223 key=1253196256
-wb copy_dir src=0:/ srclock=100487e5 key=1253196256
-wb alloc_lock path=0:/ bptr=1004fddd key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004fddd key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=10050169 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10050169 key=1253196256
-wb locate path=0:/ access=-2 base=268763497 name=268781805
-wb alloc_lock path=0:/ bptr=100501ff key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=100501ff key=1253196256
-wb free_lock path=0:/ bptr=100501ff key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=100501ff key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=100501ff key=1253196256
-wb info type=25 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb info type=26 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=1005627d key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1005627d key=1253196256
-wb same_lock a=0:/ alock=268788349 akey=1253196256 b=0:/ block=268732389 bkey=1253196256
-wb same_lock result same
-wb free_lock path=0:/ bptr=1005627d key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=1005627d key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1005627d key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=100563c1 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=100563c1 key=1253196256
-wb same_lock a=0:/ alock=268732389 akey=1253196256 b=0:/ block=268788349 bkey=1253196256
-wb same_lock result same
-wb free_lock path=0:/ bptr=1005627d key=1253196256
-wb parent root src=0:/ -> 0
-wb free_lock path=0:/ bptr=100563c1 key=1253196256
-wb locate path=0:/ access=-2 base=268762589 name=268672656
-wb alloc_lock path=0:/ bptr=1005627d key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=1005627d key=1253196256
-wb locate path=0:/ access=-2 base=268728041 name=268727943
-wb alloc_lock path=0:/ bptr=100563c1 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=100563c1 key=1253196256
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb same_lock a=0:/ alock=268732389 akey=1253196256 b=0:/ block=268788673 bkey=1253196256
-wb same_lock result same
-wb locate path=0:/Rename_Me access=-2 base=268732389 name=268647933
-wb locate failed path=0:/Rename_Me fr=4 err=205
-wb free_lock path=0:/ bptr=100563c1 key=1253196256
-wb free_lock path=0:/ bptr=1005627d key=1253196256
-wb locate path=0:/ access=-2 base=268763497 name=268781804
-wb alloc_lock path=0:/ bptr=10050295 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=10050295 key=1253196256
-wb free_lock path=0:/ bptr=10050295 key=1253196256
-wb free_lock path=0:/ bptr=10050169 key=1253196256
-wb free_lock path=0:/ bptr=100501ff key=1253196256
-wb free_lock path=0:/ bptr=1004fddd key=1253196256
-wb info type=25 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb info type=26 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb examine_next parent=0:/ name=test.txt key=851118898
-wb examine_next parent=0:/ name=long test file name.txt key=749403421
-wb examine_next parent=0:/ name=ENC_TEST key=1226172461
-wb examine_next parent=0:/ name=‚†„”.txt key=374435358
-wb examine_next parent=0:/ name=Rename_Me2 key=345928225
-wb examine_next parent=0:/ name=Rename_Me2.info key=313079949
-wb locate path=0:/Rename_Me2.info access=-2 base=268732389 name=268647563
-wb alloc_lock path=0:/Rename_Me2.info bptr=1004ade9 key=313079949 access=-2 dir=0
-wb locate ok path=0:/Rename_Me2.info lock=1004ade9 key=313079949
-wb examine_object path=0:/Rename_Me2.info dir=0
-wb free_lock path=0:/Rename_Me2.info bptr=1004ade9 key=313079949
-wb open path=0:/Rename_Me2.info mode=1 write=0
-wb open ok path=0:/Rename_Me2.info fharg=1004e223
-wb end path=0:/Rename_Me2.info write=0
-wb end result path=0:/Rename_Me2.info sync=0 close=0
-wb examine_next end path=0:/
-wb copy_dir src=0:/ srclock=100487e5 key=1253196256
-wb alloc_lock path=0:/ bptr=1004e223 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004e223 key=1253196256
-wb free_lock path=0:/ bptr=1004e223 key=1253196256
-wb copy_dir src=0:/ srclock=100487e5 key=1253196256
-wb alloc_lock path=0:/ bptr=1004fddd key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004fddd key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=10050169 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10050169 key=1253196256
-wb locate path=0:/ access=-2 base=268763497 name=268781805
-wb alloc_lock path=0:/ bptr=100501ff key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=100501ff key=1253196256
-wb free_lock path=0:/ bptr=100501ff key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=100501ff key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=100501ff key=1253196256
-wb info type=25 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb info type=26 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb rename old=0:/Rename_Me2 new=0:/Rename_Me
-wb rename ok old=0:/Rename_Me2 new=0:/Rename_Me
-wb rename old=0:/Rename_Me2.info new=0:/Rename_Me.info
-wb rename ok old=0:/Rename_Me2.info new=0:/Rename_Me.info
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=10056289 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10056289 key=1253196256
-wb same_lock a=0:/ alock=268788361 akey=1253196256 b=0:/ block=268732389 bkey=1253196256
-wb same_lock result same
-wb free_lock path=0:/ bptr=10056289 key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=10056289 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10056289 key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=100563d5 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=100563d5 key=1253196256
-wb same_lock a=0:/ alock=268732389 akey=1253196256 b=0:/ block=268788361 bkey=1253196256
-wb same_lock result same
-wb free_lock path=0:/ bptr=10056289 key=1253196256
-wb parent root src=0:/ -> 0
-wb free_lock path=0:/ bptr=100563d5 key=1253196256
-wb locate path=0:/ access=-2 base=268762589 name=268672656
-wb alloc_lock path=0:/ bptr=1005627d key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=1005627d key=1253196256
-wb locate path=0:/ access=-2 base=268728041 name=268764427
-wb alloc_lock path=0:/ bptr=100563d5 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=100563d5 key=1253196256
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb same_lock a=0:/ alock=268732389 akey=1253196256 b=0:/ block=268788693 bkey=1253196256
-wb same_lock result same
-wb locate path=0:/Rename_Me2 access=-2 base=268732389 name=268647933
-wb locate failed path=0:/Rename_Me2 fr=4 err=205
-wb free_lock path=0:/ bptr=100563d5 key=1253196256
-wb free_lock path=0:/ bptr=1005627d key=1253196256
-wb locate path=0:/ access=-2 base=268763497 name=268781804
-wb alloc_lock path=0:/ bptr=10050295 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=10050295 key=1253196256
-wb free_lock path=0:/ bptr=10050295 key=1253196256
-wb free_lock path=0:/ bptr=10050169 key=1253196256
-wb free_lock path=0:/ bptr=100501ff key=1253196256
-wb free_lock path=0:/ bptr=1004fddd key=1253196256
-wb info type=25 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb info type=26 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb examine_next parent=0:/ name=Rename_Me key=345928225
-wb examine_next parent=0:/ name=test.txt key=851118898
-wb examine_next parent=0:/ name=long test file name.txt key=749403421
-wb examine_next parent=0:/ name=ENC_TEST key=1226172461
-wb examine_next parent=0:/ name=‚†„”.txt key=374435358
-wb examine_next parent=0:/ name=Rename_Me.info key=313079949
-wb locate path=0:/Rename_Me.info access=-2 base=268732389 name=268647564
-wb alloc_lock path=0:/Rename_Me.info bptr=1004adeb key=313079949 access=-2 dir=0
-wb locate ok path=0:/Rename_Me.info lock=1004adeb key=313079949
-wb examine_object path=0:/Rename_Me.info dir=0
-wb free_lock path=0:/Rename_Me.info bptr=1004adeb key=313079949
-wb open path=0:/Rename_Me.info mode=1 write=0
-wb open ok path=0:/Rename_Me.info fharg=1004e223
-wb end path=0:/Rename_Me.info write=0
-wb end result path=0:/Rename_Me.info sync=0 close=0
-wb examine_next end path=0:/
-wb copy_dir src=0:/ srclock=100487e5 key=1253196256
-wb alloc_lock path=0:/ bptr=1004e223 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004e223 key=1253196256
-wb free_lock path=0:/ bptr=1004e223 key=1253196256
-wb copy_dir src=0:/ srclock=100487e5 key=1253196256
-wb alloc_lock path=0:/ bptr=1004fddd key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004fddd key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=10050169 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10050169 key=1253196256
-wb locate path=0:/ access=-2 base=268763497 name=268781805
-wb alloc_lock path=0:/ bptr=100501ff key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=100501ff key=1253196256
-wb free_lock path=0:/ bptr=100501ff key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=100501ff key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=100501ff key=1253196256
-wb rename old=0:/Rename_Me new=0:/Rename_Me2
-wb rename ok old=0:/Rename_Me new=0:/Rename_Me2
-wb rename old=0:/Rename_Me.info new=0:/Rename_Me2.info
-wb rename ok old=0:/Rename_Me.info new=0:/Rename_Me2.info
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=10056289 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10056289 key=1253196256
-wb same_lock a=0:/ alock=268788361 akey=1253196256 b=0:/ block=268732389 bkey=1253196256
-wb same_lock result same
-wb free_lock path=0:/ bptr=10056289 key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=10056289 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10056289 key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=100563e9 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=100563e9 key=1253196256
-wb same_lock a=0:/ alock=268732389 akey=1253196256 b=0:/ block=268788361 bkey=1253196256
-wb same_lock result same
-wb free_lock path=0:/ bptr=10056289 key=1253196256
-wb parent root src=0:/ -> 0
-wb free_lock path=0:/ bptr=100563e9 key=1253196256
-wb locate path=0:/ access=-2 base=268762589 name=268672656
-wb alloc_lock path=0:/ bptr=1005627d key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=1005627d key=1253196256
-wb locate path=0:/ access=-2 base=268728041 name=268741941
-wb alloc_lock path=0:/ bptr=100563e9 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=100563e9 key=1253196256
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb same_lock a=0:/ alock=268732389 akey=1253196256 b=0:/ block=268788713 bkey=1253196256
-wb same_lock result same
-wb locate path=0:/Rename_Me access=-2 base=268732389 name=268647933
-wb locate failed path=0:/Rename_Me fr=4 err=205
-wb free_lock path=0:/ bptr=100563e9 key=1253196256
-wb free_lock path=0:/ bptr=1005627d key=1253196256
-wb locate path=0:/ access=-2 base=268763497 name=268781804
-wb alloc_lock path=0:/ bptr=10050295 key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=10050295 key=1253196256
-wb free_lock path=0:/ bptr=10050295 key=1253196256
-wb free_lock path=0:/ bptr=10050169 key=1253196256
-wb free_lock path=0:/ bptr=100501ff key=1253196256
-wb free_lock path=0:/ bptr=1004fddd key=1253196256
-wb info type=25 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb info type=26 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb examine_object path=0:/ dir=1
-wb examine_object opendir path=0:/ fr=0
-wb examine_next parent=0:/ name=test.txt key=851118898
-wb examine_next parent=0:/ name=long test file name.txt key=749403421
-wb examine_next parent=0:/ name=ENC_TEST key=1226172461
-wb examine_next parent=0:/ name=‚†„”.txt key=374435358
-wb examine_next parent=0:/ name=Rename_Me2 key=345928225
-wb examine_next parent=0:/ name=Rename_Me2.info key=313079949
-wb locate path=0:/Rename_Me2.info access=-2 base=268732389 name=268647563
-wb alloc_lock path=0:/Rename_Me2.info bptr=1004b62b key=313079949 access=-2 dir=0
-wb locate ok path=0:/Rename_Me2.info lock=1004b62b key=313079949
-wb examine_object path=0:/Rename_Me2.info dir=0
-wb free_lock path=0:/Rename_Me2.info bptr=1004b62b key=313079949
-wb open path=0:/Rename_Me2.info mode=1 write=0
-wb open ok path=0:/Rename_Me2.info fharg=1004e223
-wb end path=0:/Rename_Me2.info write=0
-wb end result path=0:/Rename_Me2.info sync=0 close=0
-wb examine_next end path=0:/
-wb info type=25 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb info type=26 blocks=20000 used=138 bsize=512 vnode=10039043 state=82
-wb copy_dir src=0:/ srclock=100487e5 key=1253196256
-wb alloc_lock path=0:/ bptr=1004e223 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004e223 key=1253196256
-wb free_lock path=0:/ bptr=1004e223 key=1253196256
-wb copy_dir src=0:/ srclock=100487e5 key=1253196256
-wb alloc_lock path=0:/ bptr=1004fddd key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=1004fddd key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=10050169 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10050169 key=1253196256
-wb locate path=0:/ access=-2 base=268763497 name=268781805
-wb alloc_lock path=0:/ bptr=100501ff key=1253196256 access=-2 dir=1
-wb locate ok path=0:/ lock=100501ff key=1253196256
-wb free_lock path=0:/ bptr=100501ff key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=100501ff key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=100501ff key=1253196256
-wb rename old=0:/Rename_Me2 new=0:/Renamed
-wb rename ok old=0:/Rename_Me2 new=0:/Renamed
-wb rename old=0:/Rename_Me2.info new=0:/Renamed.info
-wb rename ok old=0:/Rename_Me2.info new=0:/Renamed.info
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=10056289 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10056289 key=1253196256
-wb same_lock a=0:/ alock=268788361 akey=1253196256 b=0:/ block=268732389 bkey=1253196256
-wb same_lock result same
-wb free_lock path=0:/ bptr=10056289 key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=10056289 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=10056289 key=1253196256
-wb copy_dir src=0:/ srclock=1004fddd key=1253196256
-wb alloc_lock path=0:/ bptr=100563f3 key=1253196256 access=-2 dir=1
-wb copy_dir ok src=0:/ dstlock=100563f3 key=1253196256
-wb parent root src=0:/ -> 0
-wb same_lock a=0:/ alock=268732389 akey=1253196256 b=0:/ block=268788361 bkey=1253196256
+wb free_lock path=0:/Rename_Me bptr=1004ff8f key=1014
+wb locate path=0:/Rename_Me access=-2 base=268849673 name=268649846
+wb alloc_lock path=0:/Rename_Me bptr=1004ff8f key=1014 access=-2 dir=1
+wb examine_object path=0:/Rename_Me dir=1
+wb examine_object opendir path=0:/Rename_Me fr=0
+wb parent src=0:/Rename_Me parent=0:/
+wb alloc_lock path=0:/ bptr=10050657 key=1 access=-2 dir=1
+wb parent ok src=0:/Rename_Me parent=0:/ lock=10050657 key=1
+wb same_lock aarg=268764759 a=4014195c akey=1 barg=268849673 b=40194824 bkey=1 reply=1
+wb free_lock path=0:/ bptr=10050657 key=1
+wb free_lock path=0:/Rename_Me bptr=1004ff8f key=1014
+wb free_lock path=0:/ bptr=10065209 key=1
+wb free_lock path=0:/ bptr=1004fe47 key=1
+wb free_lock path=0:/ bptr=1004fae5 key=1
+wb free_lock path=0:/ bptr=1004fd39 key=1
+wb free_lock path=0:/ bptr=1004ef57 key=1
+wb copy_dir src=0:/ srclock=10048eff key=1
+wb alloc_lock path=0:/ bptr=1004eee1 key=1 access=-2 dir=1
+wb copy_dir ok src=0:/ dstlock=1004eee1 key=1
+wb free_lock path=0:/ bptr=1004eee1 key=1
+wb copy_dir src=0:/ srclock=10048eff key=1
+wb alloc_lock path=0:/ bptr=1004eee1 key=1 access=-2 dir=1
+wb copy_dir ok src=0:/ dstlock=1004eee1 key=1
+wb copy_dir src=0:/ srclock=1004eee1 key=1
+wb alloc_lock path=0:/ bptr=1004fac9 key=1 access=-2 dir=1
+wb copy_dir ok src=0:/ dstlock=1004fac9 key=1
+wb locate path=0:/ access=-2 base=268761801 name=268761753
+wb alloc_lock path=0:/ bptr=1004fc03 key=1 access=-2 dir=1
+wb free_lock path=0:/ bptr=1004fc03 key=1
+wb copy_dir src=0:/ srclock=1004eee1 key=1
+wb alloc_lock path=0:/ bptr=1004fc03 key=1 access=-2 dir=1
+wb copy_dir ok src=0:/ dstlock=1004fc03 key=1
+wb info type=25 blocks=20000 used=158 bsize=512 vnode=100397b1 state=82
+wb info type=26 blocks=20000 used=158 bsize=512 vnode=100397b1 state=82
+wb rename old=0:/Rename_Me new=0:/Renamed6
+wb rename ok old=0:/Rename_Me new=0:/Renamed6
+wb rename old=0:/Rename_Me.info new=0:/Renamed6.info
+wb rename ok old=0:/Rename_Me.info new=0:/Renamed6.info
+wb copy_dir src=0:/ srclock=1004eee1 key=1
+wb alloc_lock path=0:/ bptr=10056f6f key=1 access=-2 dir=1
+wb copy_dir ok src=0:/ dstlock=10056f6f key=1
+wb same_lock aarg=268791663 a=4015bdbc akey=1 barg=268734207 b=40123bfc bkey=1 reply=1
+wb free_lock path=0:/ bptr=10056f6f key=1
+wb copy_dir src=0:/ srclock=1004eee1 key=1
+wb alloc_lock path=0:/ bptr=10050509 key=1 access=-2 dir=1
+wb copy_dir ok src=0:/ dstlock=10050509 key=1
+wb copy_dir src=0:/ srclock=1004eee1 key=1
+wb alloc_lock path=0:/ bptr=10056f6f key=1 access=-2 dir=1
+wb copy_dir ok src=0:/ dstlock=10056f6f key=1
+wb same_lock aarg=268734207 a=40123bfc akey=1 barg=268764425 b=40141424 bkey=1 reply=1
+wb locate path=0:/Renamed6 access=-2 base=268764425 name=268649848
+wb alloc_lock path=0:/Renamed6 bptr=10057005 key=1016 access=-2 dir=1

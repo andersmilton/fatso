@@ -41,6 +41,7 @@ struct FatsoKeyMap {
 static struct FatsoLock *active_locks = NULL;
 static struct FatsoFile *active_files = NULL;
 static struct FatsoKeyMap *key_maps = NULL;
+static LONG next_key = 1000;
 
 static int ensure_mounted_or_reply(struct DosPacket *pkt) {
   LONG err = fatso_ensure_mounted();
@@ -524,17 +525,13 @@ static FRESULT stat_with_display_fallback(char *path, ULONG path_size,
   return res;
 }
 
-static LONG hash_key_for_path(const char *path) {
-  ULONG hash = 2166136261UL;
-  const UBYTE *p = (const UBYTE *)path;
+static LONG allocate_key(void) {
+  LONG key = next_key++;
 
-  while (*p != '\0') {
-    hash ^= *p++;
-    hash *= 16777619UL;
+  if (next_key <= 0 || next_key > 0x3fffffffL) {
+    next_key = 1000;
   }
-
-  hash &= 0x7fffffffUL;
-  return hash == 0 ? 1 : (LONG)hash;
+  return key;
 }
 
 static struct FatsoKeyMap *find_key_map(const char *path) {
@@ -551,30 +548,27 @@ static struct FatsoKeyMap *find_key_map(const char *path) {
 static LONG lock_key_for_path(const char *path) {
   struct FatsoKeyMap *map;
 
-  if (path == NULL) {
+  if (path == NULL || strcmp(path, FATSO_FATFS_DRIVE "/") == 0) {
     return 1;
   }
   map = find_key_map(path);
   if (map != NULL) {
     return map->key;
   }
-  return hash_key_for_path(path);
+
+  map = (struct FatsoKeyMap *)AllocVec(sizeof(*map), MEMF_PUBLIC | MEMF_CLEAR);
+  if (map == NULL) {
+    return 2;
+  }
+  copy_string(map->path, path, sizeof(map->path));
+  map->key = allocate_key();
+  map->next = key_maps;
+  key_maps = map;
+  return map->key;
 }
 
 static void remember_key_for_path(const char *path) {
-  struct FatsoKeyMap *map;
-
-  if (path == NULL || find_key_map(path) != NULL) {
-    return;
-  }
-  map = (struct FatsoKeyMap *)AllocVec(sizeof(*map), MEMF_PUBLIC | MEMF_CLEAR);
-  if (map == NULL) {
-    return;
-  }
-  copy_string(map->path, path, sizeof(map->path));
-  map->key = hash_key_for_path(path);
-  map->next = key_maps;
-  key_maps = map;
+  (void)lock_key_for_path(path);
 }
 
 static void forget_key_for_path(const char *path) {
@@ -594,26 +588,16 @@ static void forget_key_for_path(const char *path) {
 }
 
 static void rename_key_for_path(const char *old_path, const char *new_path) {
-  struct FatsoKeyMap *map;
-
   if (old_path == NULL || new_path == NULL) {
     return;
   }
+
+  /* Treat renamed objects as new public identities.  Workbench's rename
+     refresh path can hold stale icon state for the old name, so avoid making
+     the newly located object indistinguishable from the pre-rename one. */
+  forget_key_for_path(old_path);
   forget_key_for_path(new_path);
-  map = find_key_map(old_path);
-  if (map != NULL) {
-    copy_string(map->path, new_path, sizeof(map->path));
-  } else {
-    map =
-        (struct FatsoKeyMap *)AllocVec(sizeof(*map), MEMF_PUBLIC | MEMF_CLEAR);
-    if (map == NULL) {
-      return;
-    }
-    copy_string(map->path, new_path, sizeof(map->path));
-    map->key = hash_key_for_path(old_path);
-    map->next = key_maps;
-    key_maps = map;
-  }
+  remember_key_for_path(new_path);
 }
 
 static struct FatsoLock *alloc_lock(const char *path, LONG access,
@@ -644,6 +628,18 @@ static struct FatsoLock *alloc_lock(const char *path, LONG access,
   fatso_log("wb alloc_lock path=%s bptr=%lx key=%ld access=%ld dir=%ld", path,
             MKBADDR(fl), fl->fl.fl_Key, access, (LONG)is_dir);
   return fl;
+}
+
+static void close_active_dir_scans(void) {
+  struct FatsoLock *lock;
+
+  for (lock = active_locks; lock != NULL; lock = lock->next) {
+    if (lock->dir_open) {
+      f_closedir(&lock->dir);
+      lock->dir_open = FALSE;
+      fatso_log("wb close_dir_scan path=%s", lock->path);
+    }
+  }
 }
 
 static void free_lock(struct FatsoLock *fl) {
@@ -962,8 +958,6 @@ void fatso_handle_locate_object(struct DosPacket *pkt) {
     return;
   }
 
-  fatso_log("wb locate ok path=%s lock=%lx key=%ld", path, MKBADDR(fl),
-            fl->fl.fl_Key);
   fatso_reply_packet(pkt, MKBADDR(fl), 0);
 }
 
@@ -1088,8 +1082,20 @@ void fatso_handle_same_lock(struct DosPacket *pkt) {
     result = LOCK_SAME_VOLUME;
   }
 
+  /* On AmigaOS 2.x, dos.library's public SameLock() appears to translate
+     ACTION_SAME_LOCK replies from custom handlers before returning them.  The
+     documented public values are LOCK_SAME=0 and LOCK_SAME_VOLUME=1, but
+     replying with those directly made SameLock() report them swapped for FAT0.
+     Reply with the compatibility values so public SameLock() matches FFS and
+     the documented API. */
+  if (result == LOCK_SAME) {
+    result = LOCK_SAME_VOLUME;
+  } else if (result == LOCK_SAME_VOLUME) {
+    result = LOCK_SAME;
+  }
+
   fatso_log(
-      "wb same_lock aarg=%ld a=%lx akey=%ld barg=%ld b=%lx bkey=%ld result=%ld",
+      "wb same_lock aarg=%ld a=%lx akey=%ld barg=%ld b=%lx bkey=%ld reply=%ld",
       pkt->dp_Arg1, (ULONG)a, a->fl.fl_Key, pkt->dp_Arg2, (ULONG)b,
       b->fl.fl_Key, result);
   fatso_reply_packet(pkt, result, 0);
@@ -1799,6 +1805,7 @@ void fatso_handle_create_dir(struct DosPacket *pkt) {
   }
 
   fatso_log("wb create_dir path=%s", path);
+  close_active_dir_scans();
   res = f_mkdir(path);
   if (res != FR_OK) {
     fatso_log("wb create_dir failed path=%s fr=%ld err=%ld", path, (LONG)res,
@@ -1847,6 +1854,7 @@ void fatso_handle_delete_object(struct DosPacket *pkt) {
   }
 
   fatso_log("wb delete path=%s", path);
+  close_active_dir_scans();
   res = f_unlink(path);
   if (res != FR_OK) {
     fatso_log("wb delete failed path=%s fr=%ld err=%ld", path, (LONG)res,
@@ -2053,12 +2061,25 @@ void fatso_handle_rename_object(struct DosPacket *pkt) {
   }
 
   fatso_log("wb rename old=%s new=%s", old_path, new_path);
+  close_active_dir_scans();
   res = f_rename(old_path, new_path);
   if (res != FR_OK) {
     fatso_log("wb rename failed old=%s new=%s fr=%ld err=%ld", old_path,
               new_path, (LONG)res, fatso_map_fresult(res));
     fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
+  }
+
+  {
+    LONG sync_err;
+
+    sync_err = fatso_disk_sync();
+    if (sync_err != 0) {
+      fatso_log("wb rename sync failed old=%s new=%s err=%ld", old_path,
+                new_path, sync_err);
+      fatso_reply_packet(pkt, DOSFALSE, sync_err);
+      return;
+    }
   }
 
   g_fatso_volume.dirty = TRUE;
@@ -2105,6 +2126,7 @@ void fatso_close_all_objects(void) {
     FreeVec(map);
   }
   key_maps = NULL;
+  next_key = 1000;
 }
 
 void fatso_handle_end(struct DosPacket *pkt) {
