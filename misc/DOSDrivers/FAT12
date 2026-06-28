@@ -1,0 +1,28 @@
+/* DOSDrivers-style entry for fatso FAT12 test image.
+   Emulator hardfile: misc/fat12_1440K.hdf
+   Raw/non-RDB, 512-byte sectors, 2880 sectors.
+
+   Suggested emulator mapping: uaehf.device unit 0.
+   Install as DEVS:DOSDrivers/FAT12, then Mount FAT12:
+ */
+
+FileSystem  = L:fatso
+Device      = uaehf.device
+Unit        = 0
+Flags       = 0
+Surfaces    = 1
+SectorsPerTrack = 1
+SectorSize  = 512
+Reserved    = 0
+Interleave  = 0
+LowCyl      = 0
+HighCyl     = 2879
+Buffers     = 30
+BufMemType  = 0
+MaxTransfer = 0x1fe00
+Mask        = 0x7ffffffe
+StackSize   = 16384
+Priority    = 10
+GlobVec     = -1
+DosType     = 0x4d534400
+Activate    = 0
