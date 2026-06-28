@@ -5,9 +5,13 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TEST_DIR "FAT0:FS_TEST"
-#define PERSIST_DIR "FAT0:FS_TEST/PERSIST"
+#define DEFAULT_TEST_DIR "FAT0:FS_TEST"
 #define BUF_SIZE 256
+
+static char test_dir[BUF_SIZE] = DEFAULT_TEST_DIR;
+static char persist_dir[BUF_SIZE] = DEFAULT_TEST_DIR "/PERSIST";
+#define TEST_DIR test_dir
+#define PERSIST_DIR persist_dir
 
 static int failures = 0;
 
@@ -29,6 +33,16 @@ static void report(int ok, const char *what) {
 static void join_path(char *dst, const char *dir, const char *name) {
   strcpy(dst, dir);
   AddPart((STRPTR)dst, (STRPTR)name, BUF_SIZE);
+}
+
+static void set_test_dir(const char *dir) {
+  if (dir == NULL || dir[0] == '\0') {
+    dir = DEFAULT_TEST_DIR;
+  }
+
+  strncpy(test_dir, dir, sizeof(test_dir) - 1);
+  test_dir[sizeof(test_dir) - 1] = '\0';
+  join_path(persist_dir, test_dir, "PERSIST");
 }
 
 static void cleanup_file(const char *name) {
@@ -1330,24 +1344,39 @@ static void run_default_tests(void) {
 }
 
 int main(int argc, char **argv) {
+  const char *mode = NULL;
+  const char *target = NULL;
+  int i;
+
+  for (i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "persist-create") == 0 ||
+        strcmp(argv[i], "persist-check") == 0) {
+      mode = argv[i];
+    } else {
+      target = argv[i];
+    }
+  }
+
+  set_test_dir(target);
   printf("fatso-dostest running against %s\n", TEST_DIR);
 
-  if (argc > 1 && strcmp(argv[1], "persist-create") == 0) {
+  if (mode != NULL && strcmp(mode, "persist-create") == 0) {
     if (create_persistence_set()) {
       printf("PERSISTENCE MARKER CREATED; reboot/remount, then run: "
-             "fatso-dostest persist-check\n");
+             "fatso-dostest persist-check %s\n",
+             TEST_DIR);
       return RETURN_OK;
     }
-    printf("TESTS FAILED: %d\n", failures);
+    printf("PERSISTENCE MARKER CREATE FAILED failures=%d\n", failures);
     return RETURN_FAIL;
   }
 
-  if (argc > 1 && strcmp(argv[1], "persist-check") == 0) {
+  if (mode != NULL && strcmp(mode, "persist-check") == 0) {
     if (check_persistence_set()) {
       printf("ALL PERSISTENCE TESTS PASSED\n");
       return RETURN_OK;
     }
-    printf("TESTS FAILED: %d\n", failures);
+    printf("PERSISTENCE TESTS FAILED failures=%d\n", failures);
     return RETURN_FAIL;
   }
 

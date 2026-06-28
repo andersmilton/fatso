@@ -2,7 +2,7 @@
 
 Experimental AmigaOS 2.04+ AmigaDOS filehandler for FAT filesystems using Elm-Chan FatFs.
 
-This is still experimental, but it now has a working FAT12/16/32 read/write baseline with long filename support, Workbench volume integration, Western filename/label conversion, and an Amiga-side regression test tool. exFAT support is enabled experimentally within current 32-bit AmigaDOS/block-I/O limits.
+This is still experimental, but it now has a working FAT12/16/32 read/write baseline with long filename support, Workbench volume integration, Western filename/label conversion, and an Amiga-side regression test tool. Small-volume exFAT support is enabled and has passed the same probe, CLI, Workbench, and `fatso-dostest` smoke tests within current 32-bit AmigaDOS/block-I/O limits.
 
 ## Architecture
 
@@ -21,6 +21,7 @@ Implemented and tested on the current emulator/hardfile setup:
 
 - Handler process loop and `ACTION_STARTUP`
 - FAT12/16/32 mounting through FatFs
+- Small exFAT hardfile mounting through FatFs, tested with a 64 MiB raw exFAT image
 - Long filename (LFN) support
 - Amiga Latin-1-ish ↔ FatFs CP850 filename and volume label conversion
 - Workbench volume integration:
@@ -65,12 +66,47 @@ Known remaining gaps:
 - Bounce buffers for `Mask`/memory constraints
 - `BufMemType`-aware transfer allocation
 - Optional 64-bit block-device commands (`TD_READ64`/`TD_WRITE64`, NSD/SCSI direct)
-- exFAT hardening beyond the current experimental 32-bit-limited FatFs enablement
+- exFAT hardening beyond the current small-volume 32-bit-limited FatFs enablement
 - Broader character set/Unicode policy beyond the current Western Latin-1-ish ↔ CP850 mapping
 
-## Hardfile test image
+## Hardfile test images
 
-`misc/fat10M.hdf` is a raw 10MB FAT16 image. On macOS, a raw `.hdf` needs the raw disk image class when attaching:
+The repository includes raw, non-RDB hardfile images for filesystem regression testing:
+
+| Image | Filesystem | Size | Label | Sectors | `HighCyl` | DOSDriver |
+| --- | --- | ---: | --- | ---: | ---: | --- |
+| `misc/fat12_1440K.hdf` | FAT12 | 1.44 MiB | `FAT12TEST` | `2880` | `2879` | `misc/DOSDrivers/FAT12` |
+| `misc/fat16_16M.hdf` | FAT16 | 16 MiB | `FAT16TEST` | `32768` | `32767` | `misc/DOSDrivers/FAT16` |
+| `misc/fat32_64M.hdf` | FAT32 | 64 MiB | `FAT32TEST` | `131072` | `131071` | `misc/DOSDrivers/FAT32` |
+| `misc/exfat64M.hdf` | exFAT | 64 MiB | `EXFAT95` | `131072` | `131071` | `misc/DOSDrivers/EXFAT` |
+
+The DOSDriver entries assume the images are attached to an emulator as raw hardfiles on `uaehf.device` units 0 through 3 respectively. Adjust `Device` and `Unit` if your emulator assigns different units. Install them by copying the desired files to `DEVS:DOSDrivers/`, for example:
+
+```text
+Copy misc/DOSDrivers/FAT12 DEVS:DOSDrivers/FAT12
+Copy misc/DOSDrivers/FAT16 DEVS:DOSDrivers/FAT16
+Copy misc/DOSDrivers/FAT32 DEVS:DOSDrivers/FAT32
+Copy misc/DOSDrivers/EXFAT DEVS:DOSDrivers/EXFAT
+Mount FAT12:
+Mount FAT16:
+Mount FAT32:
+Mount EXFAT:
+```
+
+Then run targeted tests, for example:
+
+```text
+fatso-fatfs-probe uaehf.device 0 2880 0 encoding
+fatso-dostest FAT12:FS_TEST
+fatso-fatfs-probe uaehf.device 1 32768 0 encoding
+fatso-dostest FAT16:FS_TEST
+fatso-fatfs-probe uaehf.device 2 131072 0 encoding
+fatso-dostest FAT32:FS_TEST
+fatso-fatfs-probe uaehf.device 3 131072 0 encoding
+fatso-dostest EXFAT:FS_TEST
+```
+
+`misc/fat10M.hdf` is the older raw 10MB FAT16 image. On macOS, a raw `.hdf` needs the raw disk image class when attaching:
 
 ```sh
 hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage misc/fat10M.hdf
@@ -86,7 +122,7 @@ diskutil eraseVolume "MS-DOS FAT16" FAT10M /dev/disk4
 hdiutil detach /dev/disk4
 ```
 
-For emulator testing, add `misc/fat10M.hdf` as a raw hardfile and use `fatso-hdf.mount.example` as the DOSDrivers entry. Adjust `Device`/`Unit` to match your emulator, e.g. `uaehf.device` unit 0.
+For emulator testing with the older image, add `misc/fat10M.hdf` as a raw hardfile and use `fatso-hdf.mount.example` as the DOSDrivers entry. Adjust `Device`/`Unit` to match your emulator, e.g. `uaehf.device` unit 0.
 
 Probe the hardfile device directly on the Amiga before mounting:
 
@@ -103,6 +139,65 @@ fatso-fatfs-probe uaehf.device 3 20000 0 encoding
 ```
 
 Adjust device, unit, sector count, and flags to match the emulator/device under test.
+
+### Small exFAT hardfile test image
+
+A 64 MiB raw exFAT hardfile has been tested successfully with `fatso-fatfs-probe`, manual CLI create/read/delete, the manual Workbench checklist, and `fatso-dostest EXFAT:FS_TEST`.
+
+Create and format the image on macOS:
+
+```sh
+cd /Users/kludge/dev/uhc/fatso
+dd if=/dev/zero of=misc/exfat64M.hdf bs=1m count=64
+hdiutil attach -nomount -imagekey diskimage-class=CRawDiskImage misc/exfat64M.hdf
+# Suppose it prints /dev/disk7:
+sudo newfs_exfat -v EXFATTEST /dev/disk7
+hdiutil detach /dev/disk7
+```
+
+Add `misc/exfat64M.hdf` to the emulator as a raw, non-RDB hardfile. For a 512-byte-sector 64 MiB image, use:
+
+```text
+sectors = 131072
+LowCyl  = 0
+HighCyl = 131071
+```
+
+Example DOSDriver geometry:
+
+```text
+Device      = uaehf.device
+Unit        = 3
+Flags       = 0
+Surfaces    = 1
+SectorsPerTrack = 1
+SectorSize  = 512
+Reserved    = 0
+Interleave  = 0
+LowCyl      = 0
+HighCyl     = 131071
+Buffers     = 30
+BufMemType  = 0
+```
+
+Probe before mounting through the handler:
+
+```text
+fatso-fatfs-probe uaehf.device 3 131072 0 encoding
+```
+
+A successful exFAT probe should report `f_mount result=0` and `FF_FS_EXFAT=1`. Then mount and run a cautious CLI smoke test before Workbench testing:
+
+```text
+Mount EXFAT:
+List EXFAT:
+MakeDir EXFAT:EXFAT_TEST
+Echo "hello" >EXFAT:EXFAT_TEST/hello.txt
+Type EXFAT:EXFAT_TEST/hello.txt
+Delete EXFAT:EXFAT_TEST/hello.txt
+Delete EXFAT:EXFAT_TEST
+fatso-dostest EXFAT:FS_TEST
+```
 
 ## Charset policy
 
@@ -233,19 +328,28 @@ After installing the handler and DOSDriver:
 2. Open the disk icon from Workbench.
 3. Create, rename, and delete a drawer/file from Workbench if desired.
 4. Use Workbench `Rename...` on the disk icon and confirm:
-   - the icon label updates immediately
+   - the icon label updates
    - the new label persists after reboot/remount
 5. Confirm no placeholder `FAT0:MSD\0` icon appears.
 
+Known Workbench caveat: renaming the disk icon while its volume window is open changes and persists the FAT/exFAT label, but the open window may close when the new volume name takes effect. FFS keeps the window open and retitles it; this remains a known integration difference rather than a data-correctness failure.
+
 ## exFAT status and plan
 
-FatFs exFAT support is enabled experimentally:
+FatFs exFAT support is enabled for small-volume experiments:
 
 ```c
 #define FF_FS_EXFAT 1
 #define FF_LBA64 0
 ```
 
-This is intended first for small exFAT test images/devices that fit within the existing classic 32-bit Amiga block I/O path. Larger media will need a separate 64-bit I/O strategy, likely involving `TD_READ64`/`TD_WRITE64`, NSD, or SCSI-direct style commands depending on the device.
+Current validation covers a 64 MiB raw exFAT hardfile on `uaehf.device` with:
 
-Classic AmigaDOS 2.x packet APIs still expose many file sizes, offsets, and disk block counts as 32-bit `LONG`, so large exFAT files/volumes need explicit overflow handling and documented limits. Initial exFAT validation should focus on mount/list/read/write/rename/delete on small images before enabling large-media behavior.
+- `fatso-fatfs-probe uaehf.device 3 131072 0 encoding`
+- manual CLI create/read/delete
+- the same manual Workbench create/rename/delete behavior observed on FAT12/16/32
+- `fatso-dostest EXFAT:FS_TEST` passing with `ALL TESTS PASSED`
+
+This support is intentionally limited to exFAT images/devices that fit within the existing classic 32-bit Amiga block I/O path. Larger media will need a separate 64-bit I/O strategy, likely involving `TD_READ64`/`TD_WRITE64`, NSD, or SCSI-direct style commands depending on the device.
+
+Classic AmigaDOS 2.x packet APIs still expose many file sizes, offsets, and disk block counts as 32-bit `LONG`. `fatso` now clamps public metadata where possible and rejects file offsets/sizes or classic `CMD_READ`/`CMD_WRITE` byte offsets that would overflow current 32-bit assumptions, but large exFAT files/volumes still need fuller policy, tests, and 64-bit I/O before large-media behavior should be considered supported.

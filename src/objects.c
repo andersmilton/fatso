@@ -358,6 +358,29 @@ static int local_stricmp(const char *a, const char *b) {
   return (int)(unsigned char)*a - (int)(unsigned char)*b;
 }
 
+static ULONG clamp_fsize_to_dos_long(FSIZE_t size) {
+  return size > (FSIZE_t)FATSO_DOS_MAX_LONG ? FATSO_DOS_MAX_LONG : (ULONG)size;
+}
+
+static LONG clamp_block_count_to_dos_long(FSIZE_t size) {
+  FSIZE_t blocks;
+
+  if (g_fatso_volume.block_size == 0) {
+    return 0;
+  }
+  if (size > (FSIZE_t)FATSO_DOS_MAX_LONG) {
+    return (LONG)FATSO_DOS_MAX_LONG;
+  }
+  blocks = (size + (FSIZE_t)g_fatso_volume.block_size - 1) /
+           (FSIZE_t)g_fatso_volume.block_size;
+  return blocks > (FSIZE_t)FATSO_DOS_MAX_LONG ? (LONG)FATSO_DOS_MAX_LONG
+                                              : (LONG)blocks;
+}
+
+static int fsize_fits_dos_long(FSIZE_t size) {
+  return size <= (FSIZE_t)FATSO_DOS_MAX_LONG;
+}
+
 static const char *fi_display_name(const FILINFO *fi) {
 #if FF_USE_LFN
   if (fi->fname[0] != '\0')
@@ -905,10 +928,9 @@ static void fill_fib(struct FileInfoBlock *fib, const FILINFO *fi, BYTE root,
     fib->fib_Protection |= FIBF_WRITE | FIBF_DELETE;
   }
 
-  size = (fi->fsize > 0x7fffffffUL) ? 0x7fffffffUL : (ULONG)fi->fsize;
+  size = clamp_fsize_to_dos_long(fi->fsize);
   fib->fib_Size = (LONG)size;
-  fib->fib_NumBlocks = (LONG)((size + g_fatso_volume.block_size - 1) /
-                              g_fatso_volume.block_size);
+  fib->fib_NumBlocks = clamp_block_count_to_dos_long(fi->fsize);
   if (root && g_fatso_volume.root_date_valid) {
     fib->fib_Date = g_fatso_volume.root_date;
   } else {
@@ -1230,7 +1252,7 @@ static void fill_exall_entry(struct ExAllData *ead, ULONG field_size, LONG type,
     ead->ed_Type = (fi->fattrib & AM_DIR) ? FATSO_DIR_TYPE : FATSO_FILE_TYPE;
   }
   if (type >= ED_SIZE) {
-    size = (fi->fsize > 0x7fffffffUL) ? 0x7fffffffUL : (ULONG)fi->fsize;
+    size = clamp_fsize_to_dos_long(fi->fsize);
     ead->ed_Size = size;
   }
   if (type >= ED_PROTECTION && (fi->fattrib & AM_RDO)) {
@@ -1614,6 +1636,12 @@ void fatso_handle_read(struct DosPacket *pkt) {
     return;
   }
 
+  if (!fsize_fits_dos_long(f_tell(&file->file)) ||
+      (FSIZE_t)requested > (FSIZE_t)FATSO_DOS_MAX_LONG - f_tell(&file->file)) {
+    fatso_reply_packet(pkt, -1, ERROR_OBJECT_TOO_LARGE);
+    return;
+  }
+
   res = f_read(&file->file, buffer, requested, &actual);
   if (res != FR_OK) {
     fatso_reply_packet(pkt, -1, fatso_map_fresult(res));
@@ -1640,6 +1668,12 @@ void fatso_handle_write(struct DosPacket *pkt) {
   }
 
   if (!ensure_writable_or_reply_io(pkt)) {
+    return;
+  }
+
+  if (f_tell(&file->file) > (FSIZE_t)FATSO_DOS_MAX_LONG ||
+      (FSIZE_t)requested > (FSIZE_t)FATSO_DOS_MAX_LONG - f_tell(&file->file)) {
+    fatso_reply_packet(pkt, -1, ERROR_OBJECT_TOO_LARGE);
     return;
   }
 
@@ -1677,9 +1711,13 @@ static int file_offset_from_mode(struct FatsoFile *file, LONG pos, LONG mode,
   }
 
   if (pos < 0) {
-    FSIZE_t delta = (FSIZE_t)(-pos);
+    FSIZE_t delta = (FSIZE_t)(-(pos + 1)) + 1;
     *target_out = delta > base ? 0 : base - delta;
   } else {
+    if (base > (FSIZE_t)FATSO_DOS_MAX_LONG ||
+        (FSIZE_t)pos > (FSIZE_t)FATSO_DOS_MAX_LONG - base) {
+      return 0;
+    }
     *target_out = base + (FSIZE_t)pos;
   }
 
@@ -1704,13 +1742,17 @@ void fatso_handle_seek(struct DosPacket *pkt) {
   }
 
   old = f_tell(&file->file);
+  if (old > (FSIZE_t)FATSO_DOS_MAX_LONG) {
+    fatso_reply_packet(pkt, -1, ERROR_OBJECT_TOO_LARGE);
+    return;
+  }
 
   if (!file_offset_from_mode(file, pos, mode, &target)) {
     fatso_reply_packet(pkt, -1, ERROR_SEEK_ERROR);
     return;
   }
 
-  if (target > 0x7fffffffUL) {
+  if (target > (FSIZE_t)FATSO_DOS_MAX_LONG) {
     fatso_reply_packet(pkt, -1, ERROR_OBJECT_TOO_LARGE);
     return;
   }
@@ -1747,7 +1789,7 @@ void fatso_handle_set_file_size(struct DosPacket *pkt) {
     return;
   }
 
-  if (target > 0x7fffffffUL) {
+  if (target > (FSIZE_t)FATSO_DOS_MAX_LONG) {
     fatso_reply_packet(pkt, -1, ERROR_OBJECT_TOO_LARGE);
     return;
   }

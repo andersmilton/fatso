@@ -516,6 +516,17 @@ static void handle_current_volume(struct DosPacket *pkt) {
   }
 }
 
+static LONG clamp_ulong_to_dos_long(ULONG value) {
+  return value > FATSO_DOS_MAX_LONG ? (LONG)FATSO_DOS_MAX_LONG : (LONG)value;
+}
+
+static ULONG saturated_mul_ulong(ULONG a, ULONG b) {
+  if (b != 0 && a > 0xffffffffUL / b) {
+    return 0xffffffffUL;
+  }
+  return a * b;
+}
+
 static void handle_info(struct DosPacket *pkt) {
   LONG info_arg = pkt->dp_Type == ACTION_INFO ? pkt->dp_Arg2 : pkt->dp_Arg1;
   struct InfoData *info = (struct InfoData *)fatso_packet_ptr(info_arg);
@@ -531,15 +542,15 @@ static void handle_info(struct DosPacket *pkt) {
   info->id_UnitNumber = g_fatso_volume.unit;
   info->id_DiskState =
       g_fatso_volume.read_only ? ID_WRITE_PROTECTED : ID_VALIDATED;
-  info->id_NumBlocks = (LONG)g_fatso_volume.block_count;
+  info->id_NumBlocks = clamp_ulong_to_dos_long(g_fatso_volume.block_count);
   if (g_fatso_volume.mounted &&
       f_getfree(FATSO_FATFS_DRIVE, &free_clusters, &fs) == FR_OK &&
       fs != NULL) {
-    ULONG free_blocks = free_clusters * fs->csize;
-    info->id_NumBlocksUsed =
-        free_blocks < g_fatso_volume.block_count
-            ? (LONG)(g_fatso_volume.block_count - free_blocks)
-            : 0;
+    ULONG free_blocks = saturated_mul_ulong(free_clusters, fs->csize);
+    ULONG used_blocks = free_blocks < g_fatso_volume.block_count
+                            ? g_fatso_volume.block_count - free_blocks
+                            : 0;
+    info->id_NumBlocksUsed = clamp_ulong_to_dos_long(used_blocks);
   }
   info->id_BytesPerBlock = (LONG)g_fatso_volume.block_size;
   info->id_DiskType = FATSO_DOSTYPE;

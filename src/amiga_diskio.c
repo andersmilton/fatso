@@ -53,12 +53,21 @@ static void probe_write_protect(struct FatsoVolume *vol) {
 #endif
 }
 
+static int mul_overflows_ulong(ULONG a, ULONG b) {
+  return b != 0 && a > 0xffffffffUL / b;
+}
+
+static int add_overflows_ulong(ULONG a, ULONG b) {
+  return a > 0xffffffffUL - b;
+}
+
 static void init_geometry_from_envec(struct FatsoVolume *vol) {
   ULONG size_block_longs;
   ULONG surfaces;
   ULONG blocks_per_track;
   ULONG low_cyl;
   ULONG high_cyl;
+  ULONG cylinders;
 
   size_block_longs = envec_value(vol->de, DE_SIZEBLOCK, 128);
   surfaces = envec_value(vol->de, DE_NUMHEADS, 1);
@@ -66,16 +75,31 @@ static void init_geometry_from_envec(struct FatsoVolume *vol) {
   low_cyl = envec_value(vol->de, DE_LOWCYL, 0);
   high_cyl = envec_value(vol->de, DE_UPPERCYL, 0);
 
-  vol->block_size = size_block_longs * sizeof(ULONG);
+  if (mul_overflows_ulong(size_block_longs, sizeof(ULONG))) {
+    vol->block_size = 0;
+  } else {
+    vol->block_size = size_block_longs * sizeof(ULONG);
+  }
   if (vol->block_size == 0) {
     vol->block_size = 512;
   }
 
-  vol->first_block = low_cyl * surfaces * blocks_per_track;
-  vol->block_count =
-      (high_cyl >= low_cyl)
-          ? ((high_cyl - low_cyl + 1) * surfaces * blocks_per_track)
-          : 0;
+  vol->first_block = 0;
+  vol->block_count = 0;
+  if (surfaces != 0 && blocks_per_track != 0 && high_cyl >= low_cyl) {
+    cylinders = high_cyl - low_cyl + 1;
+    if (mul_overflows_ulong(low_cyl, surfaces) ||
+        mul_overflows_ulong(low_cyl * surfaces, blocks_per_track)) {
+      vol->block_count = 0;
+      return;
+    }
+    vol->first_block = low_cyl * surfaces * blocks_per_track;
+
+    if (!mul_overflows_ulong(cylinders, surfaces) &&
+        !mul_overflows_ulong(cylinders * surfaces, blocks_per_track)) {
+      vol->block_count = cylinders * surfaces * blocks_per_track;
+    }
+  }
   vol->max_transfer = envec_value(vol->de, DE_MAXTRANSFER, 0x1fe00UL);
   vol->mask = envec_value(vol->de, DE_MASK, 0xffffffffUL);
   vol->buf_mem_type = envec_value(vol->de, DE_BUFMEMTYPE, MEMF_PUBLIC);
@@ -99,6 +123,31 @@ LONG fatso_disk_open(void) {
 
   init_geometry_from_envec(&g_fatso_volume);
   g_fatso_volume.read_only = FALSE;
+
+  if (g_fatso_volume.block_count == 0 || g_fatso_volume.block_size == 0) {
+    return ERROR_BAD_NUMBER;
+  }
+
+  /* The current implementation issues classic CMD_READ/CMD_WRITE requests with
+     32-bit byte offsets.  Reject geometry that cannot be addressed safely
+     rather than wrapping into the wrong part of the media. */
+  if (g_fatso_volume.block_count != 0) {
+    ULONG last_sector = g_fatso_volume.block_count - 1;
+    ULONG last_block;
+    ULONG last_offset;
+
+    if (add_overflows_ulong(g_fatso_volume.first_block, last_sector)) {
+      return ERROR_OBJECT_TOO_LARGE;
+    }
+    last_block = g_fatso_volume.first_block + last_sector;
+    if (mul_overflows_ulong(last_block, g_fatso_volume.block_size)) {
+      return ERROR_OBJECT_TOO_LARGE;
+    }
+    last_offset = last_block * g_fatso_volume.block_size;
+    if (add_overflows_ulong(last_offset, g_fatso_volume.block_size - 1)) {
+      return ERROR_OBJECT_TOO_LARGE;
+    }
+  }
 
   port = CreateMsgPort();
   if (port == NULL) {
@@ -257,6 +306,10 @@ static DRESULT transfer(WORD command, BYTE *buff, LBA_t sector, UINT count) {
 
     offset = block * sector_size;
     if (sector_size != 0 && offset / sector_size != block) {
+      return RES_PARERR;
+    }
+    if (bytes_this_time == 0 ||
+        bytes_this_time - 1 > FATSO_CLASSIC_IO_MAX_OFFSET - offset) {
       return RES_PARERR;
     }
 

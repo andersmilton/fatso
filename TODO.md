@@ -114,10 +114,14 @@
 ## exFAT / large media roadmap
 
 - [x] Enable FatFs exFAT (`FF_FS_EXFAT = 1`) for small-volume experiments.
+- [x] Create and document a 64 MiB raw exFAT hardfile test recipe.
+- [x] Validate small exFAT hardfile with `fatso-fatfs-probe`, manual CLI smoke test, Workbench smoke test, and `fatso-dostest EXFAT:FS_TEST`/equivalent mounted target.
 - [ ] Decide/implement 64-bit block I/O support strategy.
 - [ ] Define behavior for >2GB files through AmigaDOS 2.x APIs.
-- [ ] Clamp/report overflows for file sizes, offsets, and disk block counts exposed through 32-bit packets.
-- [ ] Add exFAT test images and dedicated probe modes.
+- [x] Add initial clamps/rejections for file sizes, offsets, disk block counts, and classic 32-bit CMD_READ/CMD_WRITE byte-offset overflow.
+- [ ] Expand overflow regression coverage with synthetic/large-image cases.
+- [x] Add raw FAT12/FAT16/FAT32/exFAT test images and preconfigured DOSDriver entries.
+- [ ] Add scripted test-image regeneration and dedicated probe modes.
 - [ ] Revisit character encoding policy for exFAT/LFN Unicode names.
 
 ## Documentation
