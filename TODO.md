@@ -113,11 +113,11 @@
 
 ## exFAT / large media roadmap
 
-- [ ] Enable FatFs exFAT (`FF_FS_EXFAT = 1`) in an experiment branch/config.
+- [x] Enable FatFs exFAT (`FF_FS_EXFAT = 1`) for small-volume experiments.
 - [ ] Decide/implement 64-bit block I/O support strategy.
 - [ ] Define behavior for >2GB files through AmigaDOS 2.x APIs.
 - [ ] Clamp/report overflows for file sizes, offsets, and disk block counts exposed through 32-bit packets.
-- [ ] Add exFAT test images and probe modes.
+- [ ] Add exFAT test images and dedicated probe modes.
 - [ ] Revisit character encoding policy for exFAT/LFN Unicode names.
 
 ## Documentation

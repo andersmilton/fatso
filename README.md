@@ -2,7 +2,7 @@
 
 Experimental AmigaOS 2.04+ AmigaDOS filehandler for FAT filesystems using Elm-Chan FatFs.
 
-This is still experimental, but it now has a working FAT12/16/32 read/write baseline with long filename support, Workbench volume integration, Western filename/label conversion, and an Amiga-side regression test tool. exFAT remains a future milestone.
+This is still experimental, but it now has a working FAT12/16/32 read/write baseline with long filename support, Workbench volume integration, Western filename/label conversion, and an Amiga-side regression test tool. exFAT support is enabled experimentally within current 32-bit AmigaDOS/block-I/O limits.
 
 ## Architecture
 
@@ -65,7 +65,7 @@ Known remaining gaps:
 - Bounce buffers for `Mask`/memory constraints
 - `BufMemType`-aware transfer allocation
 - Optional 64-bit block-device commands (`TD_READ64`/`TD_WRITE64`, NSD/SCSI direct)
-- exFAT configuration and 32-bit AmigaDOS API limit policy
+- exFAT hardening beyond the current experimental 32-bit-limited FatFs enablement
 - Broader character set/Unicode policy beyond the current Western Latin-1-ish ↔ CP850 mapping
 
 ## Hardfile test image
@@ -237,18 +237,15 @@ After installing the handler and DOSDriver:
    - the new label persists after reboot/remount
 5. Confirm no placeholder `FAT0:MSD\0` icon appears.
 
-## exFAT plan
+## exFAT status and plan
 
-FatFs currently has LFN enabled and exFAT disabled in `fatfs/ffconf.h`. Enabling exFAT will require at least:
+FatFs exFAT support is enabled experimentally:
 
 ```c
 #define FF_FS_EXFAT 1
+#define FF_LBA64 0
 ```
 
-Likely also:
+This is intended first for small exFAT test images/devices that fit within the existing classic 32-bit Amiga block I/O path. Larger media will need a separate 64-bit I/O strategy, likely involving `TD_READ64`/`TD_WRITE64`, NSD, or SCSI-direct style commands depending on the device.
 
-```c
-#define FF_LBA64 1
-```
-
-Classic AmigaDOS 2.x packet APIs still expose many file sizes, offsets, and disk block counts as 32-bit `LONG`, so large exFAT files/volumes need explicit overflow handling and documented limits.
+Classic AmigaDOS 2.x packet APIs still expose many file sizes, offsets, and disk block counts as 32-bit `LONG`, so large exFAT files/volumes need explicit overflow handling and documented limits. Initial exFAT validation should focus on mount/list/read/write/rename/delete on small images before enabling large-media behavior.

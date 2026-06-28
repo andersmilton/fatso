@@ -243,10 +243,14 @@
 /  buffer in the filesystem object (FATFS) is used for the file data transfer. */
 
 
-#define FF_FS_EXFAT		0
+#define FF_FS_EXFAT		1
 /* This option switches support for exFAT filesystem. (0:Disable or 1:Enable)
 /  To enable exFAT, also LFN needs to be enabled. (FF_USE_LFN >= 1)
-/  Note that enabling exFAT discards ANSI C (C89) compatibility. */
+/  Note that enabling exFAT discards ANSI C (C89) compatibility.
+/
+/  fatso currently keeps FF_LBA64 disabled and supports exFAT volumes within
+/  the classic 32-bit Amiga block/offset limits. Larger media will need a
+/  separate 64-bit I/O/API policy. */
 
 
 #define FF_FS_NORTC		0

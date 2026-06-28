@@ -1,11 +1,29 @@
-fatso-fatfs-probe device=uaehf.device unit=3 sectors=20000 flags=0
+fatso-fatfs-probe device=uaehf.device unit=3 sectors=131072 flags=0
 fatso_disk_open...
-fatso_disk_open err=0 status=0x00 block_size=512 block_count=20000 first_block=0
+fatso_disk_open err=0 status=0x00 block_size=512 block_count=131072 first_block=0
 disk_read sector 0...
-disk_read result=0 first16: ffffffeb 3c ffffff90 42 53 44 20 20 34 2e 34 00 02 02 01 00
+disk_read result=0 first16: ffffffeb 76 ffffff90 45 58 46 41 54 20 20 20 00 00 00 00 00
 f_mount begin...
 f_mount result=0
+encoding probe: FF_CODE_PAGE=850 FF_LFN_UNICODE=0 FF_FS_EXFAT=1
+mkdir 0:/ENC_TEST fr=8
+create 0:/ENC_TEST/plain-ascii.txt      fr=0 bytes: 30 3a 2f 45 4e 43 5f 54 45 53 54 2f 70 6c 61 69 6e 2d 61 73 63 69 69 2e 74 78 74
+create 0:/ENC_TEST/cafÈ-latin1.txt      fr=0 bytes: 30 3a 2f 45 4e 43 5f 54 45 53 54 2f 63 61 66 e9 2d 6c 61 74 69 6e 31 2e 74 78 74
+create 0:/ENC_TEST/Â‰ˆ-latin1.txt       fr=0 bytes: 30 3a 2f 45 4e 43 5f 54 45 53 54 2f e5 e4 f6 2d 6c 61 74 69 6e 31 2e 74 78 74
+create 0:/ENC_TEST/¸ber-latin1.txt      fr=0 bytes: 30 3a 2f 45 4e 43 5f 54 45 53 54 2f fc 62 65 72 2d 6c 61 74 69 6e 31 2e 74 78 74
+create 0:/ENC_TEST/cafÇ-cp850.txt       fr=0 bytes: 30 3a 2f 45 4e 43 5f 54 45 53 54 2f 63 61 66 82 2d 63 70 38 35 30 2e 74 78 74
+create 0:/ENC_TEST/ÜÑî-cp850.txt        fr=0 bytes: 30 3a 2f 45 4e 43 5f 54 45 53 54 2f 86 84 94 2d 63 70 38 35 30 2e 74 78 74
+create 0:/ENC_TEST/Åber-cp850.txt       fr=0 bytes: 30 3a 2f 45 4e 43 5f 54 45 53 54 2f 81 62 65 72 2d 63 70 38 35 30 2e 74 78 74
+list 0:/ENC_TEST fr=0
+name plain-ascii.txt                  size=21 bytes: 70 6c 61 69 6e 2d 61 73 63 69 69 2e 74 78 74 amiga=plain-ascii.txt amigabytes: 70 6c 61 69 6e 2d 61 73 63 69 69 2e 74 78 74
+name cafÈ-latin1.txt                  size=21 bytes: 63 61 66 e9 2d 6c 61 74 69 6e 31 2e 74 78 74 amiga=caf⁄-latin1.txt amigabytes: 63 61 66 da 2d 6c 61 74 69 6e 31 2e 74 78 74
+name Â‰ˆ-latin1.txt                   size=21 bytes: e5 e4 f6 2d 6c 61 74 69 6e 31 2e 74 78 74 amiga=’ı˜-latin1.txt amigabytes: d5 f5 f7 2d 6c 61 74 69 6e 31 2e 74 78 74
+name ¸ber-latin1.txt                  size=21 bytes: fc 62 65 72 2d 6c 61 74 69 6e 31 2e 74 78 74 amiga=≥ber-latin1.txt amigabytes: b3 62 65 72 2d 6c 61 74 69 6e 31 2e 74 78 74
+name cafÇ-cp850.txt                   size=21 bytes: 63 61 66 82 2d 63 70 38 35 30 2e 74 78 74 amiga=cafÈ-cp850.txt amigabytes: 63 61 66 e9 2d 63 70 38 35 30 2e 74 78 74
+name ÜÑî-cp850.txt                    size=21 bytes: 86 84 94 2d 63 70 38 35 30 2e 74 78 74 amiga=Â‰ˆ-cp850.txt amigabytes: e5 e4 f6 2d 63 70 38 35 30 2e 74 78 74
+name Åber-cp850.txt                   size=21 bytes: 81 62 65 72 2d 63 70 38 35 30 2e 74 78 74 amiga=¸ber-cp850.txt amigabytes: fc 62 65 72 2d 63 70 38 35 30 2e 74 78 74
+list end fr=0
 f_opendir root...
 f_opendir result=0
-FSEVEN~1 0
+ENC_TEST 0
 f_readdir end result=0

@@ -45,8 +45,8 @@ static void run_encoding_probe(void) {
   FILINFO fi;
   FRESULT fr;
 
-  printf("encoding probe: FF_CODE_PAGE=%d FF_LFN_UNICODE=%d\n", FF_CODE_PAGE,
-         FF_LFN_UNICODE);
+  printf("encoding probe: FF_CODE_PAGE=%d FF_LFN_UNICODE=%d FF_FS_EXFAT=%d\n",
+         FF_CODE_PAGE, FF_LFN_UNICODE, FF_FS_EXFAT);
   fr = f_mkdir("0:/ENC_TEST");
   printf("mkdir 0:/ENC_TEST fr=%ld\n", (LONG)fr);
 
