@@ -245,6 +245,7 @@ static LONG register_volume_node(const char *name) {
 
   g_fatso_volume.volume_node->dol_Task = g_fatso_volume.handler_port;
   g_fatso_volume.volume_node->dol_Lock = g_fatso_volume.volume_root_lock;
+  g_fatso_volume.volume_node->dol_misc.dol_volume.dol_LockList = 0;
   g_fatso_volume.volume_node->dol_misc.dol_volume.dol_DiskType = FATSO_DOSTYPE;
   DateStamp(&g_fatso_volume.volume_node->dol_misc.dol_volume.dol_VolumeDate);
 

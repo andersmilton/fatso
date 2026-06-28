@@ -152,37 +152,21 @@ static FRESULT stat_with_display_fallback(char *path, ULONG path_size,
                                           FILINFO *fi);
 
 static void link_volume_lock(struct FatsoLock *fl) {
-  if (fl == NULL || g_fatso_volume.volume_node == NULL) {
-    return;
+  if (fl != NULL) {
+    fl->fl.fl_Link = 0;
   }
-
-  fl->fl.fl_Link = g_fatso_volume.volume_node->dol_misc.dol_volume.dol_LockList;
-  g_fatso_volume.volume_node->dol_misc.dol_volume.dol_LockList = MKBADDR(fl);
+  if (g_fatso_volume.volume_node != NULL) {
+    g_fatso_volume.volume_node->dol_misc.dol_volume.dol_LockList = 0;
+  }
 }
 
 static void unlink_volume_lock(struct FatsoLock *fl) {
-  BPTR *link;
-
-  if (fl == NULL || g_fatso_volume.volume_node == NULL) {
-    return;
+  if (fl != NULL) {
+    fl->fl.fl_Link = 0;
   }
-
-  for (link = &g_fatso_volume.volume_node->dol_misc.dol_volume.dol_LockList;
-       *link != 0;) {
-    struct FatsoLock *cur = lock_from_bptr(*link);
-    if (cur == NULL) {
-      *link = 0;
-      break;
-    }
-    if (cur == fl) {
-      *link = cur->fl.fl_Link;
-      fl->fl.fl_Link = 0;
-      return;
-    }
-    link = &cur->fl.fl_Link;
+  if (g_fatso_volume.volume_node != NULL) {
+    g_fatso_volume.volume_node->dol_misc.dol_volume.dol_LockList = 0;
   }
-
-  fl->fl.fl_Link = 0;
 }
 
 static int append_component(char *out, ULONG out_size, const UBYTE *name,
@@ -1070,35 +1054,45 @@ void fatso_handle_parent(struct DosPacket *pkt) {
   fatso_reply_packet(pkt, MKBADDR(parent), 0);
 }
 
+static int lock_is_active(struct FatsoLock *want) {
+  struct FatsoLock *lock;
+
+  if (want == NULL) {
+    return 0;
+  }
+  for (lock = active_locks; lock != NULL; lock = lock->next) {
+    if (lock == want) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 void fatso_handle_same_lock(struct DosPacket *pkt) {
   struct FatsoLock *a = lock_from_arg(pkt->dp_Arg1);
   struct FatsoLock *b = lock_from_arg(pkt->dp_Arg2);
+  LONG result;
 
-  if (a == NULL || b == NULL) {
+  if (!lock_is_active(a) || !lock_is_active(b)) {
     fatso_log("wb same_lock invalid aarg=%ld barg=%ld a=%lx b=%lx -> diff",
               pkt->dp_Arg1, pkt->dp_Arg2, (ULONG)a, (ULONG)b);
     fatso_reply_packet(pkt, LOCK_DIFFERENT, 0);
     return;
   }
 
-  fatso_log("wb same_lock a=%s alock=%ld akey=%ld b=%s block=%ld bkey=%ld",
-            a->path, pkt->dp_Arg1, a->fl.fl_Key, b->path, pkt->dp_Arg2,
-            b->fl.fl_Key);
-
-  if (a->fl.fl_Task == b->fl.fl_Task && a->fl.fl_Volume == b->fl.fl_Volume &&
-      a->fl.fl_Key == b->fl.fl_Key) {
-    fatso_log("wb same_lock result same");
-    fatso_reply_packet(pkt, LOCK_SAME, 0);
-    return;
-  }
-
-  if (strcmp(a->path, b->path) == 0) {
-    fatso_log("wb same_lock result same-by-path");
-    fatso_reply_packet(pkt, LOCK_SAME, 0);
+  if (a->fl.fl_Task != b->fl.fl_Task || a->fl.fl_Volume != b->fl.fl_Volume) {
+    result = LOCK_DIFFERENT;
+  } else if (a->fl.fl_Key == b->fl.fl_Key) {
+    result = LOCK_SAME;
   } else {
-    fatso_log("wb same_lock result same-volume");
-    fatso_reply_packet(pkt, LOCK_SAME_VOLUME, 0);
+    result = LOCK_SAME_VOLUME;
   }
+
+  fatso_log(
+      "wb same_lock aarg=%ld a=%lx akey=%ld barg=%ld b=%lx bkey=%ld result=%ld",
+      pkt->dp_Arg1, (ULONG)a, a->fl.fl_Key, pkt->dp_Arg2, (ULONG)b,
+      b->fl.fl_Key, result);
+  fatso_reply_packet(pkt, result, 0);
 }
 
 void fatso_handle_copy_dir_fh(struct DosPacket *pkt) {
