@@ -1,0 +1,150 @@
+fatso-wbtrace target=DH0:
+paths old_dir=DH0:FATSO_WBTRACE old_info=DH0:FATSO_WBTRACE.info new_dir=DH0:FATSO_WBTRACE_RENAMED new_info=DH0:FATSO_WBTRACE_RENAMED.info
+initial Info unit=0 state=82 blocks=1044286 used=65774 bsize=512 type=444f5303 vnode=10000cce inuse=268630090
+initial Volume name=Workbench task=4001082c lock=0 disktype=00000000 locklist=0
+initial days=16916 mins=1331 ticks=2026
+initial-parent Lock path=DH0: bptr=1002f84a key=522144 access=-2 task=4001082c volume=10000cce
+initial-parent FIB name=Workbench entry=2 direntry=2 diskkey=522144 size=522147 blocks=1020 prot=7f7a2
+initial-parent days=17710 mins=850 ticks=2602
+initial-parent ExAll more=0 IoErr=232 entries=42 lastkey=587869
+initial-parent ExAll entry name=Trashcan type=2 size=0 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
+initial-parent ExAll entry name=Trashcan.info type=-3 size=1172 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
+initial-parent ExAll entry name=Prefs type=2 size=0 prot=0 days=16916 mins=1339 ticks=2150 comment=(null)
+initial-parent ExAll entry name=Prefs.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
+initial-parent ExAll entry name=Fonts type=2 size=0 prot=0 days=16916 mins=1334 ticks=800 comment=(null)
+initial-parent ExAll entry name=Expansion type=2 size=0 prot=0 days=16916 mins=1332 ticks=440 comment=(null)
+initial-parent ExAll entry name=WBStartup type=2 size=0 prot=0 days=16916 mins=1339 ticks=2236 comment=(null)
+initial-parent ExAll entry name=Locale type=2 size=0 prot=0 days=16916 mins=1332 ticks=440 comment=(null)
+initial-parent ExAll entry name=Classes type=2 size=0 prot=0 days=16916 mins=1339 ticks=2587 comment=(null)
+initial-parent ExAll entry name=Devs type=2 size=0 prot=0 days=17060 mins=500 ticks=2907 comment=(null)
+initial-parent ExAll entry name=Storage type=2 size=0 prot=0 days=17021 mins=1110 ticks=404 comment=(null)
+initial-parent ExAll entry name=Storage.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2463 comment=(null)
+initial-parent ExAll entry name=Libs type=2 size=0 prot=0 days=17661 mins=913 ticks=1890 comment=(null)
+initial-parent ExAll entry name=Tools type=2 size=0 prot=0 days=16916 mins=1339 ticks=2258 comment=(null)
+initial-parent ExAll entry name=System type=2 size=0 prot=0 days=17661 mins=918 ticks=252 comment=(null)
+initial-parent ExAll entry name=Devs.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+initial-parent ExAll entry name=Expansion.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2464 comment=(null)
+initial-parent ExAll entry name=System.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+initial-parent ExAll entry name=Utilities.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
+initial-parent ExAll entry name=WBStartup.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+CreateDir DH0:FATSO_WBTRACE lock=1002f84a IoErr=0
+after-create-parent Lock path=DH0: bptr=1002f84a key=522144 access=-2 task=4001082c volume=10000cce
+after-create-parent FIB name=Workbench entry=2 direntry=2 diskkey=522144 size=522147 blocks=1020 prot=7f7a2
+after-create-parent days=17710 mins=852 ticks=442
+after-create-dir Lock path=DH0:FATSO_WBTRACE bptr=1002f84a key=587940 access=-2 task=4001082c volume=10000cce
+after-create-dir FIB name=FATSO_WBTRACE entry=2 direntry=2 diskkey=587940 size=0 blocks=1 prot=0
+after-create-dir days=17710 mins=852 ticks=442
+after-create root-vs-dir SameLock DH0: vs DH0:FATSO_WBTRACE -> 1 IoErr=0
+after-create-parent ExAll more=0 IoErr=232 entries=43 lastkey=587940
+after-create-parent ExAll entry name=Trashcan type=2 size=0 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
+after-create-parent ExAll entry name=Trashcan.info type=-3 size=1172 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
+after-create-parent ExAll entry name=Prefs type=2 size=0 prot=0 days=16916 mins=1339 ticks=2150 comment=(null)
+after-create-parent ExAll entry name=Prefs.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
+after-create-parent ExAll entry name=Fonts type=2 size=0 prot=0 days=16916 mins=1334 ticks=800 comment=(null)
+after-create-parent ExAll entry name=Expansion type=2 size=0 prot=0 days=16916 mins=1332 ticks=440 comment=(null)
+after-create-parent ExAll entry name=WBStartup type=2 size=0 prot=0 days=16916 mins=1339 ticks=2236 comment=(null)
+after-create-parent ExAll entry name=Locale type=2 size=0 prot=0 days=16916 mins=1332 ticks=440 comment=(null)
+after-create-parent ExAll entry name=Classes type=2 size=0 prot=0 days=16916 mins=1339 ticks=2587 comment=(null)
+after-create-parent ExAll entry name=Devs type=2 size=0 prot=0 days=17060 mins=500 ticks=2907 comment=(null)
+after-create-parent ExAll entry name=Storage type=2 size=0 prot=0 days=17021 mins=1110 ticks=404 comment=(null)
+after-create-parent ExAll entry name=Storage.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2463 comment=(null)
+after-create-parent ExAll entry name=Libs type=2 size=0 prot=0 days=17661 mins=913 ticks=1890 comment=(null)
+after-create-parent ExAll entry name=Tools type=2 size=0 prot=0 days=16916 mins=1339 ticks=2258 comment=(null)
+after-create-parent ExAll entry name=System type=2 size=0 prot=0 days=17661 mins=918 ticks=252 comment=(null)
+after-create-parent ExAll entry name=Devs.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+after-create-parent ExAll entry name=Expansion.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2464 comment=(null)
+after-create-parent ExAll entry name=System.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+after-create-parent ExAll entry name=Utilities.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
+after-create-parent ExAll entry name=WBStartup.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+Write file DH0:FATSO_WBTRACE.info written=64 IoErr=0
+after-info-parent Lock path=DH0: bptr=1002f84a key=522144 access=-2 task=4001082c volume=10000cce
+after-info-parent FIB name=Workbench entry=2 direntry=2 diskkey=522144 size=522147 blocks=1020 prot=7f7a2
+after-info-parent days=17710 mins=852 ticks=443
+after-info-file Lock path=DH0:FATSO_WBTRACE.info bptr=1002f84a key=587941 access=-2 task=4001082c volume=10000cce
+after-info-file FIB name=FATSO_WBTRACE.info entry=-3 direntry=-3 diskkey=587941 size=64 blocks=1 prot=0
+after-info-file days=17710 mins=852 ticks=443
+after-info-parent ExAll more=0 IoErr=232 entries=44 lastkey=587941
+after-info-parent ExAll entry name=Trashcan type=2 size=0 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
+after-info-parent ExAll entry name=Trashcan.info type=-3 size=1172 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
+after-info-parent ExAll entry name=Prefs type=2 size=0 prot=0 days=16916 mins=1339 ticks=2150 comment=(null)
+after-info-parent ExAll entry name=Prefs.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
+after-info-parent ExAll entry name=Fonts type=2 size=0 prot=0 days=16916 mins=1334 ticks=800 comment=(null)
+after-info-parent ExAll entry name=Expansion type=2 size=0 prot=0 days=16916 mins=1332 ticks=440 comment=(null)
+after-info-parent ExAll entry name=WBStartup type=2 size=0 prot=0 days=16916 mins=1339 ticks=2236 comment=(null)
+after-info-parent ExAll entry name=Locale type=2 size=0 prot=0 days=16916 mins=1332 ticks=440 comment=(null)
+after-info-parent ExAll entry name=Classes type=2 size=0 prot=0 days=16916 mins=1339 ticks=2587 comment=(null)
+after-info-parent ExAll entry name=Devs type=2 size=0 prot=0 days=17060 mins=500 ticks=2907 comment=(null)
+after-info-parent ExAll entry name=Storage type=2 size=0 prot=0 days=17021 mins=1110 ticks=404 comment=(null)
+after-info-parent ExAll entry name=Storage.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2463 comment=(null)
+after-info-parent ExAll entry name=Libs type=2 size=0 prot=0 days=17661 mins=913 ticks=1890 comment=(null)
+after-info-parent ExAll entry name=Tools type=2 size=0 prot=0 days=16916 mins=1339 ticks=2258 comment=(null)
+after-info-parent ExAll entry name=System type=2 size=0 prot=0 days=17661 mins=918 ticks=252 comment=(null)
+after-info-parent ExAll entry name=Devs.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+after-info-parent ExAll entry name=Expansion.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2464 comment=(null)
+after-info-parent ExAll entry name=System.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+after-info-parent ExAll entry name=Utilities.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
+after-info-parent ExAll entry name=WBStartup.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+Rename dir DH0:FATSO_WBTRACE -> DH0:FATSO_WBTRACE_RENAMED result=-1 IoErr=0
+Rename info DH0:FATSO_WBTRACE.info -> DH0:FATSO_WBTRACE_RENAMED.info result=-1 IoErr=0
+after-rename-parent Lock path=DH0: bptr=1002f84a key=522144 access=-2 task=4001082c volume=10000cce
+after-rename-parent FIB name=Workbench entry=2 direntry=2 diskkey=522144 size=522147 blocks=1020 prot=7f7a2
+after-rename-parent days=17710 mins=852 ticks=443
+after-rename-dir Lock path=DH0:FATSO_WBTRACE_RENAMED bptr=1002f84a key=587940 access=-2 task=4001082c volume=10000cce
+after-rename-dir FIB name=FATSO_WBTRACE_RENAMED entry=2 direntry=2 diskkey=587940 size=0 blocks=1 prot=0
+after-rename-dir days=17710 mins=852 ticks=442
+after-rename-info Lock path=DH0:FATSO_WBTRACE_RENAMED.info bptr=1002f84a key=587941 access=-2 task=4001082c volume=10000cce
+after-rename-info FIB name=FATSO_WBTRACE_RENAMED.info entry=-3 direntry=-3 diskkey=587941 size=64 blocks=1 prot=0
+after-rename-info days=17710 mins=852 ticks=443
+after-rename root-vs-root SameLock DH0: vs DH0: -> 0 IoErr=0
+after-rename root-vs-dir SameLock DH0: vs DH0:FATSO_WBTRACE_RENAMED -> 1 IoErr=0
+after-rename-parent ExAll more=0 IoErr=232 entries=44 lastkey=587941
+after-rename-parent ExAll entry name=Trashcan type=2 size=0 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
+after-rename-parent ExAll entry name=Trashcan.info type=-3 size=1172 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
+after-rename-parent ExAll entry name=Prefs type=2 size=0 prot=0 days=16916 mins=1339 ticks=2150 comment=(null)
+after-rename-parent ExAll entry name=Prefs.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
+after-rename-parent ExAll entry name=Fonts type=2 size=0 prot=0 days=16916 mins=1334 ticks=800 comment=(null)
+after-rename-parent ExAll entry name=Expansion type=2 size=0 prot=0 days=16916 mins=1332 ticks=440 comment=(null)
+after-rename-parent ExAll entry name=WBStartup type=2 size=0 prot=0 days=16916 mins=1339 ticks=2236 comment=(null)
+after-rename-parent ExAll entry name=Locale type=2 size=0 prot=0 days=16916 mins=1332 ticks=440 comment=(null)
+after-rename-parent ExAll entry name=Classes type=2 size=0 prot=0 days=16916 mins=1339 ticks=2587 comment=(null)
+after-rename-parent ExAll entry name=Devs type=2 size=0 prot=0 days=17060 mins=500 ticks=2907 comment=(null)
+after-rename-parent ExAll entry name=Storage type=2 size=0 prot=0 days=17021 mins=1110 ticks=404 comment=(null)
+after-rename-parent ExAll entry name=Storage.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2463 comment=(null)
+after-rename-parent ExAll entry name=Libs type=2 size=0 prot=0 days=17661 mins=913 ticks=1890 comment=(null)
+after-rename-parent ExAll entry name=Tools type=2 size=0 prot=0 days=16916 mins=1339 ticks=2258 comment=(null)
+after-rename-parent ExAll entry name=System type=2 size=0 prot=0 days=17661 mins=918 ticks=252 comment=(null)
+after-rename-parent ExAll entry name=Devs.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+after-rename-parent ExAll entry name=Expansion.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2464 comment=(null)
+after-rename-parent ExAll entry name=System.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+after-rename-parent ExAll entry name=Utilities.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
+after-rename-parent ExAll entry name=WBStartup.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+before-delete-dir ExAll more=0 IoErr=232 entries=0 lastkey=0
+Delete dir DH0:FATSO_WBTRACE_RENAMED result=-1 IoErr=232
+Delete info DH0:FATSO_WBTRACE_RENAMED.info result=-1 IoErr=0
+after-delete-parent Lock path=DH0: bptr=1002f84a key=522144 access=-2 task=4001082c volume=10000cce
+after-delete-parent FIB name=Workbench entry=2 direntry=2 diskkey=522144 size=522147 blocks=1020 prot=7f7a2
+after-delete-parent days=17710 mins=852 ticks=444
+after-delete-parent ExAll more=0 IoErr=232 entries=42 lastkey=587869
+after-delete-parent ExAll entry name=Trashcan type=2 size=0 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
+after-delete-parent ExAll entry name=Trashcan.info type=-3 size=1172 prot=0 days=16916 mins=1331 ticks=2041 comment=(null)
+after-delete-parent ExAll entry name=Prefs type=2 size=0 prot=0 days=16916 mins=1339 ticks=2150 comment=(null)
+after-delete-parent ExAll entry name=Prefs.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
+after-delete-parent ExAll entry name=Fonts type=2 size=0 prot=0 days=16916 mins=1334 ticks=800 comment=(null)
+after-delete-parent ExAll entry name=Expansion type=2 size=0 prot=0 days=16916 mins=1332 ticks=440 comment=(null)
+after-delete-parent ExAll entry name=WBStartup type=2 size=0 prot=0 days=16916 mins=1339 ticks=2236 comment=(null)
+after-delete-parent ExAll entry name=Locale type=2 size=0 prot=0 days=16916 mins=1332 ticks=440 comment=(null)
+after-delete-parent ExAll entry name=Classes type=2 size=0 prot=0 days=16916 mins=1339 ticks=2587 comment=(null)
+after-delete-parent ExAll entry name=Devs type=2 size=0 prot=0 days=17060 mins=500 ticks=2907 comment=(null)
+after-delete-parent ExAll entry name=Storage type=2 size=0 prot=0 days=17021 mins=1110 ticks=404 comment=(null)
+after-delete-parent ExAll entry name=Storage.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2463 comment=(null)
+after-delete-parent ExAll entry name=Libs type=2 size=0 prot=0 days=17661 mins=913 ticks=1890 comment=(null)
+after-delete-parent ExAll entry name=Tools type=2 size=0 prot=0 days=16916 mins=1339 ticks=2258 comment=(null)
+after-delete-parent ExAll entry name=System type=2 size=0 prot=0 days=17661 mins=918 ticks=252 comment=(null)
+after-delete-parent ExAll entry name=Devs.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+after-delete-parent ExAll entry name=Expansion.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2464 comment=(null)
+after-delete-parent ExAll entry name=System.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+after-delete-parent ExAll entry name=Utilities.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2460 comment=(null)
+after-delete-parent ExAll entry name=WBStartup.info type=-3 size=628 prot=2 days=16916 mins=1334 ticks=2462 comment=(null)
+final Info unit=0 state=82 blocks=1044286 used=65774 bsize=512 type=444f5303 vnode=10000cce inuse=268630090
+final Volume name=Workbench task=4001082c lock=0 disktype=00000000 locklist=0
+final days=16916 mins=1331 ticks=2026

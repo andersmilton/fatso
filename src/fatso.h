@@ -1,0 +1,121 @@
+#ifndef FATSO_H
+#define FATSO_H
+
+#include <exec/types.h>
+#include <exec/io.h>
+#include <exec/ports.h>
+#include <dos/dos.h>
+#include <dos/dosextens.h>
+#include <dos/filehandler.h>
+#include <dos/notify.h>
+
+#include "../fatfs/ff.h"
+#include "../fatfs/diskio.h"
+
+#define FATSO_DOSTYPE ID_MSDOS_DISK /* 'MSD\0' */
+#define FATSO_MAX_PATH 512
+
+#ifndef MD_SETPARMS
+#define MD_SETPARMS 29
+#endif
+#define FATSO_FATFS_DRIVE "0:"
+
+struct FatsoVolume {
+    struct MsgPort *io_port;
+    struct IOStdReq *io;
+    struct DosEnvec *de;
+    struct DosEnvec de_copy;
+    struct DosEnvec mfm_de;
+    struct MsgPort *handler_port;
+    struct DeviceNode *device_node;
+    char device_name[256];
+    struct DosList *volume_node;
+    UBYTE *volume_name;
+    BPTR volume_root_lock;
+    BYTE volume_in_list;
+    BYTE volume_register_pending;
+    BYTE root_date_valid;
+    struct DateStamp root_date;
+
+    FATFS fatfs;
+
+    ULONG unit;
+    ULONG flags;
+    ULONG block_size;
+    ULONG first_block;
+    ULONG block_count;
+    ULONG max_transfer;
+    ULONG mask;
+    ULONG buf_mem_type;
+    ULONG read_only;
+    ULONG dirty;
+    LONG write_error;
+    BYTE status;
+    BYTE mounted;
+};
+
+extern struct FatsoVolume g_fatso_volume;
+
+/* amiga_diskio.c */
+LONG fatso_disk_open(void);
+void fatso_disk_close(void);
+LONG fatso_disk_sync(void);
+
+/* handler.c */
+void fatso_reply_packet(struct DosPacket *pkt, LONG res1, LONG res2);
+LONG fatso_mount(struct FileSysStartupMsg *startup);
+LONG fatso_ensure_mounted(void);
+void fatso_unmount(void);
+LONG fatso_map_fresult(FRESULT result);
+void *fatso_packet_ptr(LONG arg);
+LONG fatso_set_volume_name(const char *name);
+void fatso_notify_change(const char *path);
+
+#ifdef FATSO_RAM_LOG
+void fatso_log(const char *fmt, ...);
+void fatso_log_close(void);
+#else
+#define fatso_log(...) do { } while (0)
+#define fatso_log_close() do { } while (0)
+#endif
+
+/* charset.c */
+UBYTE fatso_cp850_to_latin1_byte(UBYTE c);
+UBYTE fatso_latin1_to_cp850_byte(UBYTE c);
+void fatso_fatfs_to_amiga(char *dst, ULONG dst_size, const char *src);
+int fatso_amiga_to_fatfs_n(char *dst, ULONG dst_size, const UBYTE *src,
+                           ULONG src_len);
+int fatso_amiga_to_fatfs(char *dst, ULONG dst_size, const char *src);
+
+/* objects.c */
+void fatso_handle_locate_object(struct DosPacket *pkt);
+void fatso_handle_free_lock(struct DosPacket *pkt);
+void fatso_handle_copy_dir(struct DosPacket *pkt);
+void fatso_handle_parent(struct DosPacket *pkt);
+void fatso_handle_same_lock(struct DosPacket *pkt);
+void fatso_handle_copy_dir_fh(struct DosPacket *pkt);
+void fatso_handle_parent_fh(struct DosPacket *pkt);
+void fatso_handle_examine_object(struct DosPacket *pkt);
+void fatso_handle_examine_next(struct DosPacket *pkt);
+void fatso_handle_examine_fh(struct DosPacket *pkt);
+void fatso_handle_examine_all(struct DosPacket *pkt);
+void fatso_handle_fh_from_lock(struct DosPacket *pkt, struct MsgPort *handler_port);
+void fatso_handle_findinput(struct DosPacket *pkt, struct MsgPort *handler_port);
+void fatso_handle_findoutput(struct DosPacket *pkt, struct MsgPort *handler_port);
+void fatso_handle_findupdate(struct DosPacket *pkt, struct MsgPort *handler_port);
+void fatso_handle_read(struct DosPacket *pkt);
+void fatso_handle_write(struct DosPacket *pkt);
+void fatso_handle_seek(struct DosPacket *pkt);
+void fatso_handle_set_file_size(struct DosPacket *pkt);
+void fatso_handle_create_dir(struct DosPacket *pkt);
+void fatso_handle_delete_object(struct DosPacket *pkt);
+void fatso_handle_rename_object(struct DosPacket *pkt);
+void fatso_handle_set_date(struct DosPacket *pkt);
+void fatso_handle_set_protect(struct DosPacket *pkt);
+void fatso_handle_end(struct DosPacket *pkt);
+void fatso_close_all_objects(void);
+BPTR fatso_make_root_lock(void);
+void fatso_free_public_lock(BPTR lock);
+void fatso_rebind_volume_locks(struct DosList *volume_node);
+
+#endif /* FATSO_H */

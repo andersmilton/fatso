@@ -1,0 +1,75 @@
+fatso-wbtrace target=FAT0:
+paths old_dir=FAT0:FATSO_WBTRACE old_info=FAT0:FATSO_WBTRACE.info new_dir=FAT0:FATSO_WBTRACE_RENAMED new_info=FAT0:FATSO_WBTRACE_RENAMED.info
+initial Info unit=3 state=82 blocks=20000 used=134 bsize=512 type=4d534400 vnode=10035583 inuse=-1
+initial Volume name=FATSO95 task=401490fc lock=1004447f disktype=4d534400 locklist=0
+initial days=17710 mins=856 ticks=1609
+initial-parent Lock path=FAT0: bptr=100455af key=1253196256 access=-2 task=401490fc volume=10035583
+initial-parent FIB name=FATSO95 entry=2 direntry=2 diskkey=1253196256 size=0 blocks=1 prot=0
+initial-parent days=17710 mins=857 ticks=355
+initial-parent ExAll more=0 IoErr=232 entries=4 lastkey=4
+initial-parent ExAll entry name=test.txt type=-3 size=45 prot=0 days=17167 mins=1124 ticks=1300 comment=(null)
+initial-parent ExAll entry name=long test file name.txt type=-3 size=17 prot=0 days=17709 mins=1101 ticks=2300 comment=(null)
+initial-parent ExAll entry name=ENC_TEST type=2 size=0 prot=0 days=17167 mins=10 ticks=2300 comment=(null)
+initial-parent ExAll entry name=יוהצ.txt type=-3 size=6 prot=0 days=17167 mins=17 ticks=300 comment=(null)
+CreateDir FAT0:FATSO_WBTRACE lock=1004b097 IoErr=0
+after-create-parent Lock path=FAT0: bptr=1004b097 key=1253196256 access=-2 task=401490fc volume=10035583
+after-create-parent FIB name=FATSO95 entry=2 direntry=2 diskkey=1253196256 size=0 blocks=1 prot=0
+after-create-parent days=17710 mins=857 ticks=1538
+after-create-dir Lock path=FAT0:FATSO_WBTRACE bptr=1004b097 key=1896377988 access=-2 task=401490fc volume=10035583
+after-create-dir FIB name=FATSO_WBTRACE entry=2 direntry=2 diskkey=1896377988 size=0 blocks=1 prot=0
+after-create-dir days=17710 mins=857 ticks=1500
+after-create root-vs-dir SameLock FAT0: vs FAT0:FATSO_WBTRACE -> 0 IoErr=0
+after-create-parent ExAll more=0 IoErr=232 entries=5 lastkey=5
+after-create-parent ExAll entry name=FATSO_WBTRACE type=2 size=0 prot=0 days=17710 mins=857 ticks=1500 comment=(null)
+after-create-parent ExAll entry name=test.txt type=-3 size=45 prot=0 days=17167 mins=1124 ticks=1300 comment=(null)
+after-create-parent ExAll entry name=long test file name.txt type=-3 size=17 prot=0 days=17709 mins=1101 ticks=2300 comment=(null)
+after-create-parent ExAll entry name=ENC_TEST type=2 size=0 prot=0 days=17167 mins=10 ticks=2300 comment=(null)
+after-create-parent ExAll entry name=יוהצ.txt type=-3 size=6 prot=0 days=17167 mins=17 ticks=300 comment=(null)
+Write file FAT0:FATSO_WBTRACE.info written=64 IoErr=0
+after-info-parent Lock path=FAT0: bptr=1004b223 key=1253196256 access=-2 task=401490fc volume=10035583
+after-info-parent FIB name=FATSO95 entry=2 direntry=2 diskkey=1253196256 size=0 blocks=1 prot=0
+after-info-parent days=17710 mins=857 ticks=1538
+after-info-file Lock path=FAT0:FATSO_WBTRACE.info bptr=1004b223 key=555269854 access=-2 task=401490fc volume=10035583
+after-info-file FIB name=FATSO_WBTRACE.info entry=-3 direntry=-3 diskkey=555269854 size=64 blocks=1 prot=0
+after-info-file days=17710 mins=857 ticks=1500
+after-info-parent ExAll more=0 IoErr=232 entries=6 lastkey=6
+after-info-parent ExAll entry name=FATSO_WBTRACE type=2 size=0 prot=0 days=17710 mins=857 ticks=1500 comment=(null)
+after-info-parent ExAll entry name=test.txt type=-3 size=45 prot=0 days=17167 mins=1124 ticks=1300 comment=(null)
+after-info-parent ExAll entry name=long test file name.txt type=-3 size=17 prot=0 days=17709 mins=1101 ticks=2300 comment=(null)
+after-info-parent ExAll entry name=ENC_TEST type=2 size=0 prot=0 days=17167 mins=10 ticks=2300 comment=(null)
+after-info-parent ExAll entry name=יוהצ.txt type=-3 size=6 prot=0 days=17167 mins=17 ticks=300 comment=(null)
+after-info-parent ExAll entry name=FATSO_WBTRACE.info type=-3 size=64 prot=0 days=17710 mins=857 ticks=1500 comment=(null)
+Rename dir FAT0:FATSO_WBTRACE -> FAT0:FATSO_WBTRACE_RENAMED result=-1 IoErr=0
+Rename info FAT0:FATSO_WBTRACE.info -> FAT0:FATSO_WBTRACE_RENAMED.info result=-1 IoErr=0
+after-rename-parent Lock path=FAT0: bptr=1004b223 key=1253196256 access=-2 task=401490fc volume=10035583
+after-rename-parent FIB name=FATSO95 entry=2 direntry=2 diskkey=1253196256 size=0 blocks=1 prot=0
+after-rename-parent days=17710 mins=857 ticks=1539
+after-rename-dir Lock path=FAT0:FATSO_WBTRACE_RENAMED bptr=1004b223 key=1896377988 access=-2 task=401490fc volume=10035583
+after-rename-dir FIB name=FATSO_WBTRACE_RENAMED entry=2 direntry=2 diskkey=1896377988 size=0 blocks=1 prot=0
+after-rename-dir days=17710 mins=857 ticks=1500
+after-rename-info Lock path=FAT0:FATSO_WBTRACE_RENAMED.info bptr=1004b223 key=555269854 access=-2 task=401490fc volume=10035583
+after-rename-info FIB name=FATSO_WBTRACE_RENAMED.info entry=-3 direntry=-3 diskkey=555269854 size=64 blocks=1 prot=0
+after-rename-info days=17710 mins=857 ticks=1500
+after-rename root-vs-root SameLock FAT0: vs FAT0: -> 1 IoErr=0
+after-rename root-vs-dir SameLock FAT0: vs FAT0:FATSO_WBTRACE_RENAMED -> 0 IoErr=0
+after-rename-parent ExAll more=0 IoErr=232 entries=6 lastkey=6
+after-rename-parent ExAll entry name=test.txt type=-3 size=45 prot=0 days=17167 mins=1124 ticks=1300 comment=(null)
+after-rename-parent ExAll entry name=long test file name.txt type=-3 size=17 prot=0 days=17709 mins=1101 ticks=2300 comment=(null)
+after-rename-parent ExAll entry name=ENC_TEST type=2 size=0 prot=0 days=17167 mins=10 ticks=2300 comment=(null)
+after-rename-parent ExAll entry name=יוהצ.txt type=-3 size=6 prot=0 days=17167 mins=17 ticks=300 comment=(null)
+after-rename-parent ExAll entry name=FATSO_WBTRACE_RENAMED type=2 size=0 prot=0 days=17710 mins=857 ticks=1500 comment=(null)
+after-rename-parent ExAll entry name=FATSO_WBTRACE_RENAMED.info type=-3 size=64 prot=0 days=17710 mins=857 ticks=1500 comment=(null)
+before-delete-dir ExAll more=0 IoErr=232 entries=0 lastkey=0
+Delete dir FAT0:FATSO_WBTRACE_RENAMED result=-1 IoErr=232
+Delete info FAT0:FATSO_WBTRACE_RENAMED.info result=-1 IoErr=0
+after-delete-parent Lock path=FAT0: bptr=100455af key=1253196256 access=-2 task=401490fc volume=10035583
+after-delete-parent FIB name=FATSO95 entry=2 direntry=2 diskkey=1253196256 size=0 blocks=1 prot=0
+after-delete-parent days=17710 mins=857 ticks=1540
+after-delete-parent ExAll more=0 IoErr=232 entries=4 lastkey=4
+after-delete-parent ExAll entry name=test.txt type=-3 size=45 prot=0 days=17167 mins=1124 ticks=1300 comment=(null)
+after-delete-parent ExAll entry name=long test file name.txt type=-3 size=17 prot=0 days=17709 mins=1101 ticks=2300 comment=(null)
+after-delete-parent ExAll entry name=ENC_TEST type=2 size=0 prot=0 days=17167 mins=10 ticks=2300 comment=(null)
+after-delete-parent ExAll entry name=יוהצ.txt type=-3 size=6 prot=0 days=17167 mins=17 ticks=300 comment=(null)
+final Info unit=3 state=82 blocks=20000 used=134 bsize=512 type=4d534400 vnode=10035583 inuse=-1
+final Volume name=FATSO95 task=401490fc lock=1004447f disktype=4d534400 locklist=0
+final days=17710 mins=856 ticks=1609

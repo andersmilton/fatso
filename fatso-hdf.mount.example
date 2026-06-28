@@ -1,0 +1,27 @@
+/* DOSDrivers-style FAT0 entry for testing fatso with misc/fat10M.hdf
+   mounted in an emulator as a raw hardfile/block device.
+
+   Adjust Device and Unit to match your emulator configuration, e.g.
+   uaehf.device unit 0 or scsi.device unit 1. Install as DEVS:DOSDrivers/FAT0.
+ */
+
+FileSystem  = L:fatso
+Device      = uaehf.device
+Unit        = 3
+Flags       = 0
+Surfaces    = 1
+SectorsPerTrack = 1
+SectorSize  = 512
+Reserved    = 0
+Interleave  = 0
+LowCyl      = 0
+HighCyl     = 19999
+Buffers     = 30
+BufMemType  = 0
+MaxTransfer = 0x1fe00
+Mask        = 0x7ffffffe
+StackSize   = 16384
+Priority    = 10
+GlobVec     = -1
+DosType     = 0x4d534400
+Activate    = 0

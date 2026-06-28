@@ -1,0 +1,24 @@
+/* DOSDrivers-style FAT0 entry for testing fatso on DF0: using the same
+   device geometry style as the stock CrossDOS PC0 file. Install as
+   DEVS:DOSDrivers/FAT0, then run: Mount FAT0:
+
+   Keep Activate disabled while debugging; first access starts the handler. */
+
+FileSystem  = L:fatso
+Device      = mfm.device
+Unit        = 0
+Flags       = 1
+Surfaces    = 2
+SectorsPerTrack = 9
+SectorSize  = 512
+Reserved    = 1
+Interleave  = 0
+LowCyl      = 0
+HighCyl     = 79
+Buffers     = 5
+BufMemType  = 0
+StackSize   = 16384
+Priority    = 10
+GlobVec     = -1
+DosType     = 0x4d534400
+Activate    = 0
