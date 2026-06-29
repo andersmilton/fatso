@@ -179,7 +179,7 @@ int main(int argc, char **argv) {
     if (dr == RES_OK) {
       int i;
       for (i = 0; i < 16; i++)
-        printf(" %02lx", (ULONG)buf[i]);
+        printf(" %02lx", (ULONG)(UBYTE)buf[i]);
     }
     printf("\n");
   }

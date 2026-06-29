@@ -15,7 +15,7 @@ OBJS = \
 	build/ff.o \
 	build/ffunicode.o
 
-all: build/fatso build/fatso-probe build/fatso-fatfs-probe build/fatso-format build/fatso-dostest build/fatso-wbtrace
+all: build/fatso build/fatso-probe build/fatso-fatfs-probe build/fatso-format build/fatso-partscan build/fatso-dostest build/fatso-wbtrace
 
 build:
 	mkdir -p build
@@ -56,6 +56,9 @@ build/fatso-fatfs-probe: src/fatfs_probe.c src/fatso.h src/amiga_diskio.c src/de
 build/fatso-format: src/format.c src/fatso.h src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c | build
 	$(VC) $(TARGET) $(CFLAGS) src/format.c src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c -o $@
 
+build/fatso-partscan: src/partscan.c src/fatso.h src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c | build
+	$(VC) $(TARGET) $(CFLAGS) src/partscan.c src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c -o $@
+
 build/fatso-dostest: src/dostest.c | build
 	$(VC) $(TARGET) $(CFLAGS) src/dostest.c -o $@
 
@@ -71,12 +74,12 @@ diag: clean build/fatso build/fatso-probe
 # Safe debug/tool rebuild.  Do not enable DOS-file logging in the handler here:
 # logging to SYS:fatso.log from inside packet handling can reenter DOS and make
 # Workbench rename/delete paths crash.
-debug: clean build/fatso build/fatso-probe build/fatso-fatfs-probe build/fatso-format build/fatso-dostest build/fatso-wbtrace
+debug: clean build/fatso build/fatso-probe build/fatso-fatfs-probe build/fatso-format build/fatso-partscan build/fatso-dostest build/fatso-wbtrace
 
 # Explicitly unsafe diagnostic build.  Use only for narrow CLI/emulator tests,
 # not for Workbench interaction.
 unsafe-log: CFLAGS += -DFATSO_UNSAFE_DOS_LOG
-unsafe-log: clean build/fatso build/fatso-probe build/fatso-fatfs-probe build/fatso-format build/fatso-dostest build/fatso-wbtrace
+unsafe-log: clean build/fatso build/fatso-probe build/fatso-fatfs-probe build/fatso-format build/fatso-partscan build/fatso-dostest build/fatso-wbtrace
 
 clean:
 	rm -rf build

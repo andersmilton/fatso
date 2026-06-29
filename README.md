@@ -201,6 +201,83 @@ Delete EXFAT:EXFAT_TEST
 fatso-dostest EXFAT:FS_TEST
 ```
 
+## MBR partition scanning
+
+`fatso-partscan` is a read-only helper for inspecting raw media before adding automatic MBR partition support to the handler/formatter. It opens a block device, reads sector 0, identifies raw FAT/exFAT superfloppy volumes or MBR partition entries, probes each in-bounds partition's first sector for FAT/exFAT, and prints suggested DOSDriver geometry for mounting a partition through the current `LowCyl`/`HighCyl` offset mechanism.
+
+Syntax:
+
+```text
+fatso-partscan <mountname:>
+fatso-partscan <device> <unit> <sectors> [flags]
+```
+
+Example:
+
+```text
+fatso-partscan FAT0:
+fatso-partscan uaehf.device 0 8388608
+```
+
+For an MBR partition, it prints geometry like:
+
+```text
+Surfaces    = 1
+SectorsPerTrack = 1
+LowCyl      = <partition start LBA>
+HighCyl     = <partition start LBA + partition sectors - 1>
+```
+
+The `<mountname:>` form resolves the existing DOSDriver/mount entry and scans exactly that configured geometry, including any `LowCyl` offset. Use the raw `<device> <unit> <sectors>` form when you want to inspect sector 0 of a whole disk for an MBR.
+
+This keeps first-step MBR support non-destructive and manual: scan the whole disk first, create a DOSDriver from the suggested offset, then mount with the existing handler path. Automatic partition selection in the handler and MBR/RDB writing are intentionally not implemented yet.
+
+### Mixed MBR test image
+
+A disposable mixed-partition image can be generated from the existing formatted raw test images:
+
+```sh
+python3 tools/make_mbr_mixed.py --unit 2
+```
+
+This writes `misc/mbr_mixed.hdf` with this layout:
+
+| Partition | MBR type | Role | Start LBA | Sectors | Source payload |
+| --- | ---: | --- | ---: | ---: | --- |
+| 1 | `0x01` | primary FAT12 | `2048` | `2880` | `misc/fat12_1440K.hdf` |
+| 2 | `0x06` | primary FAT16 | `8192` | `32768` | `misc/fat16_16M.hdf` |
+| 3 | `0x0f` | extended container | `45056` | `264193` | EBR chain |
+| 5 | `0x0c` | logical FAT32 | `45057` | `131072` | `misc/fat32_64M.hdf` |
+| 6 | `0x07` | logical exFAT | `178177` | `131072` | `misc/exfat64M.hdf` |
+
+It also writes DOSDriver examples under `misc/DOSDrivers/MBR/`:
+
+```text
+MBR12
+MBR16
+MBR32
+MBREXF
+```
+
+Attach `misc/mbr_mixed.hdf` as a raw hardfile, update the `Unit` fields if your emulator assigns a different `uaehf.device` unit, then scan the whole disk:
+
+```text
+fatso-partscan uaehf.device <unit> 311296
+```
+
+The scanner should report both primary partitions and the logical partitions from the EBR chain. You can then copy the generated DOSDrivers to `DEVS:DOSDrivers/`, mount them, and run targeted tests such as:
+
+```text
+Mount MBR12:
+Mount MBR16:
+Mount MBR32:
+Mount MBREXF:
+fatso-dostest MBR12:FS_TEST
+fatso-dostest MBR16:FS_TEST
+fatso-dostest MBR32:FS_TEST
+fatso-dostest MBREXF:FS_TEST
+```
+
 ## Formatting raw test media
 
 `fatso-format` is a standalone Amiga-side formatter for raw/superfloppy FAT volumes. It uses the same block I/O path as the handler and FatFs `f_mkfs()`. For initial destructive tests, prefer this tool over Workbench/AmigaDOS `Format` because it avoids formatting through a live mounted handler.
@@ -355,6 +432,7 @@ Typical emulator workflow:
 Copy build/fatso L:fatso
 Copy build/fatso-dostest C:fatso-dostest
 Copy build/fatso-format C:fatso-format
+Copy build/fatso-partscan C:fatso-partscan
 Mount FAT0:
 fatso-dostest
 ```

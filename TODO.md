@@ -83,6 +83,19 @@
 
 ## Current high-priority TODO
 
+### Partitioned media / MBR / RDB
+
+- [x] Add read-only `fatso-partscan` helper for raw FAT/exFAT VBR vs MBR detection.
+- [x] Print suggested DOSDriver `LowCyl`/`HighCyl` geometry for primary MBR partitions.
+- [x] Add EBR traversal for logical partitions in `fatso-partscan`.
+- [x] Add host-side mixed MBR image generator and DOSDriver examples.
+- [ ] Validate mounting primary/logical MBR FAT12/FAT16/FAT32/exFAT partitions via generated/manual DOSDriver geometry.
+- [ ] Decide handler configuration strategy for automatic MBR partition selection.
+- [ ] Add optional handler-side MBR parsing/partition selection.
+- [ ] Add standalone formatter support for creating MBR-partitioned FAT32/exFAT disposable images.
+- [ ] Research/scan Amiga RDB layout before attempting hybrid MBR/RDB writes.
+- [ ] Add planning-only hybrid MBR/RDB formatter mode before any destructive implementation.
+
 ### Real-device and media correctness
 
 - [ ] Validate write/flush behavior on real trackdisk, mfm.device, and hardfile devices.

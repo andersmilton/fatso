@@ -10,12 +10,12 @@
 #include "fatso.h"
 
 static UWORD ld_le16(const BYTE *p) {
-  return (UWORD)(p[0] | ((UWORD)p[1] << 8));
+  return (UWORD)((UBYTE)p[0] | ((UWORD)(UBYTE)p[1] << 8));
 }
 
 static ULONG ld_le32(const BYTE *p) {
-  return (ULONG)p[0] | ((ULONG)p[1] << 8) | ((ULONG)p[2] << 16) |
-         ((ULONG)p[3] << 24);
+  return (ULONG)(UBYTE)p[0] | ((ULONG)(UBYTE)p[1] << 8) |
+         ((ULONG)(UBYTE)p[2] << 16) | ((ULONG)(UBYTE)p[3] << 24);
 }
 
 static void usage(void) {
@@ -152,8 +152,18 @@ static LONG setup_volume(const char *device, ULONG unit, ULONG flags,
   return fatso_disk_open();
 }
 
+static void print_sector_summary(const char *label, const BYTE *buf) {
+  int i;
+
+  printf("%s first16:", label);
+  for (i = 0; i < 16; i++)
+    printf(" %02lx", (ULONG)(UBYTE)buf[i]);
+  printf(" sig510=%02lx sig511=%02lx\n", (ULONG)(UBYTE)buf[510],
+         (ULONG)(UBYTE)buf[511]);
+}
+
 static int sector_has_sig(const BYTE *buf) {
-  return buf[510] == 0x55 && buf[511] == 0xaa;
+  return (UBYTE)buf[510] == 0x55 && (UBYTE)buf[511] == 0xaa;
 }
 
 static int looks_exfat_vbr(const BYTE *buf) {
@@ -217,11 +227,11 @@ static void probe_partition_vbr(ULONG start) {
   DRESULT dr;
 
   dr = disk_read(0, vbr, start, 1);
-  printf("  first-sector read result=%ld", (LONG)dr);
+  printf("  first-sector read result=%ld\n", (LONG)dr);
   if (dr != RES_OK) {
-    printf("\n");
     return;
   }
+  print_sector_summary("  partition VBR", vbr);
 
   if (looks_exfat_vbr(vbr)) {
     printf("; appears to be exFAT\n");
@@ -241,10 +251,103 @@ static void probe_partition_vbr(ULONG start) {
   }
 }
 
+static int is_extended_type(BYTE type) {
+  return type == 0x05 || type == 0x0f || type == 0x85;
+}
+
+static void scan_extended(const char *device, ULONG unit, ULONG flags,
+                          ULONG total_sectors, ULONG ext_start,
+                          ULONG ext_sectors, int *logical_index) {
+  ULONG ebr_lba = ext_start;
+  ULONG ext_end;
+  int depth;
+
+  if (ext_sectors == 0 || ext_start + ext_sectors - 1 < ext_start)
+    return;
+  ext_end = ext_start + ext_sectors - 1;
+
+  printf("Scanning extended partition chain at start=%lu sectors=%lu\n",
+         ext_start, ext_sectors);
+
+  for (depth = 0; depth < 16; depth++) {
+    BYTE ebr[512];
+    DRESULT dr;
+    const BYTE *p0;
+    const BYTE *p1;
+    BYTE type0;
+    BYTE type1;
+    ULONG rel0;
+    ULONG cnt0;
+    ULONG rel1;
+    ULONG cnt1;
+    ULONG data_start;
+    ULONG data_end;
+    ULONG next_ebr;
+
+    if (ebr_lba < ext_start || ebr_lba > ext_end || ebr_lba >= total_sectors) {
+      printf("  stopping: EBR LBA %lu is outside extended/media bounds\n",
+             ebr_lba);
+      return;
+    }
+
+    dr = disk_read(0, ebr, ebr_lba, 1);
+    printf("  EBR at %lu read result=%ld\n", ebr_lba, (LONG)dr);
+    if (dr != RES_OK)
+      return;
+    print_sector_summary("  EBR", ebr);
+    if (!sector_has_sig(ebr)) {
+      printf("  stopping: EBR signature missing\n");
+      return;
+    }
+
+    p0 = ebr + 446;
+    p1 = ebr + 446 + 16;
+    type0 = p0[4];
+    type1 = p1[4];
+    rel0 = ld_le32(p0 + 8);
+    cnt0 = ld_le32(p0 + 12);
+    rel1 = ld_le32(p1 + 8);
+    cnt1 = ld_le32(p1 + 12);
+
+    if (type0 != 0 && cnt0 != 0) {
+      data_start = ebr_lba + rel0;
+      data_end = data_start + cnt0 - 1;
+      printf("logical partition %d: type=0x%02lx %-10s start=%lu sectors=%lu\n",
+             *logical_index, (ULONG)type0, mbr_type_name(type0), data_start,
+             cnt0);
+      if (data_start < ebr_lba || data_end < data_start) {
+        printf("  warning: logical partition end overflows 32-bit sector "
+               "number\n");
+      } else if (data_start < ext_start || data_end > ext_end ||
+                 data_end >= total_sectors) {
+        printf("  warning: logical partition exceeds extended/media bounds\n");
+      } else {
+        probe_partition_vbr(data_start);
+        print_suggested_dosdriver(device, unit, flags, data_start, cnt0,
+                                  *logical_index);
+      }
+      (*logical_index)++;
+    }
+
+    if (!is_extended_type(type1) || cnt1 == 0)
+      return;
+
+    next_ebr = ext_start + rel1;
+    if (next_ebr == ebr_lba) {
+      printf("  stopping: EBR chain loops to itself\n");
+      return;
+    }
+    ebr_lba = next_ebr;
+  }
+
+  printf("  stopping: EBR traversal depth limit reached\n");
+}
+
 static void scan_mbr(const char *device, ULONG unit, ULONG flags,
                      ULONG total_sectors, const BYTE *buf) {
   int i;
   int found = 0;
+  int logical_index = 5;
 
   printf("MBR signature: %s\n", sector_has_sig(buf) ? "present" : "missing");
   if (!sector_has_sig(buf))
@@ -283,12 +386,14 @@ static void scan_mbr(const char *device, ULONG unit, ULONG flags,
       }
     }
 
-    if (type == 0x05 || type == 0x0f)
-      printf("  note: extended partition traversal is not implemented yet\n");
-
     if (bounds_ok) {
-      probe_partition_vbr(start);
-      print_suggested_dosdriver(device, unit, flags, start, count, i + 1);
+      if (is_extended_type(type)) {
+        scan_extended(device, unit, flags, total_sectors, start, count,
+                      &logical_index);
+      } else {
+        probe_partition_vbr(start);
+        print_suggested_dosdriver(device, unit, flags, start, count, i + 1);
+      }
     }
   }
 
@@ -346,6 +451,8 @@ int main(int argc, char **argv) {
     fatso_disk_close();
     return RETURN_FAIL;
   }
+
+  print_sector_summary("sector 0", buf);
 
   if (looks_exfat_vbr(buf)) {
     printf("sector 0 appears to be a raw exFAT VBR (superfloppy).\n");
