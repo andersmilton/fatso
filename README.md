@@ -242,7 +242,7 @@ Validated formatter results on the checked-in test image sizes:
 | `fat32` on 131072 sectors | FAT32 |
 | `exfat` on 131072 sectors | exFAT |
 
-Freshly formatted FAT12/FAT16/FAT32/exFAT images have passed `fatso-fatfs-probe`, `List`, and `fatso-dostest`.
+Freshly formatted FAT12/FAT16/FAT32/exFAT images have passed `fatso-fatfs-probe`, `List`, and `fatso-dostest`. Both the raw device form and the mount-name form, such as `fatso-format FAT0: fat TESTVOL YES`, have been validated on disposable images.
 
 ### AmigaDOS `Format` / handler-side `ACTION_FORMAT`
 
@@ -274,6 +274,8 @@ Important limitations:
 - This formats raw/non-RDB media using `FM_SFD`; it does not create partition tables.
 - The target must not have open files/locks/Workbench windows; the handler returns `ERROR_OBJECT_IN_USE` if it sees active user objects.
 - Start with disposable images and verify afterwards with `fatso-fatfs-probe`, `List`, and `fatso-dostest`.
+
+CLI `Format DRIVE ... NAME ...` and `QUICK` formatting have been validated on disposable images.
 
 ## Charset policy
 

@@ -56,8 +56,9 @@
 - [x] Enable FatFs `f_mkfs()` support.
 - [x] Add standalone `fatso-format` raw/superfloppy formatter for automatic FAT12/FAT16/FAT32, constrained FAT12/FAT16, explicit FAT32, and explicit exFAT.
 - [x] Validate `fatso-format` on disposable FAT12/FAT16/FAT32/exFAT images followed by probe/list/`fatso-dostest`.
+- [x] Add and validate `fatso-format <mountname:> ...` DOSDriver/mount-name resolution form.
 - [x] Add initial handler-side `ACTION_FORMAT` support for AmigaDOS formatting tools.
-- [ ] Validate handler-side `ACTION_FORMAT` with CLI `Format DRIVE ... NAME ...` on disposable images.
+- [x] Validate handler-side `ACTION_FORMAT` with CLI `Format DRIVE ... NAME ...` and `QUICK` on disposable images.
 - [ ] Decide whether `ACTION_FORMAT` needs a user-facing explicit exFAT selector beyond FAT12/FAT16/FAT32 auto-selection, preserving existing exFAT, and private `dostype` values.
 
 ### Compatibility packets/tests
