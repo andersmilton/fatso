@@ -93,7 +93,7 @@
 - [x] Add conservative handler-side automatic MBR selection for whole-disk mounts with exactly one supported FAT/exFAT partition.
 - [ ] Validate whole-disk DOSDriver auto-mount of single-partition MBR FAT32 media.
 - [ ] Validate whole-disk DOSDriver auto-mount of single-partition MBR exFAT media.
-- [ ] Decide handler configuration strategy for multi-partition MBR selection.
+- [x] Add practical multi-partition MBR mounting strategy via `fatso-mount scan` and `fatso-probe mbrscan ... dosdrivers`.
 - [x] Add standalone formatter support for creating single-partition hybrid MBR/RDB FAT32/exFAT disposable images.
 - [ ] Validate `fatso-format <device> <unit> <sectors> fat32 ...` hybrid output with `fatso-probe mbrscan`, `fatso-probe rdbscan`, `fatso-mount`, and `fatso-probe dostest`.
 - [ ] Validate `fatso-format <device> <unit> <sectors> exfat ...` hybrid output with `fatso-probe mbrscan`, `fatso-probe rdbscan`, `fatso-mount`, and `fatso-probe dostest`.
@@ -107,6 +107,7 @@
 - [x] Add PFS3AIO-style handler self-registration into `FileSystem.resource` when started from an RDB DeviceNode with `dn_SegList`.
 - [x] Retest regenerated PFS-style `misc/hybrid_mbr_rdb.hdf`; AmigaOS creates RDB DeviceNodes but does not import/apply embedded `FTSO` `FSHD` automatically in the current FS-UAE setup.
 - [x] Add `fatso-mount` helper to register `L:fatso` in `FileSystem.resource` and patch existing RDB DeviceNodes in one step.
+- [x] Compare fat95's documented/source-visible partition selection strategy; fat95 uses partition-selecting DosTypes/mountlists rather than depending solely on embedded RDB `FSHD` import.
 - [ ] Investigate why embedded `FTSO` `FSHD` is skipped despite valid RDB checksums/layout.
 
 ### Real-device and media correctness

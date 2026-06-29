@@ -1,22 +1,53 @@
 #include <dos/dos.h>
 #include <dos/dosextens.h>
 #include <dos/filehandler.h>
+#include <exec/libraries.h>
 #include <exec/lists.h>
 #include <exec/memory.h>
+#include <libraries/expansion.h>
 #include <proto/dos.h>
 #include <proto/exec.h>
+#include <proto/expansion.h>
 #include <resources/filesysres.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define FATSO_RDB_DOSTYPE 0x4654534fUL /* 'FTSO' */
-#define FATSO_FS_VERSION 0x00010000UL
-#define FATSO_FS_PATCHFLAGS 0x00000190UL /* StackSize + SegList + GlobalVec */
+#include "fatso.h"
+
+#define DEFAULT_HANDLER_PATH "L:fatso"
+#define DEFAULT_PREFIX "FAT"
+#define SCAN_DEPTH_LIMIT 16
+
+struct ExpansionBase *ExpansionBase;
+
+struct MbrMountContext {
+  const char *handler_path;
+  const char *device;
+  ULONG unit;
+  ULONG flags;
+  ULONG total_sectors;
+  const char *prefix;
+  ULONG next_index;
+  ULONG added;
+  BPTR seglist;
+};
+
+static UWORD ld_le16(const BYTE *p) {
+  return (UWORD)((UBYTE)p[0] | ((UWORD)(UBYTE)p[1] << 8));
+}
+
+static ULONG ld_le32(const BYTE *p) {
+  return (ULONG)(UBYTE)p[0] | ((ULONG)(UBYTE)p[1] << 8) |
+         ((ULONG)(UBYTE)p[2] << 16) | ((ULONG)(UBYTE)p[3] << 24);
+}
 
 static void usage(void) {
-  printf("usage: fatso-mount [handler-path] [dostype] [device-name|ALL]\n");
+  printf("usage:\n");
+  printf("  fatso-mount [handler-path] [dostype] [device-name|ALL]\n");
+  printf("  fatso-mount scan <device> <unit> [sectors] [flags] [prefix]\n");
   printf("defaults: fatso-mount L:fatso 0x4654534f ALL\n");
+  printf("scan defaults: sectors=0 (TD_GETGEOMETRY), flags=0, prefix=FAT\n");
 }
 
 static ULONG envec_value(struct DosEnvec *de, ULONG offset, ULONG fallback) {
@@ -120,6 +151,45 @@ static struct FileSysEntry *add_entry(ULONG dostype, BPTR seglist) {
   return fse;
 }
 
+static struct FileSysEntry *ensure_fatso_entry(const char *path, ULONG dostype,
+                                               BPTR *loaded_seglist) {
+  struct FileSysResource *fsr;
+  struct FileSysEntry *fse;
+  BPTR seglist;
+
+  Forbid();
+  fsr = (struct FileSysResource *)OpenResource("FileSystem.resource");
+  fse = find_entry(fsr, dostype);
+  Permit();
+
+  if (fse != NULL) {
+    printf("using existing FileSystem.resource DosType=0x%08lx seglist=%ld\n",
+           dostype, (LONG)fse->fse_SegList);
+    return fse;
+  }
+
+  seglist = LoadSeg((STRPTR)path);
+  if (seglist == 0) {
+    printf("LoadSeg('%s') failed IoErr=%ld\n", path, IoErr());
+    return NULL;
+  }
+
+  Forbid();
+  fse = add_entry(dostype, seglist);
+  Permit();
+  if (fse == NULL) {
+    UnLoadSeg(seglist);
+    printf("Could not add FileSystem.resource entry\n");
+    return NULL;
+  }
+
+  if (loaded_seglist != NULL)
+    *loaded_seglist = seglist;
+  printf("added FileSystem.resource DosType=0x%08lx seglist=%ld\n", dostype,
+         (LONG)seglist);
+  return fse;
+}
+
 static void patch_one(struct DeviceNode *dn, struct FileSysEntry *fse) {
   ULONG flags = fse->fse_PatchFlags;
 
@@ -186,14 +256,346 @@ static int patch_devices(const char *target, ULONG dostype,
   return patched;
 }
 
+static int sector_has_sig(const BYTE *buf) {
+  return (UBYTE)buf[510] == 0x55 && (UBYTE)buf[511] == 0xaa;
+}
+
+static int looks_exfat_vbr(const BYTE *buf) {
+  return memcmp(buf + 3, "EXFAT   ", 8) == 0 && sector_has_sig(buf);
+}
+
+static int looks_fat_vbr(const BYTE *buf) {
+  if (!sector_has_sig(buf))
+    return 0;
+  if (memcmp(buf + 54, "FAT12   ", 8) == 0 ||
+      memcmp(buf + 54, "FAT16   ", 8) == 0 ||
+      memcmp(buf + 82, "FAT32   ", 8) == 0)
+    return 1;
+  if (ld_le16(buf + 11) == 512 && buf[13] != 0 && buf[16] != 0)
+    return 1;
+  return 0;
+}
+
+static int is_supported_fat_type(BYTE type) {
+  return type == 0x01 || type == 0x04 || type == 0x06 || type == 0x0b ||
+         type == 0x0c || type == 0x0e || type == 0x07;
+}
+
+static int is_extended_type(BYTE type) {
+  return type == 0x05 || type == 0x0f || type == 0x85;
+}
+
+static BPTR make_bstr(const char *text) {
+  ULONG len = strlen(text);
+  UBYTE *bstr;
+
+  if (len > 255)
+    return 0;
+  bstr = AllocMem(len + 2, MEMF_PUBLIC | MEMF_CLEAR);
+  if (bstr == NULL)
+    return 0;
+  bstr[0] = (UBYTE)len;
+  memcpy(&bstr[1], text, len);
+  bstr[len + 1] = '\0';
+  return MKBADDR(bstr);
+}
+
+static struct DeviceNode *find_device_node(const char *name) {
+  char node_name[64];
+  struct DosList *dl;
+  struct DosList *found;
+
+  strncpy(node_name, name, sizeof(node_name) - 1);
+  node_name[sizeof(node_name) - 1] = '\0';
+  if (strlen(node_name) > 0 && node_name[strlen(node_name) - 1] == ':')
+    node_name[strlen(node_name) - 1] = '\0';
+
+  dl = LockDosList(LDF_DEVICES | LDF_READ);
+  if (dl == NULL)
+    return NULL;
+  found = FindDosEntry(dl, (STRPTR)node_name, LDF_DEVICES);
+  UnLockDosList(LDF_DEVICES | LDF_READ);
+  return (struct DeviceNode *)found;
+}
+
+static LONG setup_scan_volume(const char *device, ULONG unit, ULONG flags,
+                              ULONG sectors) {
+  memset(&g_fatso_volume, 0, sizeof(g_fatso_volume));
+  strncpy(g_fatso_volume.device_name, device,
+          sizeof(g_fatso_volume.device_name) - 1);
+  g_fatso_volume.unit = unit;
+  g_fatso_volume.flags = flags;
+  memset(&g_fatso_volume.de_copy, 0, sizeof(g_fatso_volume.de_copy));
+  g_fatso_volume.de_copy.de_TableSize = DE_BOOTBLOCKS;
+  g_fatso_volume.de_copy.de_SizeBlock = 128;
+  g_fatso_volume.de_copy.de_Surfaces = 1;
+  g_fatso_volume.de_copy.de_SectorPerBlock = 1;
+  g_fatso_volume.de_copy.de_BlocksPerTrack = 1;
+  g_fatso_volume.de_copy.de_LowCyl = 0;
+  g_fatso_volume.de_copy.de_HighCyl = sectors != 0 ? sectors - 1 : 0;
+  g_fatso_volume.de_copy.de_NumBuffers = 30;
+  g_fatso_volume.de_copy.de_BufMemType = MEMF_PUBLIC;
+  g_fatso_volume.de_copy.de_MaxTransfer = 0x1fe00;
+  g_fatso_volume.de_copy.de_Mask = 0x7ffffffe;
+  g_fatso_volume.de_copy.de_DosType = FATSO_DOSTYPE;
+  g_fatso_volume.de = &g_fatso_volume.de_copy;
+  return fatso_disk_open();
+}
+
+static int add_partition_device(struct MbrMountContext *ctx, ULONG start,
+                                ULONG count) {
+  char name[32];
+  struct DeviceNode *dn;
+  struct FileSysStartupMsg *startup;
+  struct DosEnvec *de;
+  BOOL ok;
+
+  if (count == 0)
+    return 0;
+
+  for (;;) {
+    sprintf(name, "%s%lu", ctx->prefix, ctx->next_index++);
+    if (find_device_node(name) == NULL)
+      break;
+  }
+
+  dn = AllocMem(sizeof(*dn), MEMF_PUBLIC | MEMF_CLEAR);
+  startup = AllocMem(sizeof(*startup), MEMF_PUBLIC | MEMF_CLEAR);
+  de = AllocMem(sizeof(*de), MEMF_PUBLIC | MEMF_CLEAR);
+  if (dn == NULL || startup == NULL || de == NULL) {
+    printf("%s: allocation failed\n", name);
+    return 0;
+  }
+
+  de->de_TableSize = DE_BOOTBLOCKS;
+  de->de_SizeBlock = 128;
+  de->de_SecOrg = 0;
+  de->de_Surfaces = 1;
+  de->de_SectorPerBlock = 1;
+  de->de_BlocksPerTrack = 1;
+  de->de_Reserved = 0;
+  de->de_PreAlloc = 0;
+  de->de_Interleave = 0;
+  de->de_LowCyl = start;
+  de->de_HighCyl = start + count - 1;
+  de->de_NumBuffers = 30;
+  de->de_BufMemType = MEMF_PUBLIC;
+  de->de_MaxTransfer = 0x1fe00;
+  de->de_Mask = 0x7ffffffe;
+  de->de_BootPri = -10;
+  de->de_DosType = FATSO_RDB_DOSTYPE;
+  de->de_BootBlocks = 0;
+
+  startup->fssm_Unit = ctx->unit;
+  startup->fssm_Device = make_bstr(ctx->device);
+  startup->fssm_Environ = MKBADDR(de);
+  startup->fssm_Flags = ctx->flags;
+
+  dn->dn_Type = 0;
+  dn->dn_Task = NULL;
+  dn->dn_Lock = 0;
+  dn->dn_Handler = make_bstr(ctx->handler_path);
+  dn->dn_StackSize = 16384;
+  dn->dn_Priority = 10;
+  dn->dn_Startup = MKBADDR(startup);
+  /* Do not reuse one FileSystem.resource seglist for multiple live handlers:
+     that shares the handler's data/BSS, including g_fatso_volume.  Let DOS
+     LoadSeg the handler separately for each dynamically added partition. */
+  dn->dn_SegList = 0;
+  dn->dn_GlobalVec = (BPTR)-1;
+  dn->dn_Name = make_bstr(name);
+
+  if (startup->fssm_Device == 0 || dn->dn_Handler == 0 || dn->dn_Name == 0) {
+    printf("%s: BSTR allocation failed\n", name);
+    return 0;
+  }
+
+  ok = AddDosNode(-10, ADNF_STARTPROC, dn);
+  if (!ok) {
+    printf("%s: AddDosNode failed\n", name);
+    return 0;
+  }
+
+  printf("added %s: device=%s unit=%lu flags=%lu low=%lu high=%lu\n", name,
+         ctx->device, ctx->unit, ctx->flags, start, start + count - 1);
+  ctx->added++;
+  return 1;
+}
+
+static void maybe_add_partition(struct MbrMountContext *ctx, BYTE type,
+                                ULONG start, ULONG count, ULONG limit) {
+  BYTE vbr[512];
+
+  if (!is_supported_fat_type(type) || count == 0)
+    return;
+  if (start + count - 1 < start || start >= limit ||
+      start + count - 1 >= limit) {
+    printf("skip partition start=%lu sectors=%lu: outside media\n", start,
+           count);
+    return;
+  }
+  if (disk_read(0, vbr, start, 1) != RES_OK) {
+    printf("skip partition start=%lu: VBR read failed\n", start);
+    return;
+  }
+  if (!looks_fat_vbr(vbr) && !looks_exfat_vbr(vbr)) {
+    printf("skip partition start=%lu: not FAT/exFAT\n", start);
+    return;
+  }
+  add_partition_device(ctx, start, count);
+}
+
+static void scan_extended(struct MbrMountContext *ctx, ULONG ext_start,
+                          ULONG ext_sectors) {
+  ULONG ebr_lba = ext_start;
+  ULONG ext_end;
+  int depth;
+
+  if (ext_sectors == 0 || ext_start + ext_sectors - 1 < ext_start)
+    return;
+  ext_end = ext_start + ext_sectors - 1;
+
+  for (depth = 0; depth < SCAN_DEPTH_LIMIT; depth++) {
+    BYTE ebr[512];
+    const BYTE *p0;
+    const BYTE *p1;
+    BYTE type0;
+    BYTE type1;
+    ULONG rel0;
+    ULONG cnt0;
+    ULONG rel1;
+    ULONG cnt1;
+    ULONG data_start;
+    ULONG next_ebr;
+
+    if (ebr_lba < ext_start || ebr_lba > ext_end ||
+        ebr_lba >= ctx->total_sectors)
+      return;
+    if (disk_read(0, ebr, ebr_lba, 1) != RES_OK || !sector_has_sig(ebr))
+      return;
+
+    p0 = ebr + 446;
+    p1 = ebr + 446 + 16;
+    type0 = p0[4];
+    type1 = p1[4];
+    rel0 = ld_le32(p0 + 8);
+    cnt0 = ld_le32(p0 + 12);
+    rel1 = ld_le32(p1 + 8);
+    cnt1 = ld_le32(p1 + 12);
+
+    if (type0 != 0 && cnt0 != 0) {
+      data_start = ebr_lba + rel0;
+      maybe_add_partition(ctx, type0, data_start, cnt0, ctx->total_sectors);
+    }
+
+    if (!is_extended_type(type1) || cnt1 == 0)
+      return;
+    next_ebr = ext_start + rel1;
+    if (next_ebr == ebr_lba)
+      return;
+    ebr_lba = next_ebr;
+  }
+}
+
+static int scan_mbr_devices(struct MbrMountContext *ctx) {
+  BYTE mbr[512];
+  int i;
+
+  if (disk_read(0, mbr, 0, 1) != RES_OK) {
+    printf("MBR read failed\n");
+    return 0;
+  }
+  if (!sector_has_sig(mbr)) {
+    printf("MBR signature missing\n");
+    return 0;
+  }
+
+  for (i = 0; i < 4; i++) {
+    const BYTE *p = mbr + 446 + i * 16;
+    BYTE type = p[4];
+    ULONG start = ld_le32(p + 8);
+    ULONG count = ld_le32(p + 12);
+
+    if (type == 0 || count == 0)
+      continue;
+    if (is_extended_type(type))
+      scan_extended(ctx, start, count);
+    else
+      maybe_add_partition(ctx, type, start, count, ctx->total_sectors);
+  }
+
+  return ctx->added != 0;
+}
+
+static int run_scan(int argc, char **argv) {
+  struct MbrMountContext ctx;
+  struct FileSysEntry *fse;
+  struct Library *expansion_base;
+  BPTR loaded_seglist = 0;
+  LONG err;
+  int result;
+
+  if (argc < 4 || argc > 7) {
+    usage();
+    return RETURN_ERROR;
+  }
+
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.handler_path = DEFAULT_HANDLER_PATH;
+  ctx.device = argv[2];
+  ctx.unit = strtoul(argv[3], NULL, 0);
+  ctx.total_sectors = argc > 4 ? strtoul(argv[4], NULL, 0) : 0;
+  ctx.flags = argc > 5 ? strtoul(argv[5], NULL, 0) : 0;
+  ctx.prefix = argc > 6 ? argv[6] : DEFAULT_PREFIX;
+
+  expansion_base = OpenLibrary(EXPANSIONNAME, 0);
+  if (expansion_base == NULL) {
+    printf("OpenLibrary('%s') failed\n", EXPANSIONNAME);
+    return RETURN_FAIL;
+  }
+  ExpansionBase = (struct ExpansionBase *)expansion_base;
+
+  fse =
+      /* Keep registering FileSystem.resource so existing RDB-created FTSO nodes
+         can be patched by the default mode, but dynamic scan nodes use
+         dn_Handler so each partition gets an independent handler data segment.
+       */
+      fse = ensure_fatso_entry(ctx.handler_path, FATSO_RDB_DOSTYPE,
+                               &loaded_seglist);
+  if (fse == NULL) {
+    CloseLibrary(expansion_base);
+    return RETURN_FAIL;
+  }
+  ctx.seglist = fse->fse_SegList;
+
+  err = setup_scan_volume(ctx.device, ctx.unit, ctx.flags, ctx.total_sectors);
+  printf("scan open err=%ld block_size=%lu block_count=%lu first_block=%lu\n",
+         err, g_fatso_volume.block_size, g_fatso_volume.block_count,
+         g_fatso_volume.first_block);
+  if (err != 0) {
+    CloseLibrary(expansion_base);
+    return RETURN_FAIL;
+  }
+  ctx.total_sectors = g_fatso_volume.block_count;
+
+  scan_mbr_devices(&ctx);
+  fatso_disk_close();
+  printf("scan added=%lu prefix=%s\n", ctx.added, ctx.prefix);
+  result = ctx.added != 0 ? RETURN_OK : RETURN_WARN;
+  CloseLibrary(expansion_base);
+  return result;
+}
+
 int main(int argc, char **argv) {
-  const char *path = "L:fatso";
+  const char *path = DEFAULT_HANDLER_PATH;
   ULONG dostype = FATSO_RDB_DOSTYPE;
   const char *target = "ALL";
-  struct FileSysResource *fsr;
   struct FileSysEntry *fse;
   BPTR loaded_seglist = 0;
   int patched;
+
+  if (argc > 1 && strcmp(argv[1], "scan") == 0)
+    return run_scan(argc, argv);
 
   if (argc > 4) {
     usage();
@@ -206,33 +608,9 @@ int main(int argc, char **argv) {
   if (argc > 3)
     target = argv[3];
 
-  Forbid();
-  fsr = (struct FileSysResource *)OpenResource("FileSystem.resource");
-  fse = find_entry(fsr, dostype);
-  Permit();
-
-  if (fse == NULL) {
-    loaded_seglist = LoadSeg((STRPTR)path);
-    if (loaded_seglist == 0) {
-      printf("LoadSeg('%s') failed IoErr=%ld\n", path, IoErr());
-      return RETURN_FAIL;
-    }
-
-    Forbid();
-    fse = add_entry(dostype, loaded_seglist);
-    if (fse == NULL) {
-      Permit();
-      UnLoadSeg(loaded_seglist);
-      printf("Could not add FileSystem.resource entry\n");
-      return RETURN_FAIL;
-    }
-    Permit();
-    printf("added FileSystem.resource DosType=0x%08lx seglist=%ld\n", dostype,
-           (LONG)loaded_seglist);
-  } else {
-    printf("using existing FileSystem.resource DosType=0x%08lx seglist=%ld\n",
-           dostype, (LONG)fse->fse_SegList);
-  }
+  fse = ensure_fatso_entry(path, dostype, &loaded_seglist);
+  if (fse == NULL)
+    return RETURN_FAIL;
 
   Forbid();
   patched = patch_devices(target, dostype, fse);

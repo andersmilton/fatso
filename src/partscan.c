@@ -20,11 +20,13 @@ static ULONG ld_le32(const BYTE *p) {
 
 static void usage(void) {
   printf("usage:\n");
-  printf("  fatso-probe mbrscan <mountname:>\n");
-  printf("  fatso-probe mbrscan <device> <unit> <sectors> [flags]\n");
+  printf("  fatso-probe mbrscan <mountname:> [dosdrivers [prefix]]\n");
+  printf("  fatso-probe mbrscan <device> <unit> <sectors> [flags] "
+         "[dosdrivers [prefix]]\n");
   printf("examples:\n");
   printf("  fatso-probe mbrscan FAT0:\n");
   printf("  fatso-probe mbrscan uaehf.device 0 131072\n");
+  printf("  fatso-probe mbrscan uaehf.device 0 131072 0 dosdrivers FAT\n");
 }
 
 static void copy_bstr_to_c(char *dst, ULONG dst_size, BSTR bstr) {
@@ -205,11 +207,43 @@ static const char *mbr_type_name(BYTE type) {
   }
 }
 
+static int g_emit_dosdrivers = 0;
+static const char *g_dosdriver_prefix = "FAT";
+static ULONG g_dosdriver_index = 0;
+
 static void print_suggested_dosdriver(const char *device, ULONG unit,
                                       ULONG flags, ULONG start, ULONG count,
                                       int index) {
+  char name[32];
+
   if (count == 0)
     return;
+
+  if (g_emit_dosdrivers) {
+    sprintf(name, "%s%lu", g_dosdriver_prefix, g_dosdriver_index++);
+    printf("\n; %s generated for partition %d\n", name, index);
+    printf("%s:\n", name);
+    printf("  FileSystem  = L:fatso\n");
+    printf("  StackSize   = 16384\n");
+    printf("  Priority    = 10\n");
+    printf("  GlobVec     = -1\n");
+    printf("  Device      = %s\n", device);
+    printf("  Unit        = %lu\n", unit);
+    printf("  Flags       = %lu\n", flags);
+    printf("  Surfaces    = 1\n");
+    printf("  SectorsPerTrack = 1\n");
+    printf("  SectorSize  = 512\n");
+    printf("  LowCyl      = %lu\n", start);
+    printf("  HighCyl     = %lu\n", start + count - 1);
+    printf("  Buffers     = 30\n");
+    printf("  BufMemType  = 1\n");
+    printf("  MaxTransfer = 0x1fe00\n");
+    printf("  Mask        = 0x7ffffffe\n");
+    printf("  DosType     = 0x4d534400\n");
+    printf("  Activate    = 1\n");
+    return;
+  }
+
   printf("\nSuggested DOSDriver geometry for partition %d:\n", index);
   printf("Device      = %s\n", device);
   printf("Unit        = %lu\n", unit);
@@ -402,6 +436,21 @@ static void scan_mbr(const char *device, ULONG unit, ULONG flags,
   }
 }
 
+static void parse_output_options(int first, int argc, char **argv) {
+  int i;
+
+  for (i = first; i < argc; i++) {
+    if (strcmp(argv[i], "dosdrivers") == 0 ||
+        strcmp(argv[i], "dosdriver") == 0) {
+      g_emit_dosdrivers = 1;
+      if (i + 1 < argc) {
+        g_dosdriver_prefix = argv[i + 1];
+      }
+      return;
+    }
+  }
+}
+
 int main(int argc, char **argv) {
   char resolved_device[256];
   const char *device;
@@ -413,19 +462,22 @@ int main(int argc, char **argv) {
   BYTE buf[512];
   DRESULT dr;
 
-  if (argc == 2) {
+  if (argc >= 2 && strchr(argv[1], ':') != NULL) {
     if (!resolve_mount_name(argv[1], resolved_device, sizeof(resolved_device),
                             &unit, &flags, &start, &sectors)) {
       printf("Could not resolve mounted device '%s'.\n", argv[1]);
       return RETURN_FAIL;
     }
     device = resolved_device;
+    parse_output_options(2, argc, argv);
   } else if (argc >= 4) {
     device = argv[1];
     unit = strtoul(argv[2], NULL, 0);
     sectors = strtoul(argv[3], NULL, 0);
-    if (argc > 4)
+    if (argc > 4 && strcmp(argv[4], "dosdrivers") != 0 &&
+        strcmp(argv[4], "dosdriver") != 0)
       flags = strtoul(argv[4], NULL, 0);
+    parse_output_options(4, argc, argv);
   } else {
     usage();
     return RETURN_ERROR;

@@ -632,7 +632,14 @@ LONG fatso_ensure_mounted(void) {
     }
   }
 #endif
-  g_fatso_volume.volume_register_pending = TRUE;
+  err = register_volume_node(NULL);
+  if (err == ERROR_OBJECT_IN_USE) {
+    g_fatso_volume.volume_register_pending = TRUE;
+    return 0;
+  }
+  if (err != 0) {
+    return err;
+  }
   return 0;
 }
 

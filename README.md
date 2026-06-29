@@ -203,13 +203,13 @@ fatso-probe dostest EXFAT:FS_TEST
 
 ## MBR partition scanning
 
-`fatso-probe mbrscan` is a read-only helper for inspecting raw media. It opens a block device, reads sector 0, identifies raw FAT/exFAT superfloppy volumes or MBR partition entries, probes each in-bounds partition's first sector for FAT/exFAT, and prints suggested DOSDriver geometry for mounting a partition through the current `LowCyl`/`HighCyl` offset mechanism.
+`fatso-probe mbrscan` is a read-only helper for inspecting raw media. It opens a block device, reads sector 0, identifies raw FAT/exFAT superfloppy volumes or MBR partition entries, probes each in-bounds partition's first sector for FAT/exFAT, and prints suggested DOSDriver geometry for mounting a partition through the current `LowCyl`/`HighCyl` offset mechanism. Add `dosdrivers [prefix]` to emit ready-to-copy DOSDriver stanzas.
 
 Syntax:
 
 ```text
-fatso-probe mbrscan <mountname:>
-fatso-probe mbrscan <device> <unit> <sectors> [flags]
+fatso-probe mbrscan <mountname:> [dosdrivers [prefix]]
+fatso-probe mbrscan <device> <unit> <sectors> [flags] [dosdrivers [prefix]]
 ```
 
 Example:
@@ -217,6 +217,7 @@ Example:
 ```text
 fatso-probe mbrscan FAT0:
 fatso-probe mbrscan uaehf.device 0 8388608
+fatso-probe mbrscan uaehf.device 0 8388608 0 dosdrivers FAT
 ```
 
 For an MBR partition, it prints geometry like:
@@ -230,7 +231,24 @@ HighCyl     = <partition start LBA + partition sectors - 1>
 
 The `<mountname:>` form resolves the existing DOSDriver/mount entry and scans exactly that configured geometry, including any `LowCyl` offset. Use the raw `<device> <unit> <sectors>` form when you want to inspect sector 0 of a whole disk for an MBR.
 
-The handler also has conservative automatic single-partition MBR selection: if a DOSDriver points at a whole disk (`LowCyl=0`) and sector 0 contains exactly one supported FAT/exFAT MBR partition, `fatso` verifies that partition's first sector looks like a FAT/exFAT VBR and mounts it automatically. If `HighCyl` is omitted or left as zero with `LowCyl=0`, `fatso` asks the underlying block device for `TD_GETGEOMETRY` and uses the reported whole-device sector count. Multi-partition MBR disks still require explicit partition DOSDrivers or RDB-created DeviceNodes.
+The handler also has conservative automatic single-partition MBR selection: if a DOSDriver points at a whole disk (`LowCyl=0`) and sector 0 contains exactly one supported FAT/exFAT MBR partition, `fatso` verifies that partition's first sector looks like a FAT/exFAT VBR and mounts it automatically. If `HighCyl` is omitted or left as zero with `LowCyl=0`, `fatso` asks the underlying block device for `TD_GETGEOMETRY` and uses the reported whole-device sector count.
+
+For multi-partition MBR disks, there are two practical options:
+
+- Generate static DOSDrivers with `fatso-probe mbrscan ... dosdrivers [prefix]`, then copy the desired entries to `DEVS:DOSDrivers/`.
+- Use the boot-time helper to add live DeviceNodes for all detected FAT/exFAT MBR partitions:
+
+```text
+fatso-mount scan uaehf.device <unit> [sectors] [flags] [prefix]
+```
+
+The scan mode defaults to `sectors=0` (use `TD_GETGEOMETRY`), `flags=0`, and `prefix=FAT`, so a typical startup command is:
+
+```text
+fatso-mount scan uaehf.device 2 0 0 FAT
+```
+
+This registers `L:fatso` in `FileSystem.resource`, scans primary and logical MBR partitions, verifies each candidate VBR as FAT/exFAT, adds device names such as `FAT0:`, `FAT1:`, etc., and asks `expansion.library` to start each added device immediately. This is intentionally similar in spirit to fat95's documented partition-selection approach: fat95 uses `DosType=0x46415401`, `0x46415402`, etc. with `LowCyl=0`/`HighCyl=1` to select FAT partitions from PC partition tables rather than relying on native RDB `FSHD` import.
 
 ### Mixed MBR test image
 
@@ -339,7 +357,7 @@ fatso-mount
 List MBR32:
 ```
 
-`fatso-mount` defaults to `L:fatso`, `DosType=0x4654534f`, and `ALL`. It registers the handler in `FileSystem.resource` and patches matching existing RDB-created DeviceNodes in one command.
+`fatso-mount` defaults to `L:fatso`, `DosType=0x4654534f`, and `ALL`. It registers the handler in `FileSystem.resource` and patches matching existing RDB-created DeviceNodes in one command. Its `scan` subcommand is the practical boot-time automount path for MBR media until native embedded RDB `FSHD` import is understood.
 
 ## Formatting test media
 

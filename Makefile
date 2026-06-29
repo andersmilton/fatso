@@ -97,8 +97,8 @@ build/fatso-addfs: src/addfs.c | build
 build/fatso-patchdn: src/patchdn.c | build
 	$(VC) $(TARGET) $(CFLAGS) src/patchdn.c -o $@
 
-build/fatso-mount: src/mount.c | build
-	$(VC) $(TARGET) $(CFLAGS) src/mount.c -o $@
+build/fatso-mount: src/mount.c src/fatso.h src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c | build
+	$(VC) $(TARGET) $(CFLAGS) src/mount.c src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c -o $@
 
 
 
