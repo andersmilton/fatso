@@ -1,0 +1,24 @@
+/* DOSDrivers-style entry for MBR12 inside misc/mbr_mixed.hdf.
+   Attach misc/mbr_mixed.hdf as a raw hardfile and update Unit if needed.
+ */
+
+FileSystem  = L:fatso
+Device      = uaehf.device
+Unit        = 2
+Flags       = 0
+Surfaces    = 1
+SectorsPerTrack = 1
+SectorSize  = 512
+Reserved    = 0
+Interleave  = 0
+LowCyl      = 2048
+HighCyl     = 4927
+Buffers     = 30
+BufMemType  = 0
+MaxTransfer = 0x1fe00
+Mask        = 0x7ffffffe
+StackSize   = 16384
+Priority    = 10
+GlobVec     = -1
+DosType     = 0x4d534400
+Activate    = 0

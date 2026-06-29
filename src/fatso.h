@@ -9,10 +9,21 @@
 #include <dos/filehandler.h>
 #include <dos/notify.h>
 
+/* FatFs defines BYTE as unsigned char and WORD as uint16_t, but AmigaOS
+   exec/types.h already defines BYTE as signed and WORD as signed 16-bit.
+   Keep both APIs available without typedef redeclaration warnings by importing
+   FatFs' BYTE/WORD under private names. */
+#define BYTE FF_BYTE
+#define WORD FF_WORD
 #include "../fatfs/ff.h"
 #include "../fatfs/diskio.h"
+#undef WORD
+#undef BYTE
 
 #define FATSO_DOSTYPE ID_MSDOS_DISK /* 'MSD\0' */
+#define FATSO_RDB_DOSTYPE 0x4654534fUL /* 'FTSO' */
+#define FATSO_FS_VERSION 0x00010000UL
+#define FATSO_FS_PATCHFLAGS 0x00000190UL /* StackSize + SegList + GlobalVec */
 #define FATSO_FORMAT_DOSTYPE_FAT 0x46415420UL   /* 'FAT ' */
 #define FATSO_FORMAT_DOSTYPE_FAT32 0x46413332UL /* 'FA32' */
 #define FATSO_FORMAT_DOSTYPE_EXFAT 0x45584641UL /* 'EXFA' */

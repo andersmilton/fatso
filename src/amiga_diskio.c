@@ -86,6 +86,12 @@ static void init_geometry_from_envec(struct FatsoVolume *vol) {
 
   vol->first_block = 0;
   vol->block_count = 0;
+  if (low_cyl == 0 && high_cyl == 0) {
+    vol->max_transfer = envec_value(vol->de, DE_MAXTRANSFER, 0x1fe00UL);
+    vol->mask = envec_value(vol->de, DE_MASK, 0xffffffffUL);
+    vol->buf_mem_type = envec_value(vol->de, DE_BUFMEMTYPE, MEMF_PUBLIC);
+    return;
+  }
   if (surfaces != 0 && blocks_per_track != 0 && high_cyl >= low_cyl) {
     cylinders = high_cyl - low_cyl + 1;
     if (mul_overflows_ulong(low_cyl, surfaces) ||
@@ -103,6 +109,70 @@ static void init_geometry_from_envec(struct FatsoVolume *vol) {
   vol->max_transfer = envec_value(vol->de, DE_MAXTRANSFER, 0x1fe00UL);
   vol->mask = envec_value(vol->de, DE_MASK, 0xffffffffUL);
   vol->buf_mem_type = envec_value(vol->de, DE_BUFMEMTYPE, MEMF_PUBLIC);
+}
+
+static LONG query_device_geometry(struct FatsoVolume *vol) {
+#ifdef TD_GETGEOMETRY
+  struct DriveGeometry dg;
+  struct IOStdReq *io = vol->io;
+
+  if (io == NULL) {
+    return ERROR_DEVICE_NOT_MOUNTED;
+  }
+
+  memset(&dg, 0, sizeof(dg));
+  io->io_Command = TD_GETGEOMETRY;
+  io->io_Data = &dg;
+  io->io_Length = sizeof(dg);
+  io->io_Offset = 0;
+  io->io_Actual = 0;
+  DoIO((struct IORequest *)io);
+  if (io->io_Error != 0 || dg.dg_TotalSectors == 0 || dg.dg_SectorSize == 0) {
+    return ERROR_BAD_NUMBER;
+  }
+
+  vol->block_size = dg.dg_SectorSize;
+  vol->first_block = 0;
+  vol->block_count = dg.dg_TotalSectors;
+  if (dg.dg_BufMemType != 0) {
+    vol->buf_mem_type = dg.dg_BufMemType;
+  }
+  vol->de_copy.de_SizeBlock = dg.dg_SectorSize / sizeof(ULONG);
+  vol->de_copy.de_Surfaces = dg.dg_Heads != 0 ? dg.dg_Heads : 1;
+  vol->de_copy.de_BlocksPerTrack =
+      dg.dg_TrackSectors != 0 ? dg.dg_TrackSectors : 1;
+  vol->de_copy.de_SectorPerBlock = 1;
+  vol->de_copy.de_LowCyl = 0;
+  vol->de_copy.de_HighCyl = dg.dg_TotalSectors - 1;
+  return 0;
+#else
+  return ERROR_BAD_NUMBER;
+#endif
+}
+
+static LONG validate_geometry(struct FatsoVolume *vol) {
+  if (vol->block_count == 0 || vol->block_size == 0) {
+    return ERROR_BAD_NUMBER;
+  }
+
+  if (vol->block_count != 0) {
+    ULONG last_sector = vol->block_count - 1;
+    ULONG last_block;
+    ULONG last_offset;
+
+    if (add_overflows_ulong(vol->first_block, last_sector)) {
+      return ERROR_OBJECT_TOO_LARGE;
+    }
+    last_block = vol->first_block + last_sector;
+    if (mul_overflows_ulong(last_block, vol->block_size)) {
+      return ERROR_OBJECT_TOO_LARGE;
+    }
+    last_offset = last_block * vol->block_size;
+    if (add_overflows_ulong(last_offset, vol->block_size - 1)) {
+      return ERROR_OBJECT_TOO_LARGE;
+    }
+  }
+  return 0;
 }
 
 LONG fatso_disk_open(void) {
@@ -123,31 +193,6 @@ LONG fatso_disk_open(void) {
 
   init_geometry_from_envec(&g_fatso_volume);
   g_fatso_volume.read_only = FALSE;
-
-  if (g_fatso_volume.block_count == 0 || g_fatso_volume.block_size == 0) {
-    return ERROR_BAD_NUMBER;
-  }
-
-  /* The current implementation issues classic CMD_READ/CMD_WRITE requests with
-     32-bit byte offsets.  Reject geometry that cannot be addressed safely
-     rather than wrapping into the wrong part of the media. */
-  if (g_fatso_volume.block_count != 0) {
-    ULONG last_sector = g_fatso_volume.block_count - 1;
-    ULONG last_block;
-    ULONG last_offset;
-
-    if (add_overflows_ulong(g_fatso_volume.first_block, last_sector)) {
-      return ERROR_OBJECT_TOO_LARGE;
-    }
-    last_block = g_fatso_volume.first_block + last_sector;
-    if (mul_overflows_ulong(last_block, g_fatso_volume.block_size)) {
-      return ERROR_OBJECT_TOO_LARGE;
-    }
-    last_offset = last_block * g_fatso_volume.block_size;
-    if (add_overflows_ulong(last_offset, g_fatso_volume.block_size - 1)) {
-      return ERROR_OBJECT_TOO_LARGE;
-    }
-  }
 
   port = CreateMsgPort();
   if (port == NULL) {
@@ -193,6 +238,21 @@ LONG fatso_disk_open(void) {
 
   g_fatso_volume.io_port = port;
   g_fatso_volume.io = io;
+
+  if (g_fatso_volume.block_count == 0 || g_fatso_volume.block_size == 0) {
+    err = query_device_geometry(&g_fatso_volume);
+    if (err != 0) {
+      fatso_disk_close();
+      return err;
+    }
+  }
+
+  err = validate_geometry(&g_fatso_volume);
+  if (err != 0) {
+    fatso_disk_close();
+    return err;
+  }
+
   g_fatso_volume.status = 0;
   probe_write_protect(&g_fatso_volume);
   return 0;
@@ -253,12 +313,13 @@ LONG fatso_disk_sync(void) {
   return ERROR_SEEK_ERROR;
 }
 
-static DRESULT transfer(WORD command, BYTE *buff, LBA_t sector, UINT count) {
+static DRESULT transfer(ULONG command, FF_BYTE *buff, LBA_t sector,
+                        UINT count) {
   struct IOStdReq *io = g_fatso_volume.io;
   ULONG sector_size;
   ULONG sectors_left;
   ULONG current_sector;
-  BYTE *current_buffer;
+  FF_BYTE *current_buffer;
 
   if (io == NULL || (g_fatso_volume.status & STA_NOINIT)) {
     return RES_NOTRDY;
@@ -341,23 +402,23 @@ static DRESULT transfer(WORD command, BYTE *buff, LBA_t sector, UINT count) {
   return RES_OK;
 }
 
-DSTATUS disk_initialize(BYTE pdrv) {
+DSTATUS disk_initialize(FF_BYTE pdrv) {
   if (pdrv != 0) {
     return STA_NOINIT;
   }
 
-  return g_fatso_volume.status;
+  return (DSTATUS)g_fatso_volume.status;
 }
 
-DSTATUS disk_status(BYTE pdrv) {
+DSTATUS disk_status(FF_BYTE pdrv) {
   if (pdrv != 0) {
     return STA_NOINIT;
   }
 
-  return g_fatso_volume.status;
+  return (DSTATUS)g_fatso_volume.status;
 }
 
-DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
+DRESULT disk_read(FF_BYTE pdrv, FF_BYTE *buff, LBA_t sector, UINT count) {
   if (pdrv != 0) {
     return RES_PARERR;
   }
@@ -366,7 +427,8 @@ DRESULT disk_read(BYTE pdrv, BYTE *buff, LBA_t sector, UINT count) {
 }
 
 #if FF_FS_READONLY == 0
-DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
+DRESULT disk_write(FF_BYTE pdrv, const FF_BYTE *buff, LBA_t sector,
+                   UINT count) {
   if (pdrv != 0) {
     return RES_PARERR;
   }
@@ -376,7 +438,7 @@ DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
   }
 
   {
-    DRESULT res = transfer(CMD_WRITE, (BYTE *)buff, sector, count);
+    DRESULT res = transfer(CMD_WRITE, (FF_BYTE *)buff, sector, count);
     if (res == RES_OK) {
       g_fatso_volume.dirty = TRUE;
     }
@@ -385,7 +447,7 @@ DRESULT disk_write(BYTE pdrv, const BYTE *buff, LBA_t sector, UINT count) {
 }
 #endif
 
-DRESULT disk_ioctl(BYTE pdrv, BYTE cmd, void *buff) {
+DRESULT disk_ioctl(FF_BYTE pdrv, FF_BYTE cmd, void *buff) {
   if (pdrv != 0) {
     return RES_PARERR;
   }

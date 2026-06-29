@@ -55,7 +55,7 @@
 - [x] Implement `ACTION_SET_PROTECT`.
 - [x] Enable FatFs `f_mkfs()` support.
 - [x] Add standalone `fatso-format` raw/superfloppy formatter for automatic FAT12/FAT16/FAT32, constrained FAT12/FAT16, explicit FAT32, and explicit exFAT.
-- [x] Validate `fatso-format` on disposable FAT12/FAT16/FAT32/exFAT images followed by probe/list/`fatso-dostest`.
+- [x] Validate `fatso-format` on disposable FAT12/FAT16/FAT32/exFAT images followed by probe/list/`fatso-probe dostest`.
 - [x] Add and validate `fatso-format <mountname:> ...` DOSDriver/mount-name resolution form.
 - [x] Add initial handler-side `ACTION_FORMAT` support for AmigaDOS formatting tools.
 - [x] Validate handler-side `ACTION_FORMAT` with CLI `Format DRIVE ... NAME ...` and `QUICK` on disposable images.
@@ -69,10 +69,10 @@
 - [x] Implement/test `ACTION_PARENT_FH` / `ParentOfFH()`.
 - [x] Implement/test `ACTION_EXAMINE_FH` / `ExamineFH()`.
 - [x] Test `NameFromLock()` and `NameFromFH()` behavior.
-- [x] Add `fatso-dostest` automated write/encoding/metadata regression suite.
+- [x] Add `fatso-probe dostest` automated write/encoding/metadata regression suite.
 - [x] Add persistence test mode:
-  - [x] `fatso-dostest persist-create`
-  - [x] `fatso-dostest persist-check`
+  - [x] `fatso-probe dostest persist-create`
+  - [x] `fatso-probe dostest persist-check`
 - [x] Add negative/error semantics tests:
   - [x] missing file open/lock/delete
   - [x] protected file update/replace rejection
@@ -85,16 +85,29 @@
 
 ### Partitioned media / MBR / RDB
 
-- [x] Add read-only `fatso-partscan` helper for raw FAT/exFAT VBR vs MBR detection.
+- [x] Add read-only `fatso-probe mbrscan` helper for raw FAT/exFAT VBR vs MBR detection.
 - [x] Print suggested DOSDriver `LowCyl`/`HighCyl` geometry for primary MBR partitions.
-- [x] Add EBR traversal for logical partitions in `fatso-partscan`.
+- [x] Add EBR traversal for logical partitions in `fatso-probe mbrscan`.
 - [x] Add host-side mixed MBR image generator and DOSDriver examples.
-- [ ] Validate mounting primary/logical MBR FAT12/FAT16/FAT32/exFAT partitions via generated/manual DOSDriver geometry.
-- [ ] Decide handler configuration strategy for automatic MBR partition selection.
-- [ ] Add optional handler-side MBR parsing/partition selection.
-- [ ] Add standalone formatter support for creating MBR-partitioned FAT32/exFAT disposable images.
-- [ ] Research/scan Amiga RDB layout before attempting hybrid MBR/RDB writes.
-- [ ] Add planning-only hybrid MBR/RDB formatter mode before any destructive implementation.
+- [x] Validate mounting primary/logical MBR FAT12/FAT16/FAT32/exFAT partitions via generated/manual DOSDriver geometry.
+- [x] Add conservative handler-side automatic MBR selection for whole-disk mounts with exactly one supported FAT/exFAT partition.
+- [ ] Validate whole-disk DOSDriver auto-mount of single-partition MBR FAT32 media.
+- [ ] Validate whole-disk DOSDriver auto-mount of single-partition MBR exFAT media.
+- [ ] Decide handler configuration strategy for multi-partition MBR selection.
+- [x] Add standalone formatter support for creating single-partition hybrid MBR/RDB FAT32/exFAT disposable images.
+- [ ] Validate `fatso-format <device> <unit> <sectors> fat32 ...` hybrid output with `fatso-probe mbrscan`, `fatso-probe rdbscan`, `fatso-mount`, and `fatso-probe dostest`.
+- [ ] Validate `fatso-format <device> <unit> <sectors> exfat ...` hybrid output with `fatso-probe mbrscan`, `fatso-probe rdbscan`, `fatso-mount`, and `fatso-probe dostest`.
+- [x] Add read-only RDB-family block scanner and mixed-image hybrid planning report.
+- [ ] Validate `fatso-probe rdbscan` on MBR-only mixed image and known RDB media.
+- [x] Add non-destructive host-side hybrid image generator that writes minimal RDB metadata to a copy.
+- [ ] Validate `misc/hybrid_mbr_rdb.hdf` in FS-UAE/AmigaOS and check whether `DHn:Uninitialized` disappears.
+- [x] Embed `build/fatso` in hybrid image via RDB `FSHD`/`LSEG` chain.
+- [ ] Validate RDB `FSHD`/`LSEG` automount behavior in FS-UAE/AmigaOS.
+- [x] Move RDB automount tests to private `DosType` `FTSO` to avoid CrossDOS/FileSystem.resource conflicts.
+- [x] Add PFS3AIO-style handler self-registration into `FileSystem.resource` when started from an RDB DeviceNode with `dn_SegList`.
+- [x] Retest regenerated PFS-style `misc/hybrid_mbr_rdb.hdf`; AmigaOS creates RDB DeviceNodes but does not import/apply embedded `FTSO` `FSHD` automatically in the current FS-UAE setup.
+- [x] Add `fatso-mount` helper to register `L:fatso` in `FileSystem.resource` and patch existing RDB DeviceNodes in one step.
+- [ ] Investigate why embedded `FTSO` `FSHD` is skipped despite valid RDB checksums/layout.
 
 ### Real-device and media correctness
 
@@ -135,20 +148,21 @@
 
 - [x] Enable FatFs exFAT (`FF_FS_EXFAT = 1`) for small-volume experiments.
 - [x] Create and document a 64 MiB raw exFAT hardfile test recipe.
-- [x] Validate small exFAT hardfile with `fatso-fatfs-probe`, manual CLI smoke test, Workbench smoke test, and `fatso-dostest EXFAT:FS_TEST`/equivalent mounted target.
+- [x] Validate small exFAT hardfile with `fatso-probe fatfs`, manual CLI smoke test, Workbench smoke test, and `fatso-probe dostest EXFAT:FS_TEST`/equivalent mounted target.
 - [ ] Decide/implement 64-bit block I/O support strategy.
 - [ ] Define behavior for >2GB files through AmigaDOS 2.x APIs.
 - [x] Add initial clamps/rejections for file sizes, offsets, disk block counts, and classic 32-bit CMD_READ/CMD_WRITE byte-offset overflow.
 - [ ] Expand overflow regression coverage with synthetic/large-image cases.
 - [x] Add raw FAT12/FAT16/FAT32/exFAT test images and preconfigured DOSDriver entries.
 - [x] Derive initial fallback volume name from the DOSDriver node name instead of hardcoded `FAT0`.
-- [ ] Add scripted test-image regeneration and dedicated probe modes.
+- [x] Consolidate diagnostic/test tools as `fatso-probe` subcommands (`io`, `fatfs`, `mbrscan`, `rdbscan`, `dntrace`, `fsrestrace`, `dostest`, `wbtrace`).
+- [ ] Add scripted test-image regeneration.
 - [ ] Revisit character encoding policy for exFAT/LFN Unicode names.
 
 ## Documentation
 
 - [x] Update README with current implemented feature set.
-- [x] Document `fatso-dostest` usage and coverage.
+- [x] Document `fatso-probe dostest` usage and coverage.
 - [x] Add manual Workbench checklist.
 - [x] Document known warnings from the vbcc build.
 - [ ] Document supported/unsupported AmigaOS versions and tested emulator/device combinations.

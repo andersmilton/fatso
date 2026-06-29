@@ -65,7 +65,7 @@ static LONG try_setparms(struct IOStdReq *io, struct DosEnvec *de,
   io->io_Actual = 0;
   DoIO((struct IORequest *)io);
   printf("MD_SETPARMS candidate command=%lu io_Error=%ld (%s)\n",
-         (ULONG)command, io->io_Error, td_error_name(io->io_Error));
+         (ULONG)command, (LONG)io->io_Error, td_error_name(io->io_Error));
   return io->io_Error;
 }
 

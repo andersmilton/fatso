@@ -296,7 +296,7 @@ static void run_trace(void) {
   join_path(new_dir, base_path, "FATSO_WBTRACE_RENAMED");
   join_path(new_info, base_path, "FATSO_WBTRACE_RENAMED.info");
 
-  printf("fatso-wbtrace target=%s\n", base_path);
+  printf("fatso-probe wbtrace target=%s\n", base_path);
   printf("LOCK constants same=%ld same-volume=%ld different=%ld\n",
          (LONG)LOCK_SAME, (LONG)LOCK_SAME_VOLUME, (LONG)LOCK_DIFFERENT);
   printf("paths old_dir=%s old_info=%s new_dir=%s new_info=%s\n", old_dir,

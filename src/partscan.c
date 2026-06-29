@@ -20,11 +20,11 @@ static ULONG ld_le32(const BYTE *p) {
 
 static void usage(void) {
   printf("usage:\n");
-  printf("  fatso-partscan <mountname:>\n");
-  printf("  fatso-partscan <device> <unit> <sectors> [flags]\n");
+  printf("  fatso-probe mbrscan <mountname:>\n");
+  printf("  fatso-probe mbrscan <device> <unit> <sectors> [flags]\n");
   printf("examples:\n");
-  printf("  fatso-partscan FAT0:\n");
-  printf("  fatso-partscan uaehf.device 0 131072\n");
+  printf("  fatso-probe mbrscan FAT0:\n");
+  printf("  fatso-probe mbrscan uaehf.device 0 131072\n");
 }
 
 static void copy_bstr_to_c(char *dst, ULONG dst_size, BSTR bstr) {
@@ -435,7 +435,8 @@ int main(int argc, char **argv) {
     return RETURN_ERROR;
   }
 
-  printf("fatso-partscan device=%s unit=%lu start=%lu sectors=%lu flags=%lu\n",
+  printf("fatso-probe mbrscan device=%s unit=%lu start=%lu sectors=%lu "
+         "flags=%lu\n",
          device, unit, start, sectors, flags);
   err = setup_volume(device, unit, flags, start, sectors);
   printf("fatso_disk_open err=%ld block_size=%lu block_count=%lu "

@@ -1,0 +1,87 @@
+#include <dos/dos.h>
+#include <stdio.h>
+#include <string.h>
+
+int fatso_probe_io_main(int argc, char **argv);
+int fatso_probe_fatfs_main(int argc, char **argv);
+int fatso_probe_partscan_main(int argc, char **argv);
+int fatso_probe_rdbscan_main(int argc, char **argv);
+int fatso_probe_dntrace_main(int argc, char **argv);
+int fatso_probe_fsrestrace_main(int argc, char **argv);
+int fatso_probe_dostest_main(int argc, char **argv);
+int fatso_probe_wbtrace_main(int argc, char **argv);
+
+static void usage(void) {
+  printf("usage: fatso-probe <command> [args...]\n");
+  printf("\n");
+  printf("commands:\n");
+  printf("  io          low-level OpenDevice/CMD_READ probe\n");
+  printf("  fatfs       FatFs mount/encoding probe\n");
+  printf("  mbrscan     scan raw/VBR/MBR partitions\n");
+  printf("  partscan    alias for mbrscan\n");
+  printf("  rdbscan     scan RDB/PART/FSHD/LSEG blocks\n");
+  printf("  dntrace     inspect a DOS DeviceNode\n");
+  printf("  fsrestrace  inspect FileSystem.resource\n");
+  printf("  dostest     run AmigaDOS filesystem regression tests\n");
+  printf("  wbtrace     run Workbench-style lock/rename trace\n");
+  printf("\n");
+  printf("examples:\n");
+  printf("  fatso-probe io uaehf.device 0 0 512 0\n");
+  printf("  fatso-probe fatfs uaehf.device 2 131072 0 encoding\n");
+  printf("  fatso-probe mbrscan uaehf.device 2 131072\n");
+  printf("  fatso-probe rdbscan uaehf.device 2 131072 0 160\n");
+  printf("  fatso-probe dntrace FAT32:\n");
+  printf("  fatso-probe fsrestrace\n");
+  printf("  fatso-probe dostest FAT32:FS_TEST\n");
+  printf("  fatso-probe wbtrace FAT32:\n");
+}
+
+static int dispatch(int argc, char **argv) {
+  const char *cmd;
+
+  if (argc < 2) {
+    usage();
+    return RETURN_ERROR;
+  }
+
+  cmd = argv[1];
+  argc--;
+  argv++;
+
+  if (strcmp(cmd, "io") == 0 || strcmp(cmd, "device") == 0 ||
+      strcmp(cmd, "raw") == 0) {
+    return fatso_probe_io_main(argc, argv);
+  }
+  if (strcmp(cmd, "fatfs") == 0 || strcmp(cmd, "fs") == 0) {
+    return fatso_probe_fatfs_main(argc, argv);
+  }
+  if (strcmp(cmd, "mbrscan") == 0 || strcmp(cmd, "partscan") == 0 ||
+      strcmp(cmd, "mbr") == 0 || strcmp(cmd, "part") == 0) {
+    return fatso_probe_partscan_main(argc, argv);
+  }
+  if (strcmp(cmd, "rdbscan") == 0 || strcmp(cmd, "rdb") == 0) {
+    return fatso_probe_rdbscan_main(argc, argv);
+  }
+  if (strcmp(cmd, "dntrace") == 0 || strcmp(cmd, "dn") == 0) {
+    return fatso_probe_dntrace_main(argc, argv);
+  }
+  if (strcmp(cmd, "fsrestrace") == 0 || strcmp(cmd, "fsres") == 0) {
+    return fatso_probe_fsrestrace_main(argc, argv);
+  }
+  if (strcmp(cmd, "dostest") == 0 || strcmp(cmd, "test") == 0) {
+    return fatso_probe_dostest_main(argc, argv);
+  }
+  if (strcmp(cmd, "wbtrace") == 0 || strcmp(cmd, "wb") == 0) {
+    return fatso_probe_wbtrace_main(argc, argv);
+  }
+  if (strcmp(cmd, "help") == 0 || strcmp(cmd, "?") == 0) {
+    usage();
+    return RETURN_OK;
+  }
+
+  printf("Unknown fatso-probe command '%s'.\n", cmd);
+  usage();
+  return RETURN_ERROR;
+}
+
+int main(int argc, char **argv) { return dispatch(argc, argv); }

@@ -157,7 +157,7 @@ int main(int argc, char **argv) {
   if (argc > 5 && strcmp(argv[5], "encoding") == 0)
     run_encoding = 1;
 
-  printf("fatso-fatfs-probe device=%s unit=%lu sectors=%lu flags=%lu\n", device,
+  printf("fatso-probe fatfs device=%s unit=%lu sectors=%lu flags=%lu\n", device,
          unit, sectors, flags);
 
   setup_volume(device, unit, flags, sectors);

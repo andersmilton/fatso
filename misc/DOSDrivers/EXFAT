@@ -1,0 +1,28 @@
+/* DOSDrivers-style entry for fatso exFAT test image.
+   Emulator hardfile: misc/exfat64M.hdf
+   Raw/non-RDB, 512-byte sectors, 131072 sectors.
+
+   Suggested emulator mapping: uaehf.device unit 3.
+   Install as DEVS:DOSDrivers/EXFAT, then Mount EXFAT:
+ */
+
+FileSystem  = L:fatso
+Device      = uaehf.device
+Unit        = 3
+Flags       = 0
+Surfaces    = 1
+SectorsPerTrack = 1
+SectorSize  = 512
+Reserved    = 0
+Interleave  = 0
+LowCyl      = 0
+HighCyl     = 131071
+Buffers     = 30
+BufMemType  = 0
+MaxTransfer = 0x1fe00
+Mask        = 0x7ffffffe
+StackSize   = 16384
+Priority    = 10
+GlobVec     = -1
+DosType     = 0x4d534400
+Activate    = 0

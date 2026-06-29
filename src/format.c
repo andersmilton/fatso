@@ -10,27 +10,53 @@
 #include "fatso.h"
 
 #define FORMAT_WORK_SIZE 8192
+#define HYBRID_PART_START 2048UL
+#define RDB_NULL_BLOCK 0xffffffffUL
+#define RDB_ID_RDSK 0x5244534bUL
+#define RDB_ID_PART 0x50415254UL
+#define MBR_TYPE_FAT12 0x01
+#define MBR_TYPE_FAT16 0x06
+#define MBR_TYPE_FAT32_LBA 0x0c
+#define MBR_TYPE_EXFAT_NTFS 0x07
 
 static BYTE format_work[FORMAT_WORK_SIZE];
 static FATFS format_fs;
 
+struct FormatMode {
+  BYTE fmt;
+  const char *want;
+  BYTE hybrid_default;
+  BYTE mbr_type;
+  const char *rdb_name;
+};
+
+enum FormatLayout {
+  FORMAT_LAYOUT_DEFAULT = 0,
+  FORMAT_LAYOUT_RAW,
+  FORMAT_LAYOUT_HYBRID
+};
+
 static void usage(void) {
   printf("usage:\n");
-  printf("  fatso-format <mountname:> <fat|fat1216|fat32|exfat> <label> YES\n");
+  printf("  fatso-format <mountname:> <fat|fat1216|fat32|exfat> <label> "
+         "[raw|hybrid] YES\n");
   printf("  fatso-format <device> <unit> <sectors> <fat|fat1216|fat32|exfat> "
-         "<label> YES [flags]\n");
+         "<label> [flags] [raw|hybrid] YES\n");
   printf("\n");
   printf("examples:\n");
   printf("  fatso-format FAT0: fat NEWLABEL YES\n");
+  printf("  fatso-format FAT32: fat32 FAT32TEST raw YES\n");
   printf("  fatso-format uaehf.device 0 2880 fat FAT12TEST YES\n");
-  printf("  fatso-format uaehf.device 1 32768 fat FAT16TEST YES\n");
+  printf("  fatso-format uaehf.device 1 32768 fat FAT16TEST hybrid YES\n");
   printf("  fatso-format uaehf.device 2 131072 fat32 FAT32TEST YES\n");
   printf("  fatso-format uaehf.device 3 131072 exfat EXFATTEST YES\n");
   printf("\n");
   printf("mode 'fat' lets FatFs choose FAT12/FAT16/FAT32 from volume "
          "geometry.\n");
-  printf("This formats a raw/superfloppy volume and destroys existing "
-         "data.\n");
+  printf("Layout defaults to hybrid MBR/RDB for whole-disk fat32/exfat and raw "
+         "for other cases.\n");
+  printf("Use the raw or hybrid option to override the default layout.\n");
+  printf("Formatting destroys existing data.\n");
 }
 
 static const char *fs_type_name(BYTE fs_type) {
@@ -46,6 +72,46 @@ static const char *fs_type_name(BYTE fs_type) {
   default:
     return "unknown";
   }
+}
+
+static void put_be32(BYTE *buf, ULONG offset, ULONG value) {
+  buf[offset + 0] = (BYTE)(value >> 24);
+  buf[offset + 1] = (BYTE)(value >> 16);
+  buf[offset + 2] = (BYTE)(value >> 8);
+  buf[offset + 3] = (BYTE)value;
+}
+
+static void put_le32(BYTE *buf, ULONG offset, ULONG value) {
+  buf[offset + 0] = (BYTE)value;
+  buf[offset + 1] = (BYTE)(value >> 8);
+  buf[offset + 2] = (BYTE)(value >> 16);
+  buf[offset + 3] = (BYTE)(value >> 24);
+}
+
+static ULONG get_be32(const BYTE *buf, ULONG offset) {
+  return ((ULONG)buf[offset + 0] << 24) | ((ULONG)buf[offset + 1] << 16) |
+         ((ULONG)buf[offset + 2] << 8) | (ULONG)buf[offset + 3];
+}
+
+static void set_rdb_checksum(BYTE *buf, ULONG summed_longs) {
+  ULONG i;
+  LONG sum = 0;
+
+  put_be32(buf, 8, 0);
+  for (i = 0; i < summed_longs; i++) {
+    sum += (LONG)get_be32(buf, i * 4);
+  }
+  put_be32(buf, 8, (ULONG)(-sum));
+}
+
+static void put_bstr(BYTE *dst, ULONG size, const char *name) {
+  ULONG len = strlen(name);
+  if (len >= size) {
+    len = size - 1;
+  }
+  memset(dst, 0, size);
+  dst[0] = (BYTE)len;
+  memcpy(&dst[1], name, len);
 }
 
 static void copy_bstr_to_c(char *dst, ULONG dst_size, BSTR bstr) {
@@ -85,7 +151,7 @@ static ULONG envec_value(struct DosEnvec *de, ULONG offset, ULONG fallback) {
 
 static int resolve_mount_name(const char *mount_name, char *device,
                               ULONG device_size, ULONG *unit, ULONG *flags,
-                              ULONG *sectors) {
+                              ULONG *sectors, ULONG *low_cyl_out) {
   char name[64];
   struct DosList *dl;
   struct DeviceNode *dn;
@@ -140,13 +206,16 @@ static int resolve_mount_name(const char *mount_name, char *device,
   *sectors = high_cyl >= low_cyl
                  ? (high_cyl - low_cyl + 1) * surfaces * blocks_per_track
                  : 0;
+  if (low_cyl_out != NULL) {
+    *low_cyl_out = low_cyl;
+  }
 
   UnLockDosList(LDF_DEVICES | LDF_READ);
   return device[0] != '\0' && *sectors != 0;
 }
 
-static LONG setup_volume(const char *device, ULONG unit, ULONG flags,
-                         ULONG sectors) {
+static LONG setup_volume_range(const char *device, ULONG unit, ULONG flags,
+                               ULONG start_sector, ULONG sectors) {
   memset(&g_fatso_volume, 0, sizeof(g_fatso_volume));
   strncpy(g_fatso_volume.device_name, device,
           sizeof(g_fatso_volume.device_name) - 1);
@@ -163,8 +232,9 @@ static LONG setup_volume(const char *device, ULONG unit, ULONG flags,
   g_fatso_volume.de_copy.de_Reserved = 0;
   g_fatso_volume.de_copy.de_PreAlloc = 0;
   g_fatso_volume.de_copy.de_Interleave = 0;
-  g_fatso_volume.de_copy.de_LowCyl = 0;
-  g_fatso_volume.de_copy.de_HighCyl = sectors - 1;
+  g_fatso_volume.de_copy.de_LowCyl = start_sector;
+  g_fatso_volume.de_copy.de_HighCyl =
+      sectors != 0 ? start_sector + sectors - 1 : 0;
   g_fatso_volume.de_copy.de_NumBuffers = 30;
   g_fatso_volume.de_copy.de_BufMemType = MEMF_PUBLIC;
   g_fatso_volume.de_copy.de_MaxTransfer = 0x1fe00;
@@ -175,28 +245,200 @@ static LONG setup_volume(const char *device, ULONG unit, ULONG flags,
   return fatso_disk_open();
 }
 
-static int mode_to_fmt(const char *mode, BYTE *fmt_out, const char **want_out) {
+static LONG setup_volume(const char *device, ULONG unit, ULONG flags,
+                         ULONG sectors) {
+  return setup_volume_range(device, unit, flags, 0, sectors);
+}
+
+static void build_rdb_block(BYTE *buf, ULONG total_sectors) {
+  memset(buf, 0, 512);
+  put_be32(buf, 0, RDB_ID_RDSK);
+  put_be32(buf, 4, 64);
+  put_be32(buf, 12, 7);
+  put_be32(buf, 16, 512);
+  put_be32(buf, 20, 0);
+  put_be32(buf, 24, RDB_NULL_BLOCK);
+  put_be32(buf, 28, 1);
+  put_be32(buf, 32, RDB_NULL_BLOCK);
+  put_be32(buf, 36, RDB_NULL_BLOCK);
+  put_be32(buf, 40, RDB_NULL_BLOCK);
+  put_be32(buf, 44, RDB_NULL_BLOCK);
+  put_be32(buf, 48, RDB_NULL_BLOCK);
+  put_be32(buf, 52, RDB_NULL_BLOCK);
+  put_be32(buf, 56, RDB_NULL_BLOCK);
+  put_be32(buf, 60, RDB_NULL_BLOCK);
+  put_be32(buf, 64, total_sectors);
+  put_be32(buf, 68, 1);
+  put_be32(buf, 72, 1);
+  put_be32(buf, 76, 0);
+  put_be32(buf, 80, total_sectors - 1);
+  put_be32(buf, 128, 0);
+  put_be32(buf, 132, HYBRID_PART_START - 1);
+  put_be32(buf, 136, HYBRID_PART_START);
+  put_be32(buf, 140, total_sectors - 1);
+  put_be32(buf, 144, 1);
+  put_be32(buf, 148, 0);
+  put_be32(buf, 152, 1);
+  memcpy(buf + 160, "FATSO   ", 8);
+  memcpy(buf + 168, "HYBRID-FORMAT   ", 16);
+  memcpy(buf + 184, "0001", 4);
+  memcpy(buf + 188, "FATSO   ", 8);
+  memcpy(buf + 196, "FORMAT          ", 16);
+  memcpy(buf + 212, "0001", 4);
+  set_rdb_checksum(buf, 64);
+}
+
+static void build_part_block(BYTE *buf, ULONG part_start, ULONG part_sectors,
+                             const char *name) {
+  ULONG high = part_start + part_sectors - 1;
+  BYTE *env;
+
+  memset(buf, 0, 512);
+  put_be32(buf, 0, RDB_ID_PART);
+  put_be32(buf, 4, 128);
+  put_be32(buf, 12, 7);
+  put_be32(buf, 16, RDB_NULL_BLOCK);
+  put_be32(buf, 20, 1);
+  put_be32(buf, 32, 0);
+  put_bstr(buf + 36, 32, name);
+
+  env = buf + 128;
+  put_be32(env, DE_TABLESIZE * 4, 16);
+  put_be32(env, DE_SIZEBLOCK * 4, 128);
+  put_be32(env, DE_SECORG * 4, 0);
+  put_be32(env, DE_NUMHEADS * 4, 1);
+  put_be32(env, DE_SECSPERBLK * 4, 1);
+  put_be32(env, DE_BLKSPERTRACK * 4, 1);
+  put_be32(env, DE_RESERVEDBLKS * 4, 2);
+  put_be32(env, DE_PREFAC * 4, 0);
+  put_be32(env, DE_INTERLEAVE * 4, 0);
+  put_be32(env, DE_LOWCYL * 4, part_start);
+  put_be32(env, DE_UPPERCYL * 4, high);
+  put_be32(env, DE_NUMBUFFERS * 4, 30);
+  put_be32(env, DE_BUFMEMTYPE * 4, MEMF_PUBLIC);
+  put_be32(env, DE_MAXTRANSFER * 4, 0x1fe00);
+  put_be32(env, DE_MASK * 4, 0x7ffffffe);
+  put_be32(env, DE_BOOTPRI * 4, 0xfffffff6UL);
+  put_be32(env, DE_DOSTYPE * 4, FATSO_RDB_DOSTYPE);
+  set_rdb_checksum(buf, 128);
+}
+
+static void build_mbr_partition_entry(BYTE *entry, BYTE type, ULONG start,
+                                      ULONG count) {
+  memset(entry, 0, 16);
+  entry[0] = 0x00;
+  entry[1] = 0xfe;
+  entry[2] = 0xff;
+  entry[3] = 0xff;
+  entry[4] = type;
+  entry[5] = 0xfe;
+  entry[6] = 0xff;
+  entry[7] = 0xff;
+  put_le32(entry, 8, start);
+  put_le32(entry, 12, count);
+}
+
+static LONG write_hybrid_metadata(ULONG total_sectors, ULONG part_start,
+                                  ULONG part_sectors, BYTE mbr_type,
+                                  const char *rdb_name) {
+  BYTE block[512];
+  DRESULT dr;
+
+  build_rdb_block(block, total_sectors);
+  build_mbr_partition_entry(block + 446, mbr_type, part_start, part_sectors);
+  block[510] = 0x55;
+  block[511] = 0xaa;
+  dr = disk_write(0, block, 0, 1);
+  if (dr != RES_OK) {
+    return ERROR_SEEK_ERROR;
+  }
+
+  build_part_block(block, part_start, part_sectors, rdb_name);
+  dr = disk_write(0, block, 1, 1);
+  if (dr != RES_OK) {
+    return ERROR_SEEK_ERROR;
+  }
+
+  return fatso_disk_sync();
+}
+
+static void set_mode(struct FormatMode *out, BYTE fmt, const char *want,
+                     BYTE hybrid_default, BYTE mbr_type, const char *rdb_name) {
+  out->fmt = fmt;
+  out->want = want;
+  out->hybrid_default = hybrid_default;
+  out->mbr_type = mbr_type;
+  out->rdb_name = rdb_name;
+}
+
+static int is_layout_option(const char *arg, enum FormatLayout *layout) {
+  if (strcmp(arg, "raw") == 0 || strcmp(arg, "sfd") == 0 ||
+      strcmp(arg, "superfloppy") == 0 || strcmp(arg, "nohybrid") == 0 ||
+      strcmp(arg, "no-hybrid") == 0) {
+    *layout = FORMAT_LAYOUT_RAW;
+    return 1;
+  }
+  if (strcmp(arg, "hybrid") == 0 || strcmp(arg, "mbr") == 0 ||
+      strcmp(arg, "mbr-rdb") == 0 || strcmp(arg, "rdb") == 0) {
+    *layout = FORMAT_LAYOUT_HYBRID;
+    return 1;
+  }
+  return 0;
+}
+
+static BYTE mbr_type_for_fs(BYTE fs_type) {
+  switch (fs_type) {
+  case FS_FAT12:
+    return MBR_TYPE_FAT12;
+  case FS_FAT16:
+    return MBR_TYPE_FAT16;
+  case FS_FAT32:
+    return MBR_TYPE_FAT32_LBA;
+  case FS_EXFAT:
+    return MBR_TYPE_EXFAT_NTFS;
+  default:
+    return 0;
+  }
+}
+
+static const char *rdb_name_for_fs(BYTE fs_type) {
+  switch (fs_type) {
+  case FS_FAT12:
+    return "FAT12";
+  case FS_FAT16:
+    return "FAT16";
+  case FS_FAT32:
+    return "FAT32";
+  case FS_EXFAT:
+    return "EXFAT";
+  default:
+    return "FATSO";
+  }
+}
+
+static int mode_to_fmt(const char *mode, struct FormatMode *out) {
   if (strcmp(mode, "fat") == 0 || strcmp(mode, "auto") == 0) {
-    *fmt_out = FM_FAT | FM_FAT32 | FM_SFD;
-    *want_out = "FAT12/FAT16/FAT32";
+    set_mode(out, FM_FAT | FM_FAT32 | FM_SFD, "FAT12/FAT16/FAT32", FALSE,
+             MBR_TYPE_FAT16, "FATSO");
     return 1;
   }
   if (strcmp(mode, "fat1216") == 0 || strcmp(mode, "fat12") == 0 ||
       strcmp(mode, "fat16") == 0) {
-    *fmt_out = FM_FAT | FM_SFD;
-    *want_out = "FAT12/FAT16";
+    set_mode(out, FM_FAT | FM_SFD, "FAT12/FAT16", FALSE, MBR_TYPE_FAT16,
+             "FATSO");
     return 1;
   }
   if (strcmp(mode, "fat32") == 0) {
-    *fmt_out = FM_FAT32 | FM_SFD;
-    *want_out = "FAT32";
+    set_mode(out, FM_FAT32 | FM_SFD, "FAT32", TRUE, MBR_TYPE_FAT32_LBA,
+             "FAT32");
     return 1;
   }
   if (strcmp(mode, "exfat") == 0) {
-    *fmt_out = FM_EXFAT | FM_SFD;
-    *want_out = "exFAT";
+    set_mode(out, FM_EXFAT | FM_SFD, "exFAT", TRUE, MBR_TYPE_EXFAT_NTFS,
+             "EXFAT");
     return 1;
   }
+
   return 0;
 }
 
@@ -205,69 +447,115 @@ int main(int argc, char **argv) {
   const char *device;
   const char *mode;
   const char *label;
-  const char *want;
   ULONG unit;
   ULONG sectors;
+  ULONG mount_low_cyl = 0;
+  ULONG target_start = 0;
+  ULONG target_sectors;
   ULONG flags = 0;
+  BYTE device_form = FALSE;
+  BYTE hybrid = FALSE;
+  enum FormatLayout layout = FORMAT_LAYOUT_DEFAULT;
   LONG err;
-  BYTE fmt;
+  struct FormatMode format_mode;
   MKFS_PARM opt;
   FRESULT fr;
   BYTE detected_fs_type = 0;
   char fatfs_label[FF_MAX_LFN + 4];
   char converted_label[FF_MAX_LFN + 1];
 
-  if (argc == 5) {
-    if (strcmp(argv[4], "YES") != 0) {
+  if (argc >= 5 && strchr(argv[1], ':') != NULL) {
+    int i;
+
+    if (strcmp(argv[argc - 1], "YES") != 0) {
       printf("Refusing to format without final YES argument.\n");
       usage();
       return RETURN_ERROR;
     }
 
+    for (i = 4; i < argc - 1; i++) {
+      if (!is_layout_option(argv[i], &layout)) {
+        printf("Unknown option '%s'.\n", argv[i]);
+        usage();
+        return RETURN_ERROR;
+      }
+    }
+
     if (!resolve_mount_name(argv[1], resolved_device, sizeof(resolved_device),
-                            &unit, &flags, &sectors)) {
+                            &unit, &flags, &sectors, &mount_low_cyl)) {
       printf("Could not resolve mounted device '%s'.\n", argv[1]);
       return RETURN_FAIL;
     }
     device = resolved_device;
     mode = argv[2];
     label = argv[3];
+    device_form = FALSE;
   } else if (argc >= 7) {
+    int i;
+
     device = argv[1];
     unit = strtoul(argv[2], NULL, 0);
     sectors = strtoul(argv[3], NULL, 0);
     mode = argv[4];
     label = argv[5];
-    if (argc > 7) {
-      flags = strtoul(argv[7], NULL, 0);
-    }
+    device_form = TRUE;
 
-    if (strcmp(argv[6], "YES") != 0) {
+    if (strcmp(argv[argc - 1], "YES") != 0) {
       printf("Refusing to format without final YES argument.\n");
       usage();
       return RETURN_ERROR;
+    }
+
+    for (i = 6; i < argc - 1; i++) {
+      if (is_layout_option(argv[i], &layout)) {
+        continue;
+      }
+      flags = strtoul(argv[i], NULL, 0);
     }
   } else {
     usage();
     return RETURN_ERROR;
   }
 
-  if (sectors == 0) {
+  if (sectors == 0 && device_form) {
     printf("Invalid sector count.\n");
     return RETURN_ERROR;
   }
 
-  if (!mode_to_fmt(mode, &fmt, &want)) {
+  if (!mode_to_fmt(mode, &format_mode)) {
     printf("Unknown format mode '%s'.\n", mode);
     usage();
     return RETURN_ERROR;
   }
 
+  if (layout == FORMAT_LAYOUT_HYBRID) {
+    if (!device_form && mount_low_cyl != 0) {
+      printf(
+          "Hybrid layout requires a whole-disk mount entry with LowCyl=0.\n");
+      return RETURN_ERROR;
+    }
+    hybrid = TRUE;
+  } else if (layout == FORMAT_LAYOUT_RAW) {
+    hybrid = FALSE;
+  } else {
+    hybrid = format_mode.hybrid_default && (device_form || mount_low_cyl == 0);
+  }
+  target_sectors = sectors;
+  if (hybrid && sectors != 0) {
+    if (sectors <= HYBRID_PART_START + 1024) {
+      printf("Device is too small for hybrid MBR/RDB partition layout.\n");
+      return RETURN_ERROR;
+    }
+    target_start = HYBRID_PART_START;
+    target_sectors = sectors - HYBRID_PART_START;
+  }
+
   printf("fatso-format device=%s unit=%lu sectors=%lu flags=%lu mode=%s "
-         "label=%s\n",
-         device, unit, sectors, flags, mode, label);
-  printf("WARNING: formatting will destroy all existing data on this raw "
-         "volume.\n");
+         "label=%s layout=%s\n",
+         device, unit, sectors, flags, mode, label,
+         hybrid ? "hybrid-mbr-rdb" : "raw");
+  printf("WARNING: formatting will destroy all existing data on this %s.\n",
+         hybrid ? "disk and create one partition" : "raw volume");
 
   err = setup_volume(device, unit, flags, sectors);
   printf("fatso_disk_open err=%ld block_size=%lu block_count=%lu "
@@ -278,14 +566,50 @@ int main(int argc, char **argv) {
     return RETURN_FAIL;
   }
 
+  if (sectors == 0) {
+    sectors = g_fatso_volume.block_count;
+    target_sectors = sectors;
+  }
+  if (hybrid && target_start == 0) {
+    if (sectors <= HYBRID_PART_START + 1024) {
+      printf("Device is too small for hybrid MBR/RDB partition layout.\n");
+      fatso_disk_close();
+      return RETURN_ERROR;
+    }
+    target_start = HYBRID_PART_START;
+    target_sectors = sectors - HYBRID_PART_START;
+  }
+
+  if (hybrid) {
+    err = write_hybrid_metadata(sectors, target_start, target_sectors,
+                                format_mode.mbr_type, format_mode.rdb_name);
+    printf("write hybrid MBR/RDB metadata err=%ld part_start=%lu "
+           "part_sectors=%lu\n",
+           err, target_start, target_sectors);
+    fatso_disk_close();
+    if (err != 0) {
+      return RETURN_FAIL;
+    }
+
+    err = setup_volume_range(device, unit, flags, target_start, target_sectors);
+    printf("partition open err=%ld block_size=%lu block_count=%lu "
+           "first_block=%lu\n",
+           err, g_fatso_volume.block_size, g_fatso_volume.block_count,
+           g_fatso_volume.first_block);
+    if (err != 0) {
+      return RETURN_FAIL;
+    }
+  }
+
   memset(&opt, 0, sizeof(opt));
-  opt.fmt = fmt;
+  opt.fmt = format_mode.fmt;
   opt.n_fat = 2;
   opt.align = 1;
   opt.n_root = 512;
   opt.au_size = 0;
 
-  printf("f_mkfs begin requested=%s fmt=0x%02lx...\n", want, (ULONG)opt.fmt);
+  printf("f_mkfs begin requested=%s fmt=0x%02lx...\n", format_mode.want,
+         (ULONG)opt.fmt);
   memset(format_work, 0, sizeof(format_work));
   fr = f_mkfs(FATSO_FATFS_DRIVE, &opt, format_work, sizeof(format_work));
   printf("f_mkfs result=%ld\n", (LONG)fr);
@@ -329,7 +653,7 @@ int main(int argc, char **argv) {
     return RETURN_FAIL;
   }
 
-  err = setup_volume(device, unit, flags, sectors);
+  err = setup_volume_range(device, unit, flags, target_start, target_sectors);
   if (err != 0) {
     printf("verify open err=%ld\n", err);
     return RETURN_FAIL;
@@ -348,6 +672,30 @@ int main(int argc, char **argv) {
 
   if (fr != FR_OK) {
     return RETURN_FAIL;
+  }
+
+  if (hybrid) {
+    BYTE final_mbr_type = mbr_type_for_fs(detected_fs_type);
+    const char *final_rdb_name = rdb_name_for_fs(detected_fs_type);
+
+    if (final_mbr_type == 0) {
+      printf("Could not map detected filesystem to an MBR partition type.\n");
+      return RETURN_FAIL;
+    }
+
+    err = setup_volume(device, unit, flags, sectors);
+    if (err != 0) {
+      printf("metadata refresh open err=%ld\n", err);
+      return RETURN_FAIL;
+    }
+    err = write_hybrid_metadata(sectors, target_start, target_sectors,
+                                final_mbr_type, final_rdb_name);
+    fatso_disk_close();
+    printf("refresh hybrid MBR/RDB metadata err=%ld type=0x%02lx name=%s\n",
+           err, (ULONG)final_mbr_type, final_rdb_name);
+    if (err != 0) {
+      return RETURN_FAIL;
+    }
   }
 
   printf("FORMAT OK: %s\n", fs_type_name(detected_fs_type));

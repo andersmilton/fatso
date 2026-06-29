@@ -1358,12 +1358,12 @@ int main(int argc, char **argv) {
   }
 
   set_test_dir(target);
-  printf("fatso-dostest running against %s\n", TEST_DIR);
+  printf("fatso-probe dostest running against %s\n", TEST_DIR);
 
   if (mode != NULL && strcmp(mode, "persist-create") == 0) {
     if (create_persistence_set()) {
       printf("PERSISTENCE MARKER CREATED; reboot/remount, then run: "
-             "fatso-dostest persist-check %s\n",
+             "fatso-probe dostest persist-check %s\n",
              TEST_DIR);
       return RETURN_OK;
     }
