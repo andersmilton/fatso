@@ -1823,6 +1823,23 @@ void fatso_handle_set_file_size(struct DosPacket *pkt) {
   fatso_reply_packet(pkt, (LONG)target, 0);
 }
 
+int fatso_has_user_objects(void) {
+  struct FatsoFile *file;
+  struct FatsoLock *lock;
+
+  for (file = active_files; file != NULL; file = file->next) {
+    return 1;
+  }
+
+  for (lock = active_locks; lock != NULL; lock = lock->next) {
+    if (MKBADDR(lock) != g_fatso_volume.volume_root_lock) {
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
 void fatso_handle_create_dir(struct DosPacket *pkt) {
   char path[FATSO_MAX_PATH];
   struct FatsoLock *fl;

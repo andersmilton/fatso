@@ -13,6 +13,9 @@
 #include "../fatfs/diskio.h"
 
 #define FATSO_DOSTYPE ID_MSDOS_DISK /* 'MSD\0' */
+#define FATSO_FORMAT_DOSTYPE_FAT 0x46415420UL   /* 'FAT ' */
+#define FATSO_FORMAT_DOSTYPE_FAT32 0x46413332UL /* 'FA32' */
+#define FATSO_FORMAT_DOSTYPE_EXFAT 0x45584641UL /* 'EXFA' */
 #define FATSO_MAX_PATH 512
 
 /* AmigaOS 2.x DOS packets expose file sizes/positions and many block counts as
@@ -59,6 +62,7 @@ struct FatsoVolume {
     LONG write_error;
     BYTE status;
     BYTE mounted;
+    BYTE inhibited;
 };
 
 extern struct FatsoVolume g_fatso_volume;
@@ -120,6 +124,7 @@ void fatso_handle_rename_object(struct DosPacket *pkt);
 void fatso_handle_set_date(struct DosPacket *pkt);
 void fatso_handle_set_protect(struct DosPacket *pkt);
 void fatso_handle_end(struct DosPacket *pkt);
+int fatso_has_user_objects(void);
 void fatso_close_all_objects(void);
 BPTR fatso_make_root_lock(void);
 void fatso_free_public_lock(BPTR lock);

@@ -52,6 +52,8 @@ Implemented and tested on the current emulator/hardfile setup:
 - Partition offset calculation from `DosEnvec`
 - `MaxTransfer` splitting
 - FatFs volume label get/set support
+- Standalone raw-media formatter tool (`fatso-format`) using FatFs `f_mkfs()`
+- Experimental handler-side `ACTION_FORMAT` support for AmigaDOS `Format()` / `Format DRIVE ...`
 - Standard AmigaDOS MS-DOS disk type (`ID_MSDOS_DISK`, `0x4d534400`) for Workbench/CrossDOS compatibility
 - Basic write safety:
   - write-protect latch/probe where supported
@@ -80,7 +82,7 @@ The repository includes raw, non-RDB hardfile images for filesystem regression t
 | `misc/fat32_64M.hdf` | FAT32 | 64 MiB | `FAT32TEST` | `131072` | `131071` | `misc/DOSDrivers/FAT32` |
 | `misc/exfat64M.hdf` | exFAT | 64 MiB | `EXFAT95` | `131072` | `131071` | `misc/DOSDrivers/EXFAT` |
 
-The DOSDriver entries assume the images are attached to an emulator as raw hardfiles on `uaehf.device` units 0 through 3 respectively. Adjust `Device` and `Unit` if your emulator assigns different units. Install them by copying the desired files to `DEVS:DOSDrivers/`, for example:
+The DOSDriver entries assume the images are attached to an emulator as raw hardfiles on `uaehf.device` units 0 through 3 respectively. Adjust `Device` and `Unit` if your emulator assigns different units. In FS-UAE, beware that `uaehf.device` unit numbers may be compacted across occupied hardfile slots: leaving an earlier hardfile slot empty can shift later images down to lower unit numbers. If `fatso-fatfs-probe` reports `err=218` (`ERROR_DEVICE_NOT_MOUNTED`), first verify the actual `uaehf.device` unit with `fatso-probe`/`fatso-fatfs-probe` and update the DOSDriver `Unit` field. The handler derives its initial fallback volume name from the DOSDriver node name, so these can be mounted as `FAT12:`, `FAT16:`, `FAT32:`, and `EXFAT:` without requiring a `FAT0:` device. Install them by copying the desired files to `DEVS:DOSDrivers/`, for example:
 
 ```text
 Copy misc/DOSDrivers/FAT12 DEVS:DOSDrivers/FAT12
@@ -132,7 +134,7 @@ fatso-probe uaehf.device 0
 
 A valid FAT16 image should show boot-sector bytes beginning with `EB 3C 90 ...` and contain `FAT16` later in the first sector.
 
-To inspect filename encoding behavior through FatFs, run the FatFs probe with the `encoding` mode. This creates `ENC_TEST` and writes representative Latin-1 byte names and CP850 byte names, then lists the raw bytes FatFs returns:
+To inspect filename encoding behavior through FatFs, run the FatFs probe with the `encoding` mode. This creates a temporary `ENC_TEST` directory, writes representative Latin-1 byte names and CP850 byte names, lists the raw bytes FatFs returns, then removes the known probe files and directory:
 
 ```text
 fatso-fatfs-probe uaehf.device 3 20000 0 encoding
@@ -198,6 +200,80 @@ Delete EXFAT:EXFAT_TEST/hello.txt
 Delete EXFAT:EXFAT_TEST
 fatso-dostest EXFAT:FS_TEST
 ```
+
+## Formatting raw test media
+
+`fatso-format` is a standalone Amiga-side formatter for raw/superfloppy FAT volumes. It uses the same block I/O path as the handler and FatFs `f_mkfs()`. For initial destructive tests, prefer this tool over Workbench/AmigaDOS `Format` because it avoids formatting through a live mounted handler.
+
+Syntax:
+
+```text
+fatso-format <mountname:> <fat|fat1216|fat32|exfat> <label> YES
+fatso-format <device> <unit> <sectors> <fat|fat1216|fat32|exfat> <label> YES [flags]
+```
+
+The final `YES` argument is required because formatting destroys existing data. In the mount-name form, `fatso-format` resolves the DOSDriver/mount entry and uses its `Device`, `Unit`, `Flags`, and geometry, so it can be used with names such as `FAT0:`, `FAT1:`, `PC0:`, or `PC1:` without manually counting emulator units.
+
+Examples matching the checked-in test images:
+
+```text
+fatso-format FAT0: fat NEWLABEL YES
+fatso-format uaehf.device 0 2880 fat FAT12TEST YES
+fatso-format uaehf.device 1 32768 fat FAT16TEST YES
+fatso-format uaehf.device 2 131072 fat32 FAT32TEST YES
+fatso-format uaehf.device 3 131072 exfat EXFATTEST YES
+```
+
+Mode behavior:
+
+- `fat`: raw FAT with automatic FAT12/FAT16/FAT32 selection by FatFs from volume geometry and cluster count. This allows FAT32 when the media is too large for FAT16.
+- `fat1216`: raw FAT constrained to FAT12/FAT16 auto-selection.
+- `fat32`: explicit FAT32.
+- `exfat`: explicit exFAT.
+
+The tool formats raw/non-RDB media using `FM_SFD`; it does not create MBR/RDB partition tables. After formatting, it mounts the new filesystem through FatFs, sets the label, syncs, remounts, and prints the detected filesystem type.
+
+Validated formatter results on the checked-in test image sizes:
+
+| Command mode / geometry | Detected result |
+| --- | --- |
+| `fat` on 2880 sectors | FAT12 |
+| `fat` on 32768 sectors | FAT16 |
+| `fat32` on 131072 sectors | FAT32 |
+| `exfat` on 131072 sectors | exFAT |
+
+Freshly formatted FAT12/FAT16/FAT32/exFAT images have passed `fatso-fatfs-probe`, `List`, and `fatso-dostest`.
+
+### AmigaDOS `Format` / handler-side `ACTION_FORMAT`
+
+The handler also implements experimental `ACTION_FORMAT`, so AmigaDOS formatting tools can call `Format()` on a mounted fatso device. The filesystem type selection is intentionally not based on the public device name (`FAT0:`, `PC0:`, etc.):
+
+- If the target already contains a readable exFAT filesystem, handler-side format preserves exFAT.
+- FAT targets use FatFs automatic FAT12/FAT16/FAT32 selection from geometry, so FAT32 is selected when the media is too large for FAT16.
+- Blank/unreadable media also use FAT12/FAT16/FAT32 auto-selection unless a custom caller passes one of fatso's private format `dostype` values.
+
+Private `dostype` values for custom callers are:
+
+```c
+FATSO_FORMAT_DOSTYPE_FAT   /* 'FAT ' */
+FATSO_FORMAT_DOSTYPE_FAT32 /* 'FA32' */
+FATSO_FORMAT_DOSTYPE_EXFAT /* 'EXFA' */
+```
+
+The normal Amiga `Format` command may not expose arbitrary `dostype` selection for these private values, so `fatso-format` remains the explicit tool for choosing exFAT on blank media. FAT32 can be selected automatically for large FAT media or explicitly with `fatso-format`.
+
+Example CLI usage should be through the normal AmigaDOS syntax, such as:
+
+```text
+Format DRIVE FAT32: NAME FAT32TEST
+Format DRIVE EXFAT: NAME EXFATTEST
+```
+
+Important limitations:
+
+- This formats raw/non-RDB media using `FM_SFD`; it does not create partition tables.
+- The target must not have open files/locks/Workbench windows; the handler returns `ERROR_OBJECT_IN_USE` if it sees active user objects.
+- Start with disposable images and verify afterwards with `fatso-fatfs-probe`, `List`, and `fatso-dostest`.
 
 ## Charset policy
 
@@ -276,6 +352,7 @@ Typical emulator workflow:
 ```text
 Copy build/fatso L:fatso
 Copy build/fatso-dostest C:fatso-dostest
+Copy build/fatso-format C:fatso-format
 Mount FAT0:
 fatso-dostest
 ```

@@ -43,7 +43,7 @@
 - [x] Persist Workbench volume rename to the FAT volume label.
 - [x] Remove temporary `fatso-volhelper`.
 
-### Write support and metadata
+### Write support, metadata, and formatting
 
 - [x] Detect write-protect state where the device supports `TD_PROTSTATUS`.
 - [x] Latch write-protect after failed writes.
@@ -53,6 +53,12 @@
 - [x] Implement `ACTION_SET_FILE_SIZE`.
 - [x] Implement `ACTION_SET_DATE`.
 - [x] Implement `ACTION_SET_PROTECT`.
+- [x] Enable FatFs `f_mkfs()` support.
+- [x] Add standalone `fatso-format` raw/superfloppy formatter for automatic FAT12/FAT16/FAT32, constrained FAT12/FAT16, explicit FAT32, and explicit exFAT.
+- [x] Validate `fatso-format` on disposable FAT12/FAT16/FAT32/exFAT images followed by probe/list/`fatso-dostest`.
+- [x] Add initial handler-side `ACTION_FORMAT` support for AmigaDOS formatting tools.
+- [ ] Validate handler-side `ACTION_FORMAT` with CLI `Format DRIVE ... NAME ...` on disposable images.
+- [ ] Decide whether `ACTION_FORMAT` needs a user-facing explicit exFAT selector beyond FAT12/FAT16/FAT32 auto-selection, preserving existing exFAT, and private `dostype` values.
 
 ### Compatibility packets/tests
 
@@ -121,6 +127,7 @@
 - [x] Add initial clamps/rejections for file sizes, offsets, disk block counts, and classic 32-bit CMD_READ/CMD_WRITE byte-offset overflow.
 - [ ] Expand overflow regression coverage with synthetic/large-image cases.
 - [x] Add raw FAT12/FAT16/FAT32/exFAT test images and preconfigured DOSDriver entries.
+- [x] Derive initial fallback volume name from the DOSDriver node name instead of hardcoded `FAT0`.
 - [ ] Add scripted test-image regeneration and dedicated probe modes.
 - [ ] Revisit character encoding policy for exFAT/LFN Unicode names.
 

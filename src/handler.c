@@ -8,6 +8,9 @@
 struct DosLibrary *DOSBase;
 
 #define FATSO_NOTIFY_MAGIC 0x4e4f5446UL /* NOTF */
+#define FATSO_FORMAT_WORK_SIZE 8192
+
+static BYTE format_work[FATSO_FORMAT_WORK_SIZE];
 
 struct FatsoNotify {
   struct NotifyRequest *request;
@@ -15,6 +18,19 @@ struct FatsoNotify {
 };
 
 static struct FatsoNotify *active_notifies = NULL;
+
+static void copy_string(char *dst, const char *src, ULONG dst_size) {
+  ULONG i;
+
+  if (dst_size == 0) {
+    return;
+  }
+
+  for (i = 0; i + 1 < dst_size && src != NULL && src[i] != '\0'; i++) {
+    dst[i] = src[i];
+  }
+  dst[i] = '\0';
+}
 
 void *fatso_packet_ptr(LONG arg) {
   APTR direct = (APTR)arg;
@@ -306,6 +322,30 @@ static void set_volume_node_bstr_name(struct DosList *node, const char *name) {
   bstr[len + 1] = '\0';
 }
 
+static const char *fallback_volume_name(void) {
+  static char name[32];
+  UBYTE *bstr;
+  UBYTE len;
+
+  if (g_fatso_volume.device_node != NULL &&
+      g_fatso_volume.device_node->dn_Name != 0) {
+    bstr = (UBYTE *)BADDR(g_fatso_volume.device_node->dn_Name);
+    if (bstr != NULL && TypeOfMem(bstr) != 0) {
+      len = bstr[0];
+      if (len > 0) {
+        if (len >= sizeof(name)) {
+          len = sizeof(name) - 1;
+        }
+        memcpy(name, &bstr[1], len);
+        name[len] = '\0';
+        return name;
+      }
+    }
+  }
+
+  return "FAT0";
+}
+
 LONG fatso_set_volume_name(const char *name) {
   struct DosList *new_node;
   char allocation_name[32];
@@ -313,7 +353,7 @@ LONG fatso_set_volume_name(const char *name) {
   ULONG capacity;
 
   if (name == NULL || name[0] == '\0') {
-    name = "FAT0";
+    name = fallback_volume_name();
   }
 
   len = strlen(name);
@@ -363,7 +403,7 @@ LONG fatso_set_volume_name(const char *name) {
   return 0;
 }
 
-static LONG make_volume_node(void) { return fatso_set_volume_name("FAT0"); }
+static LONG make_volume_node(void) { return fatso_set_volume_name(NULL); }
 
 static void copy_bstr_to_c(char *dst, ULONG dst_size, BSTR bstr) {
   UBYTE *src;
@@ -504,6 +544,29 @@ void fatso_unmount(void) {
   free_volume_node();
 }
 
+static void handle_inhibit(struct DosPacket *pkt) {
+  BOOL inhibit = pkt->dp_Arg1 != 0;
+
+  if (inhibit) {
+    if (fatso_has_user_objects()) {
+      fatso_reply_packet(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
+      return;
+    }
+    g_fatso_volume.inhibited = TRUE;
+    fatso_reply_packet(pkt, DOSTRUE, 0);
+    return;
+  }
+
+  g_fatso_volume.inhibited = FALSE;
+  /* After an inhibit period, external code may have changed the media.  Drop
+     FatFs' cached view so the next operation remounts cleanly. */
+  if (g_fatso_volume.mounted) {
+    f_unmount(FATSO_FATFS_DRIVE);
+    g_fatso_volume.mounted = FALSE;
+  }
+  fatso_reply_packet(pkt, DOSTRUE, 0);
+}
+
 static void handle_current_volume(struct DosPacket *pkt) {
   if (fatso_ensure_mounted() == 0) {
     try_pending_volume_register();
@@ -563,6 +626,197 @@ static void handle_info(struct DosPacket *pkt) {
       "wb info type=%ld blocks=%ld used=%ld bsize=%ld vnode=%lx state=%ld",
       pkt->dp_Type, info->id_NumBlocks, info->id_NumBlocksUsed,
       info->id_BytesPerBlock, info->id_VolumeNode, info->id_DiskState);
+  fatso_reply_packet(pkt, DOSTRUE, 0);
+}
+
+static BYTE format_mode_from_dostype(ULONG dostype, BYTE existing_fs_type) {
+  switch (dostype) {
+  case FATSO_FORMAT_DOSTYPE_FAT:
+    return FM_FAT | FM_FAT32 | FM_SFD;
+  case FATSO_FORMAT_DOSTYPE_FAT32:
+    return FM_FAT32 | FM_SFD;
+  case FATSO_FORMAT_DOSTYPE_EXFAT:
+    return FM_EXFAT | FM_SFD;
+  default:
+    break;
+  }
+
+  /* Normal AmigaDOS Format tools may pass only the mounted filesystem's usual
+     DosType, or callers may pass zero.  In that case, preserve the currently
+     mounted FAT family if the volume is readable, otherwise fall back to FatFs'
+     FAT12/FAT16/FAT32 auto-selection. */
+  switch (existing_fs_type) {
+  case FS_FAT32:
+    return FM_FAT32 | FM_SFD;
+  case FS_EXFAT:
+    return FM_EXFAT | FM_SFD;
+  default:
+    return FM_FAT | FM_FAT32 | FM_SFD;
+  }
+}
+
+static const char *format_mode_name(BYTE fmt) {
+  if (fmt & FM_EXFAT) {
+    return "exFAT";
+  }
+  if (fmt & FM_FAT32) {
+    return "FAT32";
+  }
+  if ((fmt & (FM_FAT | FM_FAT32)) == (FM_FAT | FM_FAT32)) {
+    return "FAT12/FAT16/FAT32";
+  }
+  return "FAT12/FAT16";
+}
+
+static BYTE mounted_fs_type(void) { return g_fatso_volume.fatfs.fs_type; }
+
+static const char *fs_type_name(BYTE fs_type) {
+  switch (fs_type) {
+  case FS_FAT12:
+    return "FAT12";
+  case FS_FAT16:
+    return "FAT16";
+  case FS_FAT32:
+    return "FAT32";
+  case FS_EXFAT:
+    return "exFAT";
+  default:
+    return "unknown";
+  }
+}
+
+static int copy_format_label(char *dst, ULONG dst_size, LONG arg) {
+  UBYTE *bstr;
+  UBYTE len;
+  const char *direct;
+
+  if (dst_size == 0) {
+    return 0;
+  }
+  dst[0] = '\0';
+
+  if (arg == 0) {
+    copy_string(dst, "EMPTY", dst_size);
+    return 1;
+  }
+
+  if (arg > 1024 && (((ULONG)arg & 0xc0000000UL) == 0)) {
+    bstr = (UBYTE *)BADDR((BSTR)arg);
+    if (bstr != NULL && TypeOfMem(bstr) != 0) {
+      len = bstr[0];
+      if (len >= dst_size) {
+        len = dst_size - 1;
+      }
+      memcpy(dst, &bstr[1], len);
+      dst[len] = '\0';
+      return 1;
+    }
+  }
+
+  direct = (const char *)arg;
+  if (direct != NULL && TypeOfMem((APTR)direct) != 0) {
+    copy_string(dst, direct, dst_size);
+    return 1;
+  }
+
+  return 0;
+}
+
+static void handle_format(struct DosPacket *pkt) {
+  char label[FF_MAX_LFN + 1];
+  char fatfs_label[FF_MAX_LFN + 4];
+  char converted_label[FF_MAX_LFN + 1];
+  MKFS_PARM opt;
+  FRESULT fres;
+  LONG err;
+  BYTE fmt;
+  BYTE fs_type;
+
+  if (fatso_has_user_objects()) {
+    fatso_reply_packet(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
+    return;
+  }
+
+  if (!copy_format_label(label, sizeof(label), pkt->dp_Arg1)) {
+    fatso_reply_packet(pkt, DOSFALSE, ERROR_INVALID_COMPONENT_NAME);
+    return;
+  }
+  if (!fatso_amiga_to_fatfs(converted_label, sizeof(converted_label), label) ||
+      strlen(converted_label) + 3 >= sizeof(fatfs_label)) {
+    fatso_reply_packet(pkt, DOSFALSE, ERROR_INVALID_COMPONENT_NAME);
+    return;
+  }
+
+  err = fatso_ensure_mounted();
+  if (err != 0 && err != ERROR_NOT_A_DOS_DISK) {
+    fatso_reply_packet(pkt, DOSFALSE, err);
+    return;
+  }
+  if (g_fatso_volume.read_only) {
+    fatso_reply_packet(pkt, DOSFALSE, ERROR_DISK_WRITE_PROTECTED);
+    return;
+  }
+
+  fmt = format_mode_from_dostype((ULONG)pkt->dp_Arg2, mounted_fs_type());
+  fatso_log("format label=%s dostype=%lx existing=%s mode=%s", label,
+            pkt->dp_Arg2, fs_type_name(mounted_fs_type()),
+            format_mode_name(fmt));
+
+  if (g_fatso_volume.mounted) {
+    f_unmount(FATSO_FATFS_DRIVE);
+    g_fatso_volume.mounted = FALSE;
+  }
+
+  memset(&opt, 0, sizeof(opt));
+  opt.fmt = fmt;
+  opt.n_fat = 2;
+  opt.align = 1;
+  opt.n_root = 512;
+  opt.au_size = 0;
+  memset(format_work, 0, sizeof(format_work));
+
+  fres = f_mkfs(FATSO_FATFS_DRIVE, &opt, format_work, sizeof(format_work));
+  if (fres != FR_OK) {
+    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(fres));
+    return;
+  }
+
+  memset(&g_fatso_volume.fatfs, 0, sizeof(g_fatso_volume.fatfs));
+  fres = f_mount(&g_fatso_volume.fatfs, FATSO_FATFS_DRIVE, 1);
+  if (fres != FR_OK) {
+    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(fres));
+    return;
+  }
+  g_fatso_volume.mounted = TRUE;
+  fs_type = mounted_fs_type();
+
+  strcpy(fatfs_label, FATSO_FATFS_DRIVE);
+  strcat(fatfs_label, converted_label);
+  fres = f_setlabel(fatfs_label);
+  if (fres != FR_OK) {
+    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(fres));
+    return;
+  }
+
+  err = fatso_disk_sync();
+  if (err != 0) {
+    fatso_reply_packet(pkt, DOSFALSE, err);
+    return;
+  }
+
+  err = fatso_set_volume_name(label);
+  if (err == 0) {
+    err = register_volume_node(NULL);
+  }
+  if (err != 0) {
+    fatso_reply_packet(pkt, DOSFALSE, err);
+    return;
+  }
+
+  g_fatso_volume.dirty = FALSE;
+  DateStamp(&g_fatso_volume.root_date);
+  g_fatso_volume.root_date_valid = TRUE;
+  fatso_log("format ok fs=%s", fs_type_name(fs_type));
   fatso_reply_packet(pkt, DOSTRUE, 0);
 }
 
@@ -744,6 +998,14 @@ static void handle_startup(struct DosPacket *pkt) {
 static void handle_packet(struct DosPacket *pkt, BOOL *done,
                           struct MsgPort *handler_port) {
   TRACE1("packet type=%ld", pkt->dp_Type);
+
+  if (g_fatso_volume.inhibited && pkt->dp_Type != ACTION_INHIBIT &&
+      pkt->dp_Type != ACTION_FORMAT && pkt->dp_Type != ACTION_DIE &&
+      pkt->dp_Type != ACTION_STARTUP) {
+    fatso_reply_packet(pkt, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
+    return;
+  }
+
   switch (pkt->dp_Type) {
   case ACTION_STARTUP:
     if (g_fatso_volume.device_name[0] == '\0') {
@@ -755,6 +1017,10 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
 
   case ACTION_CURRENT_VOLUME:
     handle_current_volume(pkt);
+    break;
+
+  case ACTION_INHIBIT:
+    handle_inhibit(pkt);
     break;
 
   case ACTION_LOCATE_OBJECT:
@@ -864,6 +1130,10 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
     handle_rename_disk(pkt);
     break;
 
+  case ACTION_FORMAT:
+    handle_format(pkt);
+    break;
+
   case ACTION_SET_DATE:
     fatso_handle_set_date(pkt);
     break;
@@ -898,10 +1168,6 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
   case ACTION_SCREEN_MODE:
     fatso_log("wb screen_mode arg1=%ld arg2=%ld arg3=%ld arg4=%ld",
               pkt->dp_Arg1, pkt->dp_Arg2, pkt->dp_Arg3, pkt->dp_Arg4);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
-    break;
-
-  case ACTION_INHIBIT:
     fatso_reply_packet(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
     break;
 

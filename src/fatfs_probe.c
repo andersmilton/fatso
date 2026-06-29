@@ -32,7 +32,26 @@ static void write_test_file(const char *path) {
   }
 }
 
+static void cleanup_encoding_probe(const char *const *paths, int count,
+                                   int verbose) {
+  int i;
+  FRESULT fr;
+
+  for (i = 0; i < count; i++) {
+    fr = f_unlink(paths[i]);
+    if (verbose) {
+      printf("cleanup %-32s fr=%ld\n", paths[i], (LONG)fr);
+    }
+  }
+
+  fr = f_unlink("0:/ENC_TEST");
+  if (verbose) {
+    printf("cleanup 0:/ENC_TEST                 fr=%ld\n", (LONG)fr);
+  }
+}
+
 static void run_encoding_probe(void) {
+  static const char plain_ascii[] = "0:/ENC_TEST/plain-ascii.txt";
   static const char latin1_cafe[] = "0:/ENC_TEST/caf\xe9-latin1.txt";
   static const char latin1_aao[] = "0:/ENC_TEST/\xe5\xe4\xf6-latin1.txt";
   static const char latin1_uber[] = "0:/ENC_TEST/\xfc"
@@ -41,16 +60,20 @@ static void run_encoding_probe(void) {
   static const char cp850_aao[] = "0:/ENC_TEST/\x86\x84\x94-cp850.txt";
   static const char cp850_uber[] = "0:/ENC_TEST/\x81"
                                    "ber-cp850.txt";
+  static const char *const paths[] = {plain_ascii, latin1_cafe, latin1_aao,
+                                      latin1_uber, cp850_cafe,  cp850_aao,
+                                      cp850_uber};
   DIR dir;
   FILINFO fi;
   FRESULT fr;
 
   printf("encoding probe: FF_CODE_PAGE=%d FF_LFN_UNICODE=%d FF_FS_EXFAT=%d\n",
          FF_CODE_PAGE, FF_LFN_UNICODE, FF_FS_EXFAT);
+  cleanup_encoding_probe(paths, sizeof(paths) / sizeof(paths[0]), 0);
   fr = f_mkdir("0:/ENC_TEST");
   printf("mkdir 0:/ENC_TEST fr=%ld\n", (LONG)fr);
 
-  write_test_file("0:/ENC_TEST/plain-ascii.txt");
+  write_test_file(plain_ascii);
   write_test_file(latin1_cafe);
   write_test_file(latin1_aao);
   write_test_file(latin1_uber);
@@ -79,6 +102,8 @@ static void run_encoding_probe(void) {
     printf("list end fr=%ld\n", (LONG)fr);
     f_closedir(&dir);
   }
+
+  cleanup_encoding_probe(paths, sizeof(paths) / sizeof(paths[0]), 1);
 }
 
 static void setup_volume(const char *device, ULONG unit, ULONG flags,

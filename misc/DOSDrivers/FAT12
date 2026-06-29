@@ -8,7 +8,7 @@
 
 FileSystem  = L:fatso
 Device      = uaehf.device
-Unit        = 0
+Unit        = 3
 Flags       = 0
 Surfaces    = 1
 SectorsPerTrack = 1
