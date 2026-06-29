@@ -1,0 +1,363 @@
+#include <dos/dos.h>
+#include <dos/filehandler.h>
+#include <exec/memory.h>
+#include <proto/dos.h>
+#include <proto/exec.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "fatso.h"
+
+static UWORD ld_le16(const BYTE *p) {
+  return (UWORD)(p[0] | ((UWORD)p[1] << 8));
+}
+
+static ULONG ld_le32(const BYTE *p) {
+  return (ULONG)p[0] | ((ULONG)p[1] << 8) | ((ULONG)p[2] << 16) |
+         ((ULONG)p[3] << 24);
+}
+
+static void usage(void) {
+  printf("usage:\n");
+  printf("  fatso-partscan <mountname:>\n");
+  printf("  fatso-partscan <device> <unit> <sectors> [flags]\n");
+  printf("examples:\n");
+  printf("  fatso-partscan FAT0:\n");
+  printf("  fatso-partscan uaehf.device 0 131072\n");
+}
+
+static void copy_bstr_to_c(char *dst, ULONG dst_size, BSTR bstr) {
+  UBYTE *src;
+  UBYTE len;
+
+  if (dst_size == 0)
+    return;
+  dst[0] = '\0';
+  if (bstr == 0)
+    return;
+
+  src = (UBYTE *)BADDR(bstr);
+  if (src == NULL || TypeOfMem(src) == 0)
+    return;
+
+  len = src[0];
+  if (len >= dst_size)
+    len = dst_size - 1;
+  memcpy(dst, &src[1], len);
+  dst[len] = '\0';
+}
+
+static ULONG envec_value(struct DosEnvec *de, ULONG offset, ULONG fallback) {
+  ULONG *table = (ULONG *)de;
+
+  if (de == NULL || offset > table[DE_TABLESIZE])
+    return fallback;
+  return table[offset];
+}
+
+static int resolve_mount_name(const char *mount_name, char *device,
+                              ULONG device_size, ULONG *unit, ULONG *flags,
+                              ULONG *start, ULONG *sectors) {
+  char name[64];
+  struct DosList *dl;
+  struct DeviceNode *dn;
+  struct FileSysStartupMsg *startup;
+  struct DosEnvec *de;
+  ULONG surfaces;
+  ULONG blocks_per_track;
+  ULONG low_cyl;
+  ULONG high_cyl;
+  ULONG cylinders;
+
+  strncpy(name, mount_name, sizeof(name) - 1);
+  name[sizeof(name) - 1] = '\0';
+  if (strlen(name) > 0 && name[strlen(name) - 1] == ':')
+    name[strlen(name) - 1] = '\0';
+
+  dl = LockDosList(LDF_DEVICES | LDF_READ);
+  if (dl == NULL)
+    return 0;
+  dl = FindDosEntry(dl, (STRPTR)name, LDF_DEVICES);
+  if (dl == NULL) {
+    UnLockDosList(LDF_DEVICES | LDF_READ);
+    return 0;
+  }
+
+  dn = (struct DeviceNode *)dl;
+  if (dn->dn_Startup == 0) {
+    UnLockDosList(LDF_DEVICES | LDF_READ);
+    return 0;
+  }
+
+  startup = (struct FileSysStartupMsg *)BADDR(dn->dn_Startup);
+  if (startup == NULL || TypeOfMem(startup) == 0) {
+    UnLockDosList(LDF_DEVICES | LDF_READ);
+    return 0;
+  }
+
+  de = (struct DosEnvec *)BADDR(startup->fssm_Environ);
+  if (de == NULL || TypeOfMem(de) == 0) {
+    UnLockDosList(LDF_DEVICES | LDF_READ);
+    return 0;
+  }
+
+  copy_bstr_to_c(device, device_size, startup->fssm_Device);
+  *unit = startup->fssm_Unit;
+  *flags = startup->fssm_Flags;
+  surfaces = envec_value(de, DE_NUMHEADS, 1);
+  blocks_per_track = envec_value(de, DE_BLKSPERTRACK, 1);
+  low_cyl = envec_value(de, DE_LOWCYL, 0);
+  high_cyl = envec_value(de, DE_UPPERCYL, 0);
+  if (surfaces == 0 || blocks_per_track == 0 || high_cyl < low_cyl) {
+    *start = 0;
+    *sectors = 0;
+  } else {
+    cylinders = high_cyl - low_cyl + 1;
+    *start = low_cyl * surfaces * blocks_per_track;
+    *sectors = cylinders * surfaces * blocks_per_track;
+  }
+
+  UnLockDosList(LDF_DEVICES | LDF_READ);
+  return device[0] != '\0' && *sectors != 0;
+}
+
+static LONG setup_volume(const char *device, ULONG unit, ULONG flags,
+                         ULONG start, ULONG sectors) {
+  memset(&g_fatso_volume, 0, sizeof(g_fatso_volume));
+  strncpy(g_fatso_volume.device_name, device,
+          sizeof(g_fatso_volume.device_name) - 1);
+  g_fatso_volume.unit = unit;
+  g_fatso_volume.flags = flags;
+
+  memset(&g_fatso_volume.de_copy, 0, sizeof(g_fatso_volume.de_copy));
+  g_fatso_volume.de_copy.de_TableSize = DE_BOOTBLOCKS;
+  g_fatso_volume.de_copy.de_SizeBlock = 128;
+  g_fatso_volume.de_copy.de_SecOrg = 0;
+  g_fatso_volume.de_copy.de_Surfaces = 1;
+  g_fatso_volume.de_copy.de_SectorPerBlock = 1;
+  g_fatso_volume.de_copy.de_BlocksPerTrack = 1;
+  g_fatso_volume.de_copy.de_Reserved = 0;
+  g_fatso_volume.de_copy.de_PreAlloc = 0;
+  g_fatso_volume.de_copy.de_Interleave = 0;
+  g_fatso_volume.de_copy.de_LowCyl = start;
+  g_fatso_volume.de_copy.de_HighCyl = start + sectors - 1;
+  g_fatso_volume.de_copy.de_NumBuffers = 30;
+  g_fatso_volume.de_copy.de_BufMemType = MEMF_PUBLIC;
+  g_fatso_volume.de_copy.de_MaxTransfer = 0x1fe00;
+  g_fatso_volume.de_copy.de_Mask = 0x7ffffffe;
+  g_fatso_volume.de_copy.de_DosType = FATSO_DOSTYPE;
+  g_fatso_volume.de = &g_fatso_volume.de_copy;
+
+  return fatso_disk_open();
+}
+
+static int sector_has_sig(const BYTE *buf) {
+  return buf[510] == 0x55 && buf[511] == 0xaa;
+}
+
+static int looks_exfat_vbr(const BYTE *buf) {
+  return memcmp(buf + 3, "EXFAT   ", 8) == 0 && sector_has_sig(buf);
+}
+
+static int looks_fat_vbr(const BYTE *buf) {
+  if (!sector_has_sig(buf))
+    return 0;
+  if (memcmp(buf + 54, "FAT12   ", 8) == 0 ||
+      memcmp(buf + 54, "FAT16   ", 8) == 0 ||
+      memcmp(buf + 82, "FAT32   ", 8) == 0)
+    return 1;
+  if (ld_le16(buf + 11) == 512 && buf[13] != 0 && buf[16] != 0)
+    return 1;
+  return 0;
+}
+
+static const char *mbr_type_name(BYTE type) {
+  switch (type) {
+  case 0x01:
+    return "FAT12";
+  case 0x04:
+  case 0x06:
+  case 0x0e:
+    return "FAT16";
+  case 0x0b:
+  case 0x0c:
+    return "FAT32";
+  case 0x07:
+    return "exFAT/NTFS";
+  case 0x0f:
+  case 0x05:
+    return "extended";
+  case 0x76:
+    return "Amiga/other";
+  default:
+    return "unknown";
+  }
+}
+
+static void print_suggested_dosdriver(const char *device, ULONG unit,
+                                      ULONG flags, ULONG start, ULONG count,
+                                      int index) {
+  if (count == 0)
+    return;
+  printf("\nSuggested DOSDriver geometry for partition %d:\n", index);
+  printf("Device      = %s\n", device);
+  printf("Unit        = %lu\n", unit);
+  printf("Flags       = %lu\n", flags);
+  printf("Surfaces    = 1\n");
+  printf("SectorsPerTrack = 1\n");
+  printf("SectorSize  = 512\n");
+  printf("LowCyl      = %lu\n", start);
+  printf("HighCyl     = %lu\n", start + count - 1);
+  printf("DosType     = 0x4d534400\n");
+}
+
+static void probe_partition_vbr(ULONG start) {
+  BYTE vbr[512];
+  DRESULT dr;
+
+  dr = disk_read(0, vbr, start, 1);
+  printf("  first-sector read result=%ld", (LONG)dr);
+  if (dr != RES_OK) {
+    printf("\n");
+    return;
+  }
+
+  if (looks_exfat_vbr(vbr)) {
+    printf("; appears to be exFAT\n");
+  } else if (looks_fat_vbr(vbr)) {
+    const char *kind = "FAT";
+    if (memcmp(vbr + 54, "FAT12   ", 8) == 0)
+      kind = "FAT12";
+    else if (memcmp(vbr + 54, "FAT16   ", 8) == 0)
+      kind = "FAT16";
+    else if (memcmp(vbr + 82, "FAT32   ", 8) == 0)
+      kind = "FAT32";
+    printf("; appears to be %s\n", kind);
+  } else if (sector_has_sig(vbr)) {
+    printf("; boot signature present, but not recognized as FAT/exFAT\n");
+  } else {
+    printf("; no boot signature\n");
+  }
+}
+
+static void scan_mbr(const char *device, ULONG unit, ULONG flags,
+                     ULONG total_sectors, const BYTE *buf) {
+  int i;
+  int found = 0;
+
+  printf("MBR signature: %s\n", sector_has_sig(buf) ? "present" : "missing");
+  if (!sector_has_sig(buf))
+    return;
+
+  for (i = 0; i < 4; i++) {
+    const BYTE *p = buf + 446 + i * 16;
+    BYTE boot = p[0];
+    BYTE type = p[4];
+    ULONG start = ld_le32(p + 8);
+    ULONG count = ld_le32(p + 12);
+    ULONG end;
+    int bounds_ok = 0;
+
+    if (type == 0 && count == 0)
+      continue;
+    found = 1;
+    printf(
+        "partition %d: boot=0x%02lx type=0x%02lx %-10s start=%lu sectors=%lu\n",
+        i + 1, (ULONG)boot, (ULONG)type, mbr_type_name(type), start, count);
+
+    if (boot != 0x00 && boot != 0x80)
+      printf("  warning: unusual boot flag 0x%02lx\n", (ULONG)boot);
+
+    if (count == 0) {
+      printf("  warning: empty partition length\n");
+    } else if (start + count - 1 < start) {
+      printf("  warning: partition end overflows 32-bit sector number\n");
+    } else {
+      end = start + count - 1;
+      if (start >= total_sectors || end >= total_sectors) {
+        printf("  warning: partition exceeds supplied media size %lu sectors\n",
+               total_sectors);
+      } else {
+        bounds_ok = 1;
+      }
+    }
+
+    if (type == 0x05 || type == 0x0f)
+      printf("  note: extended partition traversal is not implemented yet\n");
+
+    if (bounds_ok) {
+      probe_partition_vbr(start);
+      print_suggested_dosdriver(device, unit, flags, start, count, i + 1);
+    }
+  }
+
+  if (!found) {
+    printf("No non-empty MBR partition entries found.\n");
+  }
+}
+
+int main(int argc, char **argv) {
+  char resolved_device[256];
+  const char *device;
+  ULONG unit;
+  ULONG start = 0;
+  ULONG sectors;
+  ULONG flags = 0;
+  LONG err;
+  BYTE buf[512];
+  DRESULT dr;
+
+  if (argc == 2) {
+    if (!resolve_mount_name(argv[1], resolved_device, sizeof(resolved_device),
+                            &unit, &flags, &start, &sectors)) {
+      printf("Could not resolve mounted device '%s'.\n", argv[1]);
+      return RETURN_FAIL;
+    }
+    device = resolved_device;
+  } else if (argc >= 4) {
+    device = argv[1];
+    unit = strtoul(argv[2], NULL, 0);
+    sectors = strtoul(argv[3], NULL, 0);
+    if (argc > 4)
+      flags = strtoul(argv[4], NULL, 0);
+  } else {
+    usage();
+    return RETURN_ERROR;
+  }
+  if (sectors == 0) {
+    printf("sector count must be non-zero\n");
+    return RETURN_ERROR;
+  }
+
+  printf("fatso-partscan device=%s unit=%lu start=%lu sectors=%lu flags=%lu\n",
+         device, unit, start, sectors, flags);
+  err = setup_volume(device, unit, flags, start, sectors);
+  printf("fatso_disk_open err=%ld block_size=%lu block_count=%lu "
+         "first_block=%lu\n",
+         err, g_fatso_volume.block_size, g_fatso_volume.block_count,
+         g_fatso_volume.first_block);
+  if (err != 0)
+    return RETURN_FAIL;
+
+  dr = disk_read(0, buf, 0, 1);
+  printf("read sector 0 result=%ld\n", (LONG)dr);
+  if (dr != RES_OK) {
+    fatso_disk_close();
+    return RETURN_FAIL;
+  }
+
+  if (looks_exfat_vbr(buf)) {
+    printf("sector 0 appears to be a raw exFAT VBR (superfloppy).\n");
+    print_suggested_dosdriver(device, unit, flags, 0, sectors, 0);
+  } else if (looks_fat_vbr(buf)) {
+    printf("sector 0 appears to be a raw FAT VBR (superfloppy).\n");
+    print_suggested_dosdriver(device, unit, flags, 0, sectors, 0);
+  } else {
+    printf("sector 0 does not look like a FAT/exFAT VBR; scanning as MBR.\n");
+    scan_mbr(device, unit, flags, sectors, buf);
+  }
+
+  fatso_disk_close();
+  return RETURN_OK;
+}
