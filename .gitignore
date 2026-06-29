@@ -6,4 +6,6 @@
 ehthumbs.db
 Thumbs.db
 build
-#misc
+*.log
+*.uaem
+*.hdf
