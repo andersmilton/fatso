@@ -1,5 +1,6 @@
 # fatso - AmigaOS FAT/exFAT filehandler.
 # Copyright (c) 2026 Anders Milton/UHC.
+# SPDX-License-Identifier: MIT
 # Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
 
 VC ?= /opt/vbcc/bin/vc
@@ -127,7 +128,7 @@ release: clean all
 	cp build/fatso $(DIST_DIR)/L/fatso
 	cp build/fatso-format build/fatso-probe build/fatso-mount $(DIST_DIR)/C/
 	cp fatso-mount.info $(DIST_DIR)/C/fatso-mount.info
-	cp VERSION fatso.guide fatso.guide.info $(DIST_DIR)/
+	cp VERSION LICENSE THIRD_PARTY_NOTICES fatso.guide fatso.guide.info $(DIST_DIR)/
 	cp misc/DOSDrivers/FAT12 misc/DOSDrivers/FAT16 misc/DOSDrivers/FAT32 misc/DOSDrivers/EXFAT $(DIST_DIR)/DOSDrivers/
 	cp misc/DOSDrivers/MBR/MBR12 misc/DOSDrivers/MBR/MBR16 misc/DOSDrivers/MBR/MBR32 misc/DOSDrivers/MBR/MBREXF $(DIST_DIR)/DOSDrivers/MBR/
 	cp /opt/vbcc/NDK/NDK3.2/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR12.info

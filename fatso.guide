@@ -14,6 +14,7 @@ scanning, diagnostics, and common workflows.
 Contents
 
   @{"Quick start" LINK QuickStart}
+  @{"About and license" LINK About}
   @{"Files and commands" LINK Files}
   @{"Installing fatso" LINK Install}
   @{"Mounting raw volumes" LINK MountRaw}
@@ -26,7 +27,6 @@ Contents
   @{"Workbench notes" LINK Workbench}
   @{"Troubleshooting" LINK Troubleshooting}
   @{"Command reference" LINK Commands}
-  @{"About and copyright" LINK About}
   @{"Index" LINK Index}
 
 Safety note
@@ -39,7 +39,7 @@ wrong unit can destroy data.  Test first with disposable hardfiles.
 @NODE QuickStart "Quick start"
 @TOC MAIN
 @PREV MAIN
-@NEXT Files
+@NEXT About
 Quick start
 
 Build on the host:
@@ -83,9 +83,38 @@ Run the regression test on a mounted volume:
 
 @ENDNODE
 
-@NODE Files "Files and commands"
+@NODE About "About and license"
 @TOC MAIN
 @PREV QuickStart
+@NEXT Files
+About and license
+
+fatso is an AmigaOS 2.04+ AmigaDOS filehandler for FAT12, FAT16,
+FAT32, and exFAT media.
+
+Project copyright and license
+
+  Copyright (c) 2026 Anders Milton/UHC.
+
+  fatso-owned source code and documentation are licensed under the
+  MIT License.  See the LICENSE file in the source distribution.
+
+FatFs
+
+  fatso uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem
+  handling.  FatFs is Copyright (C) ChaN and is redistributed under
+  the FatFs terms included in the FatFs source files.
+
+The fatso source tree keeps the upstream FatFs copyright notices in
+place.  The MIT License applies to fatso-owned files, not to upstream
+FatFs files.  See THIRD_PARTY_NOTICES in the source distribution for
+third-party details.
+
+@ENDNODE
+
+@NODE Files "Files and commands"
+@TOC MAIN
+@PREV About
 @NEXT Install
 Files and commands
 
@@ -118,6 +147,12 @@ Important project files
 
   README.md
       Main developer notes.
+
+  LICENSE
+      MIT License text for fatso-owned files.
+
+  THIRD_PARTY_NOTICES
+      Third-party notices, including Elm-Chan FatFs.
 
   fatso.mount.example
       Example DOSDriver-style mount file.
@@ -646,7 +681,7 @@ Wrong unit in FS-UAE
 @NODE Commands "Command reference"
 @TOC MAIN
 @PREV Troubleshooting
-@NEXT About
+@NEXT Index
 Command reference
 
 fatso-mount
@@ -717,37 +752,12 @@ fatso-probe
 
 @ENDNODE
 
-@NODE About "About and copyright"
-@TOC MAIN
-@PREV Commands
-@NEXT Index
-About and copyright
-
-fatso is an AmigaOS 2.04+ AmigaDOS filehandler for FAT12, FAT16,
-FAT32, and exFAT media.
-
-Project copyright
-
-  Copyright (c) 2026 Anders Milton/UHC.
-
-FatFs
-
-  fatso uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem
-  handling.  FatFs is Copyright (C) ChaN and is redistributed under
-  the FatFs terms included in the FatFs source files.
-
-The fatso source tree keeps the upstream FatFs copyright notices in
-place.  The fatso-owned source files and tools carry the Anders
-Milton/UHC project notice.
-
-@ENDNODE
-
 @NODE Index "Index"
 @TOC MAIN
-@PREV About
+@PREV Commands
 Index
 
-  @{"About and copyright" LINK About}
+  @{"About and license" LINK About}
   @{"AmigaDOS Format" LINK OSFormat}
   @{"Character set" LINK Charset}
   @{"Command reference" LINK Commands}

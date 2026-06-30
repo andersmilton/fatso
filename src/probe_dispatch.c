@@ -1,6 +1,7 @@
 /*
  * fatso - AmigaOS FAT/exFAT filehandler.
  * Copyright (c) 2026 Anders Milton/UHC.
+ * SPDX-License-Identifier: MIT
  *
  * Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
  */

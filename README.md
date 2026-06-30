@@ -4,11 +4,13 @@ Experimental AmigaOS 2.04+ AmigaDOS filehandler for FAT12, FAT16, FAT32, and exF
 
 fatso presents FAT/exFAT media as normal AmigaDOS volumes, with long filename support, Workbench volume integration, Western filename/label conversion, formatting tools, MBR scanning helpers, and Amiga-side regression tests.
 
-## About and copyright
+## About and license
 
 Copyright (c) 2026 Anders Milton/UHC.
 
-fatso uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling. FatFs is Copyright (C) ChaN and is redistributed under the FatFs terms included in the FatFs source files. The upstream FatFs copyright notices are kept in the FatFs source files; fatso-owned source files and tools carry the Anders Milton/UHC project notice.
+fatso-owned source code and documentation are licensed under the MIT License; see `LICENSE`.
+
+fatso uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling. FatFs is Copyright (C) ChaN and is redistributed under the FatFs terms included in the FatFs source files. The upstream FatFs copyright notices are kept in the FatFs source files; see `THIRD_PARTY_NOTICES` for details.
 
 ## Architecture
 
