@@ -1,3 +1,10 @@
+/*
+ * fatso - AmigaOS FAT/exFAT filehandler.
+ * Copyright (c) 2026 Anders Milton/UHC.
+ *
+ * Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
+ */
+
 #include "fatso.h"
 
 /* FatFs is configured with FF_LFN_UNICODE=0 and FF_CODE_PAGE=850, so its

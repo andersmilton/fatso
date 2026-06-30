@@ -1,3 +1,10 @@
+/*
+ * fatso - AmigaOS FAT/exFAT filehandler.
+ * Copyright (c) 2026 Anders Milton/UHC.
+ *
+ * Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
+ */
+
 #ifdef FATSO_UNSAFE_DOS_LOG
 /*
  * This logger performs DOS file I/O from inside the filehandler process.

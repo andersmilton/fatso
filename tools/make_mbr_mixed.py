@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# fatso - AmigaOS FAT/exFAT filehandler.
+# Copyright (c) 2026 Anders Milton/UHC.
+# Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
+
 """Create a disposable MBR-partitioned fatso test image.
 
 The generated image intentionally mixes primary and extended/logical partitions:

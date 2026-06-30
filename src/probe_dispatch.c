@@ -1,6 +1,19 @@
+/*
+ * fatso - AmigaOS FAT/exFAT filehandler.
+ * Copyright (c) 2026 Anders Milton/UHC.
+ *
+ * Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
+ */
+
 #include <dos/dos.h>
 #include <stdio.h>
 #include <string.h>
+
+#include "version.h"
+
+const char fatso_probe_version_string[] =
+    "$VER: fatso-probe " FATSO_AMIGA_VERSION " (" FATSO_VERSION_DATE
+    ") fatso " FATSO_VERSION;
 
 int fatso_probe_io_main(int argc, char **argv);
 int fatso_probe_fatfs_main(int argc, char **argv);
@@ -12,6 +25,7 @@ int fatso_probe_dostest_main(int argc, char **argv);
 int fatso_probe_wbtrace_main(int argc, char **argv);
 
 static void usage(void) {
+  printf("fatso-probe %s\n", FATSO_VERSION);
   printf("usage: fatso-probe <command> [args...]\n");
   printf("\n");
   printf("commands:\n");
@@ -76,6 +90,10 @@ static int dispatch(int argc, char **argv) {
   }
   if (strcmp(cmd, "help") == 0 || strcmp(cmd, "?") == 0) {
     usage();
+    return RETURN_OK;
+  }
+  if (strcmp(cmd, "version") == 0 || strcmp(cmd, "--version") == 0) {
+    printf("%s\n", fatso_probe_version_string + 6);
     return RETURN_OK;
   }
 

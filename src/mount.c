@@ -1,3 +1,10 @@
+/*
+ * fatso - AmigaOS FAT/exFAT filehandler.
+ * Copyright (c) 2026 Anders Milton/UHC.
+ *
+ * Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
+ */
+
 #include <dos/dos.h>
 #include <dos/dosextens.h>
 #include <dos/filehandler.h>
@@ -8,12 +15,20 @@
 #include <proto/dos.h>
 #include <proto/exec.h>
 #include <proto/expansion.h>
+#include <proto/icon.h>
 #include <resources/filesysres.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <workbench/startup.h>
+#include <workbench/workbench.h>
 
 #include "fatso.h"
+#include "version.h"
+
+const char fatso_mount_version_string[] =
+    "$VER: fatso-mount " FATSO_AMIGA_VERSION " (" FATSO_VERSION_DATE
+    ") fatso " FATSO_VERSION;
 
 #define DEFAULT_HANDLER_PATH "L:fatso"
 #define DEFAULT_PREFIX "FAT"
@@ -21,6 +36,8 @@
 #define SCAN_UNIT_LIMIT 16
 
 struct ExpansionBase *ExpansionBase;
+struct Library *IconBase;
+static const char *g_scan_handler_path = DEFAULT_HANDLER_PATH;
 
 struct MbrMountContext {
   const char *handler_path;
@@ -45,6 +62,7 @@ static ULONG ld_le32(const BYTE *p) {
 }
 
 static void usage(void) {
+  printf("fatso-mount %s\n", FATSO_VERSION);
   printf("usage:\n");
   printf("  fatso-mount [handler-path] [dostype] [device-name|ALL]\n");
   printf("  fatso-mount scan <device> [unit|ALL] [sectors] [flags] [prefix]\n");
@@ -652,7 +670,7 @@ static int run_scan(int argc, char **argv) {
   }
 
   memset(&ctx, 0, sizeof(ctx));
-  ctx.handler_path = DEFAULT_HANDLER_PATH;
+  ctx.handler_path = g_scan_handler_path;
   ctx.device = argv[2];
   ctx.flags = 0;
   ctx.prefix = DEFAULT_PREFIX;
@@ -707,16 +725,13 @@ static int run_scan(int argc, char **argv) {
   return result;
 }
 
-int main(int argc, char **argv) {
+static int run_patch(int argc, char **argv) {
   const char *path = DEFAULT_HANDLER_PATH;
   ULONG dostype = FATSO_RDB_DOSTYPE;
   const char *target = "ALL";
   struct FileSysEntry *fse;
   BPTR loaded_seglist = 0;
   int patched;
-
-  if (argc > 1 && strcmp(argv[1], "scan") == 0)
-    return run_scan(argc, argv);
 
   if (argc > 4) {
     usage();
@@ -744,4 +759,80 @@ int main(int argc, char **argv) {
 
   printf("patched=%d target=%s dostype=0x%08lx\n", patched, target, dostype);
   return patched != 0 ? RETURN_OK : RETURN_WARN;
+}
+
+static const char *tooltype_value(struct DiskObject *dobj, const char *name,
+                                  const char *fallback) {
+  UBYTE *value;
+
+  if (dobj == NULL || dobj->do_ToolTypes == NULL)
+    return fallback;
+  value = FindToolType((CONST_STRPTR *)dobj->do_ToolTypes, (CONST_STRPTR)name);
+  return value != NULL ? (const char *)value : fallback;
+}
+
+static int run_workbench(struct WBStartup *wbs) {
+  struct DiskObject *dobj;
+  BPTR old_dir;
+  const char *mode;
+  int result;
+
+  char *scan_argv[7];
+  char *patch_argv[4];
+
+  if (wbs == NULL || wbs->sm_NumArgs < 1 || wbs->sm_ArgList == NULL)
+    return RETURN_ERROR;
+
+  IconBase = OpenLibrary("icon.library", 0);
+  if (IconBase == NULL)
+    return RETURN_FAIL;
+
+  old_dir = CurrentDir(wbs->sm_ArgList[0].wa_Lock);
+  dobj = GetDiskObject((STRPTR)wbs->sm_ArgList[0].wa_Name);
+  CurrentDir(old_dir);
+
+  if (dobj == NULL) {
+    CloseLibrary(IconBase);
+    return RETURN_FAIL;
+  }
+
+  mode = tooltype_value(dobj, "MODE", "SCAN");
+  if (strcmp(mode, "PATCH") == 0 || strcmp(mode, "patch") == 0) {
+    patch_argv[0] = "fatso-mount";
+    patch_argv[1] =
+        (char *)tooltype_value(dobj, "HANDLER", DEFAULT_HANDLER_PATH);
+    patch_argv[2] = (char *)tooltype_value(dobj, "DOSTYPE", "0x4654534f");
+    patch_argv[3] = (char *)tooltype_value(dobj, "TARGET", "ALL");
+    result = run_patch(4, patch_argv);
+  } else {
+    g_scan_handler_path = tooltype_value(dobj, "HANDLER", DEFAULT_HANDLER_PATH);
+    scan_argv[0] = "fatso-mount";
+    scan_argv[1] = "scan";
+    scan_argv[2] = (char *)tooltype_value(dobj, "DEVICE", "uaehf.device");
+    scan_argv[3] = (char *)tooltype_value(dobj, "UNIT", "ALL");
+    scan_argv[4] = (char *)tooltype_value(dobj, "SECTORS", "0");
+    scan_argv[5] = (char *)tooltype_value(dobj, "FLAGS", "0");
+    scan_argv[6] = (char *)tooltype_value(dobj, "PREFIX", DEFAULT_PREFIX);
+    result = run_scan(7, scan_argv);
+  }
+
+  FreeDiskObject(dobj);
+  CloseLibrary(IconBase);
+  return result;
+}
+
+int main(int argc, char **argv) {
+  if (argc == 0)
+    return run_workbench((struct WBStartup *)argv);
+
+  if (argc > 1 &&
+      (strcmp(argv[1], "version") == 0 || strcmp(argv[1], "--version") == 0)) {
+    printf("%s\n", fatso_mount_version_string + 6);
+    return RETURN_OK;
+  }
+
+  if (argc > 1 && strcmp(argv[1], "scan") == 0)
+    return run_scan(argc, argv);
+
+  return run_patch(argc, argv);
 }

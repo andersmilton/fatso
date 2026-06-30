@@ -1,3 +1,10 @@
+/*
+ * fatso - AmigaOS FAT/exFAT filehandler.
+ * Copyright (c) 2026 Anders Milton/UHC.
+ *
+ * Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
+ */
+
 #include <dos/dos.h>
 #include <dos/filehandler.h>
 #include <exec/memory.h>
@@ -8,6 +15,11 @@
 #include <string.h>
 
 #include "fatso.h"
+#include "version.h"
+
+const char fatso_format_version_string[] =
+    "$VER: fatso-format " FATSO_AMIGA_VERSION " (" FATSO_VERSION_DATE
+    ") fatso " FATSO_VERSION;
 
 #define FORMAT_WORK_SIZE 8192
 #define HYBRID_PART_START 2048UL
@@ -37,6 +49,7 @@ enum FormatLayout {
 };
 
 static void usage(void) {
+  printf("fatso-format %s\n", FATSO_VERSION);
   printf("usage:\n");
   printf("  fatso-format <mountname:> <fat|fat1216|fat32|exfat> <label> "
          "[raw|hybrid] YES\n");
@@ -463,6 +476,12 @@ int main(int argc, char **argv) {
   BYTE detected_fs_type = 0;
   char fatfs_label[FF_MAX_LFN + 4];
   char converted_label[FF_MAX_LFN + 1];
+
+  if (argc == 2 &&
+      (strcmp(argv[1], "version") == 0 || strcmp(argv[1], "--version") == 0)) {
+    printf("%s\n", fatso_format_version_string + 6);
+    return RETURN_OK;
+  }
 
   if (argc >= 5 && strchr(argv[1], ':') != NULL) {
     int i;

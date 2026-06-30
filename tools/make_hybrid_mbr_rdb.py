@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# fatso - AmigaOS FAT/exFAT filehandler.
+# Copyright (c) 2026 Anders Milton/UHC.
+# Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
+
 """Create a disposable hybrid MBR/RDB image from misc/mbr_mixed.hdf.
 
 This keeps the PC-style MBR partition table/signature in sector 0 and also

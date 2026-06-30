@@ -6,6 +6,7 @@
 ehthumbs.db
 Thumbs.db
 build
+dist
 *.log
 *.uaem
 *.hdf

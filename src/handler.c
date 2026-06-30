@@ -1,3 +1,10 @@
+/*
+ * fatso - AmigaOS FAT/exFAT filehandler.
+ * Copyright (c) 2026 Anders Milton/UHC.
+ *
+ * Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
+ */
+
 #include <exec/memory.h>
 #include <proto/dos.h>
 #include <proto/exec.h>
@@ -6,6 +13,9 @@
 
 #include "fatso.h"
 #include "trace.h"
+#include "version.h"
+
+const char fatso_version_string[] = FATSO_VER_STRING;
 
 struct DosLibrary *DOSBase;
 

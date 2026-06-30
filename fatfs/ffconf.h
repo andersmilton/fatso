@@ -1,3 +1,11 @@
+/*
+ * fatso FatFs configuration.
+ * Copyright (c) 2026 Anders Milton/UHC.
+ *
+ * FatFs itself is Copyright (C) ChaN and is used under the FatFs
+ * redistribution terms included in the FatFs source files.
+ */
+
 /*---------------------------------------------------------------------------/
 /  Configurations of FatFs Module
 /---------------------------------------------------------------------------*/

@@ -1,9 +1,18 @@
+# fatso - AmigaOS FAT/exFAT filehandler.
+# Copyright (c) 2026 Anders Milton/UHC.
+# Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
+
 VC ?= /opt/vbcc/bin/vc
 VLINK ?= /opt/vbcc/bin/vlink
 TARGET ?= +aos68k
-CFLAGS ?= -c99 -warnings-as-errors -O1 -I/opt/vbcc/NDK/NDK3.2/include_h
+CFLAGS ?= -c99 -warnings-as-errors -O1 -Ibuild -I/opt/vbcc/NDK/NDK3.2/include_h
 VBCCLIB ?= /opt/vbcc/targets/m68k-amigaos/lib
 NDKLIB ?= /opt/vbcc/NDK/NDK3.2/lib
+LHA ?= /opt/homebrew/bin/lha
+PYTHON ?= python3
+VERSION := $(shell cat VERSION)
+DIST_DIR := dist/fatso-$(VERSION)
+DIST_LHA := dist/fatso-$(VERSION).lha
 
 OBJS = \
 	build/handler.o \
@@ -31,7 +40,19 @@ all: build/fatso build/fatso-probe build/fatso-format build/fatso-mount
 build:
 	mkdir -p build
 
-build/handler.o: src/handler.c src/fatso.h | build
+build/version.h: VERSION | build
+	@ver=`cat VERSION`; \
+	{ \
+	  echo '#ifndef FATSO_VERSION_H'; \
+	  echo '#define FATSO_VERSION_H'; \
+	  echo "#define FATSO_VERSION \"$$ver\""; \
+	  echo '#define FATSO_AMIGA_VERSION "0.1"'; \
+	  echo '#define FATSO_VERSION_DATE "30.06.2026"'; \
+	  echo '#define FATSO_VER_STRING "$$VER: fatso 0.1 (30.06.2026) fatso '"$$ver"'"'; \
+	  echo '#endif'; \
+	} > $@
+
+build/handler.o: src/handler.c src/fatso.h build/version.h | build
 	$(VC) $(TARGET) $(CFLAGS) -c src/handler.c -o $@
 
 build/amiga_diskio.o: src/amiga_diskio.c src/fatso.h | build
@@ -58,7 +79,7 @@ build/ffunicode.o: fatfs/ffunicode.c fatfs/ff.h fatfs/ffconf.h | build
 build/fatso: $(OBJS)
 	$(VLINK) -bamigahunk -x -Bstatic -Cvbcc -nostdlib -mrel $(VBCCLIB)/minstart.o $(OBJS) -L$(VBCCLIB) -L$(NDKLIB) -lvc -o $@
 
-build/probe_dispatch.o: src/probe_dispatch.c | build
+build/probe_dispatch.o: src/probe_dispatch.c build/version.h | build
 	$(VC) $(TARGET) $(CFLAGS) -c src/probe_dispatch.c -o $@
 
 build/probe_io.o: src/probe.c | build
@@ -88,7 +109,7 @@ build/probe_wbtrace.o: src/wbtrace.c | build
 build/fatso-probe: $(PROBE_OBJS) build/amiga_diskio.o build/debuglog.o build/charset.o build/ffsystem_amiga.o build/ff.o build/ffunicode.o | build
 	$(VC) $(TARGET) $(CFLAGS) $(PROBE_OBJS) build/amiga_diskio.o build/debuglog.o build/charset.o build/ffsystem_amiga.o build/ff.o build/ffunicode.o -o $@
 
-build/fatso-format: src/format.c src/fatso.h src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c | build
+build/fatso-format: src/format.c src/fatso.h src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c build/version.h | build
 	$(VC) $(TARGET) $(CFLAGS) src/format.c src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c -o $@
 
 build/fatso-addfs: src/addfs.c | build
@@ -97,9 +118,30 @@ build/fatso-addfs: src/addfs.c | build
 build/fatso-patchdn: src/patchdn.c | build
 	$(VC) $(TARGET) $(CFLAGS) src/patchdn.c -o $@
 
-build/fatso-mount: src/mount.c src/fatso.h src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c | build
+build/fatso-mount: src/mount.c src/fatso.h src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c build/version.h | build
 	$(VC) $(TARGET) $(CFLAGS) src/mount.c src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c -o $@
 
+release: clean all
+	rm -rf $(DIST_DIR) $(DIST_LHA)
+	mkdir -p $(DIST_DIR)/C $(DIST_DIR)/L $(DIST_DIR)/DOSDrivers/MBR $(DIST_DIR)/DOSDrivers/Examples
+	cp build/fatso $(DIST_DIR)/L/fatso
+	cp build/fatso-format build/fatso-probe build/fatso-mount $(DIST_DIR)/C/
+	cp fatso-mount.info $(DIST_DIR)/C/fatso-mount.info
+	cp VERSION fatso.guide fatso.guide.info $(DIST_DIR)/
+	cp misc/DOSDrivers/FAT12 misc/DOSDrivers/FAT16 misc/DOSDrivers/FAT32 misc/DOSDrivers/EXFAT $(DIST_DIR)/DOSDrivers/
+	cp misc/DOSDrivers/MBR/MBR12 misc/DOSDrivers/MBR/MBR16 misc/DOSDrivers/MBR/MBR32 misc/DOSDrivers/MBR/MBREXF $(DIST_DIR)/DOSDrivers/MBR/
+	cp /opt/vbcc/NDK/NDK3.2/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR12.info
+	cp /opt/vbcc/NDK/NDK3.2/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR16.info
+	cp /opt/vbcc/NDK/NDK3.2/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR32.info
+	cp /opt/vbcc/NDK/NDK3.2/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBREXF.info
+	cp /opt/vbcc/NDK/NDK3.2/mumanual/c_sources.info $(DIST_DIR)/C.info
+	cp /opt/vbcc/NDK/NDK3.2/mumanual/include.info $(DIST_DIR)/L.info
+	cp /opt/vbcc/NDK/NDK3.2/mumanual/manual.info $(DIST_DIR)/DOSDrivers.info
+	cp /opt/vbcc/NDK/NDK3.2/mumanual/autodocs.info $(DIST_DIR)/DOSDrivers/MBR.info
+	cp /opt/vbcc/NDK/NDK3.2/mumanual/shell_only.info $(DIST_DIR)/DOSDrivers/Examples.info
+	cp fatso.mount.example fatso.mount.example.info $(DIST_DIR)/DOSDrivers/Examples/
+	cp fatso-hdf.mount.example fatso-hdf.mount.example.info $(DIST_DIR)/DOSDrivers/Examples/
+	$(PYTHON) tools/make_lha_lh0.py $(DIST_LHA) $(DIST_DIR)
 
 
 

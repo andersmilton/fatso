@@ -1,8 +1,14 @@
 # fatso
 
-Experimental AmigaOS 2.04+ AmigaDOS filehandler for FAT filesystems using Elm-Chan FatFs.
+Experimental AmigaOS 2.04+ AmigaDOS filehandler for FAT12, FAT16, FAT32, and exFAT filesystems.
 
-This is still experimental, but it now has a working FAT12/16/32 read/write baseline with long filename support, Workbench volume integration, Western filename/label conversion, and Amiga-side regression tests through `fatso-probe dostest`. Small-volume exFAT support is enabled and has passed the same probe, CLI, Workbench, and regression smoke tests within current 32-bit AmigaDOS/block-I/O limits.
+fatso presents FAT/exFAT media as normal AmigaDOS volumes, with long filename support, Workbench volume integration, Western filename/label conversion, formatting tools, MBR scanning helpers, and Amiga-side regression tests.
+
+## About and copyright
+
+Copyright (c) 2026 Anders Milton/UHC.
+
+fatso uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling. FatFs is Copyright (C) ChaN and is redistributed under the FatFs terms included in the FatFs source files. The upstream FatFs copyright notices are kept in the FatFs source files; fatso-owned source files and tools carry the Anders Milton/UHC project notice.
 
 ## Architecture
 
@@ -488,6 +494,34 @@ Mount FAT0:
 Do not include a leading `FAT0:` label in a DOSDrivers-style file. That label belongs only in an old multi-entry MountList used via `Mount FAT0: FROM some-mountlist`.
 
 The examples use `DosType = 0x4d534400` (`ID_MSDOS_DISK`, `MSD\0`). If you already installed a DOSDriver from an older example, update its `DosType` too before retesting Workbench icon behavior.
+
+## Documentation
+
+`fatso.guide` is an AmigaGuide manual covering installation, mounting, MBR scanning, formatting, diagnostics, DOSDriver fields, Workbench notes, and troubleshooting. On AmigaOS, open it with AmigaGuide or MultiView, for example:
+
+```text
+MultiView fatso.guide
+```
+
+Workbench `.info` sidecar icons are included for `fatso.guide` and the mount examples. A `fatso-mount.info` Tool icon is also included; edit its Tool Types with Workbench `Information...` to configure `MODE`, `DEVICE`, `UNIT`, `SECTORS`, `FLAGS`, `PREFIX`, or `HANDLER` for Workbench-launched scans.
+
+## Versioning and release archive
+
+The package version is kept in `VERSION` and is embedded into the handler/tools at build time. The command-line tools accept `version` or `--version`.
+
+Build an Amiga release archive with:
+
+```sh
+make release
+```
+
+This creates `dist/fatso-<version>.lha` containing `fatso.guide`, `L/fatso`, `C/fatso-format`, `C/fatso-probe`, `C/fatso-mount`, Workbench icons, and example `DOSDrivers/` entries. On AmigaOS, extract the archive and copy the drawers into place, for example:
+
+```text
+Copy C/#? C:
+Copy L/#? L:
+Copy DOSDrivers/#? DEVS:DOSDrivers/ ALL
+```
 
 ## Build
 
