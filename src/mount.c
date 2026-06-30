@@ -18,6 +18,7 @@
 #define DEFAULT_HANDLER_PATH "L:fatso"
 #define DEFAULT_PREFIX "FAT"
 #define SCAN_DEPTH_LIMIT 16
+#define SCAN_UNIT_LIMIT 16
 
 struct ExpansionBase *ExpansionBase;
 
@@ -30,6 +31,7 @@ struct MbrMountContext {
   const char *prefix;
   ULONG next_index;
   ULONG added;
+  ULONG existing;
   BPTR seglist;
 };
 
@@ -45,9 +47,10 @@ static ULONG ld_le32(const BYTE *p) {
 static void usage(void) {
   printf("usage:\n");
   printf("  fatso-mount [handler-path] [dostype] [device-name|ALL]\n");
-  printf("  fatso-mount scan <device> <unit> [sectors] [flags] [prefix]\n");
+  printf("  fatso-mount scan <device> [unit|ALL] [sectors] [flags] [prefix]\n");
   printf("defaults: fatso-mount L:fatso 0x4654534f ALL\n");
-  printf("scan defaults: sectors=0 (TD_GETGEOMETRY), flags=0, prefix=FAT\n");
+  printf("scan defaults: unit=ALL, sectors=0 (TD_GETGEOMETRY), flags=0, "
+         "prefix=FAT\n");
 }
 
 static ULONG envec_value(struct DosEnvec *de, ULONG offset, ULONG fallback) {
@@ -318,6 +321,87 @@ static struct DeviceNode *find_device_node(const char *name) {
   return (struct DeviceNode *)found;
 }
 
+static int bstr_equals_c(BSTR bstr, const char *text) {
+  UBYTE *src;
+  UBYTE len;
+
+  if (bstr == 0 || text == NULL)
+    return 0;
+  src = (UBYTE *)BADDR(bstr);
+  if (src == NULL || TypeOfMem(src) == 0)
+    return 0;
+  len = src[0];
+  return strlen(text) == len && memcmp(&src[1], text, len) == 0;
+}
+
+static const char *device_node_name(struct DeviceNode *dn) {
+  static char name[64];
+  UBYTE *src;
+  UBYTE len;
+
+  name[0] = '\0';
+  if (dn == NULL || dn->dn_Name == 0)
+    return name;
+  src = (UBYTE *)BADDR(dn->dn_Name);
+  if (src == NULL || TypeOfMem(src) == 0)
+    return name;
+  len = src[0];
+  if (len >= sizeof(name))
+    len = sizeof(name) - 1;
+  memcpy(name, &src[1], len);
+  name[len] = '\0';
+  return name;
+}
+
+static int partition_already_mounted(struct MbrMountContext *ctx, ULONG start,
+                                     ULONG count) {
+  struct DosList *dl;
+  struct DosList *cur;
+  ULONG high;
+  int found = 0;
+
+  if (count == 0 || start + count - 1 < start)
+    return 0;
+  high = start + count - 1;
+
+  dl = LockDosList(LDF_DEVICES | LDF_READ);
+  if (dl == NULL)
+    return 0;
+
+  for (cur = dl; cur != NULL; cur = NextDosEntry(cur, LDF_DEVICES)) {
+    struct DeviceNode *dn = (struct DeviceNode *)cur;
+    struct FileSysStartupMsg *startup;
+    struct DosEnvec *de;
+
+    if (dn == NULL || dn->dn_Startup == 0)
+      continue;
+    startup = (struct FileSysStartupMsg *)BADDR(dn->dn_Startup);
+    if (startup == NULL || TypeOfMem(startup) == 0 ||
+        startup->fssm_Environ == 0)
+      continue;
+    if (startup->fssm_Unit != ctx->unit || startup->fssm_Flags != ctx->flags)
+      continue;
+    if (!bstr_equals_c(startup->fssm_Device, ctx->device))
+      continue;
+
+    de = (struct DosEnvec *)BADDR(startup->fssm_Environ);
+    if (de == NULL || TypeOfMem(de) == 0)
+      continue;
+    if (envec_value(de, DE_LOWCYL, 0) == start &&
+        envec_value(de, DE_UPPERCYL, 0) == high) {
+      printf(
+          "skip partition unit=%lu low=%lu high=%lu: already mounted as %s:\n",
+          ctx->unit, start, high, device_node_name(dn));
+      ctx->existing++;
+      found = 1;
+      break;
+    }
+  }
+
+  UnLockDosList(LDF_DEVICES | LDF_READ);
+  return found;
+}
+
 static LONG setup_scan_volume(const char *device, ULONG unit, ULONG flags,
                               ULONG sectors) {
   memset(&g_fatso_volume, 0, sizeof(g_fatso_volume));
@@ -351,6 +435,8 @@ static int add_partition_device(struct MbrMountContext *ctx, ULONG start,
   BOOL ok;
 
   if (count == 0)
+    return 0;
+  if (partition_already_mounted(ctx, start, count))
     return 0;
 
   for (;;) {
@@ -527,15 +613,40 @@ static int scan_mbr_devices(struct MbrMountContext *ctx) {
   return ctx->added != 0;
 }
 
+static int scan_one_unit(struct MbrMountContext *ctx, ULONG unit,
+                         ULONG requested_sectors, int explicit_unit) {
+  LONG err;
+
+  ctx->unit = unit;
+  ctx->total_sectors = requested_sectors;
+  err =
+      setup_scan_volume(ctx->device, ctx->unit, ctx->flags, ctx->total_sectors);
+  printf("scan unit=%lu open err=%ld block_size=%lu block_count=%lu "
+         "first_block=%lu\n",
+         ctx->unit, err, g_fatso_volume.block_size, g_fatso_volume.block_count,
+         g_fatso_volume.first_block);
+  if (err != 0)
+    return explicit_unit ? -1 : 0;
+
+  ctx->total_sectors = g_fatso_volume.block_count;
+  scan_mbr_devices(ctx);
+  fatso_disk_close();
+  return 1;
+}
+
 static int run_scan(int argc, char **argv) {
   struct MbrMountContext ctx;
   struct FileSysEntry *fse;
   struct Library *expansion_base;
   BPTR loaded_seglist = 0;
-  LONG err;
+  ULONG requested_sectors = 0;
+  ULONG first_unit = 0;
+  ULONG last_unit = SCAN_UNIT_LIMIT - 1;
+  int explicit_unit = 0;
+  int opened = 0;
   int result;
 
-  if (argc < 4 || argc > 7) {
+  if (argc < 3 || argc > 7) {
     usage();
     return RETURN_ERROR;
   }
@@ -543,10 +654,21 @@ static int run_scan(int argc, char **argv) {
   memset(&ctx, 0, sizeof(ctx));
   ctx.handler_path = DEFAULT_HANDLER_PATH;
   ctx.device = argv[2];
-  ctx.unit = strtoul(argv[3], NULL, 0);
-  ctx.total_sectors = argc > 4 ? strtoul(argv[4], NULL, 0) : 0;
-  ctx.flags = argc > 5 ? strtoul(argv[5], NULL, 0) : 0;
-  ctx.prefix = argc > 6 ? argv[6] : DEFAULT_PREFIX;
+  ctx.flags = 0;
+  ctx.prefix = DEFAULT_PREFIX;
+
+  if (argc > 3 && strcmp(argv[3], "ALL") != 0 && strcmp(argv[3], "all") != 0) {
+    first_unit = strtoul(argv[3], NULL, 0);
+    last_unit = first_unit;
+    explicit_unit = 1;
+    requested_sectors = argc > 4 ? strtoul(argv[4], NULL, 0) : 0;
+    ctx.flags = argc > 5 ? strtoul(argv[5], NULL, 0) : 0;
+    ctx.prefix = argc > 6 ? argv[6] : DEFAULT_PREFIX;
+  } else {
+    requested_sectors = argc > 4 ? strtoul(argv[4], NULL, 0) : 0;
+    ctx.flags = argc > 5 ? strtoul(argv[5], NULL, 0) : 0;
+    ctx.prefix = argc > 6 ? argv[6] : DEFAULT_PREFIX;
+  }
 
   expansion_base = OpenLibrary(EXPANSIONNAME, 0);
   if (expansion_base == NULL) {
@@ -555,33 +677,32 @@ static int run_scan(int argc, char **argv) {
   }
   ExpansionBase = (struct ExpansionBase *)expansion_base;
 
+  /* Keep registering FileSystem.resource so existing RDB-created FTSO nodes
+     can be patched by the default mode, but dynamic scan nodes use dn_Handler
+     so each partition gets an independent handler data segment. */
   fse =
-      /* Keep registering FileSystem.resource so existing RDB-created FTSO nodes
-         can be patched by the default mode, but dynamic scan nodes use
-         dn_Handler so each partition gets an independent handler data segment.
-       */
-      fse = ensure_fatso_entry(ctx.handler_path, FATSO_RDB_DOSTYPE,
-                               &loaded_seglist);
+      ensure_fatso_entry(ctx.handler_path, FATSO_RDB_DOSTYPE, &loaded_seglist);
   if (fse == NULL) {
     CloseLibrary(expansion_base);
     return RETURN_FAIL;
   }
   ctx.seglist = fse->fse_SegList;
 
-  err = setup_scan_volume(ctx.device, ctx.unit, ctx.flags, ctx.total_sectors);
-  printf("scan open err=%ld block_size=%lu block_count=%lu first_block=%lu\n",
-         err, g_fatso_volume.block_size, g_fatso_volume.block_count,
-         g_fatso_volume.first_block);
-  if (err != 0) {
-    CloseLibrary(expansion_base);
-    return RETURN_FAIL;
+  for (ctx.unit = first_unit; ctx.unit <= last_unit; ctx.unit++) {
+    int one = scan_one_unit(&ctx, ctx.unit, requested_sectors, explicit_unit);
+    if (one < 0) {
+      CloseLibrary(expansion_base);
+      return RETURN_FAIL;
+    }
+    if (one > 0)
+      opened++;
+    if (ctx.unit == 0xffffffffUL)
+      break;
   }
-  ctx.total_sectors = g_fatso_volume.block_count;
 
-  scan_mbr_devices(&ctx);
-  fatso_disk_close();
-  printf("scan added=%lu prefix=%s\n", ctx.added, ctx.prefix);
-  result = ctx.added != 0 ? RETURN_OK : RETURN_WARN;
+  printf("scan units=%lu..%lu opened=%d added=%lu existing=%lu prefix=%s\n",
+         first_unit, last_unit, opened, ctx.added, ctx.existing, ctx.prefix);
+  result = (ctx.added != 0 || ctx.existing != 0) ? RETURN_OK : RETURN_WARN;
   CloseLibrary(expansion_base);
   return result;
 }

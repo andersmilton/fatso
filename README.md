@@ -239,10 +239,16 @@ For multi-partition MBR disks, there are two practical options:
 - Use the boot-time helper to add live DeviceNodes for all detected FAT/exFAT MBR partitions:
 
 ```text
-fatso-mount scan uaehf.device <unit> [sectors] [flags] [prefix]
+fatso-mount scan uaehf.device [unit|ALL] [sectors] [flags] [prefix]
 ```
 
-The scan mode defaults to `sectors=0` (use `TD_GETGEOMETRY`), `flags=0`, and `prefix=FAT`, so a typical startup command is:
+The scan mode defaults to `unit=ALL`, `sectors=0` (use `TD_GETGEOMETRY`), `flags=0`, and `prefix=FAT`, so a typical startup command can scan all units exposed by the device:
+
+```text
+fatso-mount scan uaehf.device
+```
+
+If you know the exact unit, you can still scan only that one:
 
 ```text
 fatso-mount scan uaehf.device 2 0 0 FAT
