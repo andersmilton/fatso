@@ -1,7 +1,7 @@
 VC ?= /opt/vbcc/bin/vc
 VLINK ?= /opt/vbcc/bin/vlink
 TARGET ?= +aos68k
-CFLAGS ?= -c99 -warnings-as-errors -O2 -I/opt/vbcc/NDK/NDK3.2/include_h
+CFLAGS ?= -c99 -warnings-as-errors -O1 -I/opt/vbcc/NDK/NDK3.2/include_h
 VBCCLIB ?= /opt/vbcc/targets/m68k-amigaos/lib
 NDKLIB ?= /opt/vbcc/NDK/NDK3.2/lib
 

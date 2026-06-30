@@ -513,7 +513,9 @@ export NDK32_INC=/opt/vbcc/NDK/NDK3.2/include_h
 export NDK32_LIB=/opt/vbcc/NDK/NDK3.2/lib
 ```
 
-The default build enables vbcc `-warnings-as-errors`, so compiler warnings are treated as build failures. The Makefile intentionally does not use vbcc `-ansi` because the Amiga NDK inline prototype headers rely on vbcc-specific extensions such as `__reg()`.
+The default build enables vbcc `-warnings-as-errors`, so compiler warnings are treated as build failures. It uses `-O1` because that currently produces a smaller handler than `-O2` with vbcc. The Makefile intentionally does not use vbcc `-ansi` because the Amiga NDK inline prototype headers rely on vbcc-specific extensions such as `__reg()`.
+
+The FatFs configuration is also size/memory oriented while keeping write, exFAT, LFN, label, protection/date, and formatting support enabled: LFN work buffers are allocated on the handler stack (`FF_USE_LFN=2`), and file data uses the shared FatFs sector window (`FF_FS_TINY=1`) instead of a private 512-byte buffer per open file.
 
 ## Amiga-side diagnostics and regression tests
 
