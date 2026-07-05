@@ -92,7 +92,6 @@ void fatso_disk_close(void);
 LONG fatso_disk_sync(void);
 
 /* handler.c */
-void fatso_reply_packet(struct DosPacket *pkt, LONG res1, LONG res2);
 LONG fatso_mount(struct FileSysStartupMsg *startup);
 LONG fatso_ensure_mounted(void);
 void fatso_unmount(void);

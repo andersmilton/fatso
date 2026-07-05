@@ -4,7 +4,6 @@
 # Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
 
 VC ?= /opt/vbcc/bin/vc
-VLINK ?= /opt/vbcc/bin/vlink
 TARGET ?= +aos68k
 CFLAGS ?= -c99 -warnings-as-errors -O1 -Ibuild -I/opt/vbcc/NDK/NDK3.2/include_h
 VBCCLIB ?= /opt/vbcc/targets/m68k-amigaos/lib
@@ -78,7 +77,7 @@ build/ffunicode.o: fatfs/ffunicode.c fatfs/ff.h fatfs/ffconf.h | build
 	$(VC) $(TARGET) $(CFLAGS) -c fatfs/ffunicode.c -o $@
 
 build/fatso: $(OBJS)
-	$(VLINK) -bamigahunk -x -Bstatic -Cvbcc -nostdlib -mrel $(VBCCLIB)/minstart.o $(OBJS) -L$(VBCCLIB) -L$(NDKLIB) -lvc -o $@
+	$(VC) $(TARGET) $(CFLAGS) -nostdlib $(VBCCLIB)/minstart.o $(OBJS) -L$(VBCCLIB) -L$(NDKLIB) -lvc -o $@
 
 build/probe_dispatch.o: src/probe_dispatch.c build/version.h | build
 	$(VC) $(TARGET) $(CFLAGS) -c src/probe_dispatch.c -o $@

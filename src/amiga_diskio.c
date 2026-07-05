@@ -324,7 +324,6 @@ LONG fatso_disk_sync(void) {
 static DRESULT transfer(ULONG command, FF_BYTE *buff, LBA_t sector,
                         UINT count) {
   struct IOStdReq *io = g_fatso_volume.io;
-  ULONG sector_size;
   ULONG sectors_left;
   ULONG current_sector;
   FF_BYTE *current_buffer;
@@ -337,8 +336,7 @@ static DRESULT transfer(ULONG command, FF_BYTE *buff, LBA_t sector,
     return RES_PARERR;
   }
 
-  sector_size = g_fatso_volume.block_size;
-  if (sector_size != 512) {
+  if (g_fatso_volume.block_size != 512) {
     return RES_PARERR;
   }
 
@@ -357,30 +355,25 @@ static DRESULT transfer(ULONG command, FF_BYTE *buff, LBA_t sector,
     ULONG offset;
 
     sectors_this_time = sectors_left;
-    bytes_this_time = sectors_this_time * sector_size;
+    bytes_this_time = sectors_this_time << 9;
 
     if (g_fatso_volume.max_transfer != 0 &&
         bytes_this_time > g_fatso_volume.max_transfer) {
-      sectors_this_time = g_fatso_volume.max_transfer / sector_size;
+      sectors_this_time = g_fatso_volume.max_transfer >> 9;
       if (sectors_this_time == 0) {
         sectors_this_time = 1;
       }
-      bytes_this_time = sectors_this_time * sector_size;
+      bytes_this_time = sectors_this_time << 9;
     }
 
     block = g_fatso_volume.first_block + current_sector;
-    if (block < g_fatso_volume.first_block) {
+    if (block < g_fatso_volume.first_block ||
+        block > (FATSO_CLASSIC_IO_MAX_OFFSET >> 9) ||
+        sectors_this_time - 1 > (FATSO_CLASSIC_IO_MAX_OFFSET >> 9) - block) {
       return RES_PARERR;
     }
 
-    offset = block * sector_size;
-    if (sector_size != 0 && offset / sector_size != block) {
-      return RES_PARERR;
-    }
-    if (bytes_this_time == 0 ||
-        bytes_this_time - 1 > FATSO_CLASSIC_IO_MAX_OFFSET - offset) {
-      return RES_PARERR;
-    }
+    offset = block << 9;
 
     io->io_Command = command;
     io->io_Data = current_buffer;

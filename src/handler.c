@@ -174,14 +174,6 @@ static void remove_all_notifies(void) {
   active_notifies = NULL;
 }
 
-void fatso_reply_packet(struct DosPacket *pkt, LONG res1, LONG res2) {
-  if (pkt == NULL) {
-    return;
-  }
-
-  ReplyPkt(pkt, res1, res2);
-}
-
 LONG fatso_map_fresult(FRESULT result) {
   switch (result) {
   case FR_OK:
@@ -322,57 +314,65 @@ static void free_volume_node(void) {
   g_fatso_volume.volume_register_pending = FALSE;
 }
 
-static void set_volume_node_bstr_name(struct DosList *node, const char *name) {
+static LONG set_volume_node_bstr_name(struct DosList *node, const char *name,
+                                      ULONG capacity) {
+  UBYTE *bstr;
+  ULONG len;
+
+  if (node == NULL || node->dol_Name == 0 || name == NULL) {
+    return ERROR_BAD_NUMBER;
+  }
+
+  len = strlen(name);
+  if (len > capacity || len > 255) {
+    return ERROR_INVALID_COMPONENT_NAME;
+  }
+
+  /* dol_Name belongs to the DosList returned by MakeDosEntry() below.  The
+     caller passes the original placeholder length as capacity, so in-place
+     renames never write beyond DOS' allocated BCPL string. */
+  bstr = (UBYTE *)BADDR(node->dol_Name);
+  bstr[0] = (UBYTE)len;
+  memcpy(&bstr[1], name, len);
+  return 0;
+}
+
+static void fallback_volume_name(char *name, ULONG name_size) {
   UBYTE *bstr;
   UBYTE len;
 
-  if (node == NULL || node->dol_Name == 0) {
+  copy_string(name, "FAT0", name_size);
+  if (g_fatso_volume.device_node == NULL ||
+      g_fatso_volume.device_node->dn_Name == 0) {
     return;
   }
 
-  bstr = (UBYTE *)BADDR(node->dol_Name);
+  bstr = (UBYTE *)BADDR(g_fatso_volume.device_node->dn_Name);
   if (bstr == NULL || TypeOfMem(bstr) == 0) {
     return;
   }
 
-  len = (UBYTE)strlen(name);
-  bstr[0] = len;
-  memcpy(&bstr[1], name, len);
-  bstr[len + 1] = '\0';
-}
-
-static const char *fallback_volume_name(void) {
-  static char name[32];
-  UBYTE *bstr;
-  UBYTE len;
-
-  if (g_fatso_volume.device_node != NULL &&
-      g_fatso_volume.device_node->dn_Name != 0) {
-    bstr = (UBYTE *)BADDR(g_fatso_volume.device_node->dn_Name);
-    if (bstr != NULL && TypeOfMem(bstr) != 0) {
-      len = bstr[0];
-      if (len > 0) {
-        if (len >= sizeof(name)) {
-          len = sizeof(name) - 1;
-        }
-        memcpy(name, &bstr[1], len);
-        name[len] = '\0';
-        return name;
-      }
-    }
+  len = bstr[0];
+  if (len == 0) {
+    return;
   }
-
-  return "FAT0";
+  if (len >= name_size) {
+    len = name_size - 1;
+  }
+  memcpy(name, &bstr[1], len);
+  name[len] = '\0';
 }
 
 LONG fatso_set_volume_name(const char *name) {
   struct DosList *new_node;
   char allocation_name[32];
+  char fallback_name[32];
   ULONG len;
   ULONG capacity;
 
   if (name == NULL || name[0] == '\0') {
-    name = fallback_volume_name();
+    fallback_volume_name(fallback_name, sizeof(fallback_name));
+    name = fallback_name;
   }
 
   len = strlen(name);
@@ -385,9 +385,8 @@ LONG fatso_set_volume_name(const char *name) {
     /* Existing public volume: mutate only the BSTR name in place.  Keep the
        node pointer, volume date, lock fields, and lock bindings stable so an
        open Workbench window can continue to identify the same volume. */
-    set_volume_node_bstr_name(g_fatso_volume.volume_node, name);
-    g_fatso_volume.volume_name = NULL;
-    return 0;
+    return set_volume_node_bstr_name(g_fatso_volume.volume_node, name,
+                                     g_fatso_volume.volume_name_capacity);
   }
 
   if (g_fatso_volume.volume_in_list) {
@@ -409,7 +408,10 @@ LONG fatso_set_volume_name(const char *name) {
   new_node->dol_Task = g_fatso_volume.handler_port;
   new_node->dol_misc.dol_volume.dol_DiskType = FATSO_DOSTYPE;
   DateStamp(&new_node->dol_misc.dol_volume.dol_VolumeDate);
-  set_volume_node_bstr_name(new_node, name);
+  if (set_volume_node_bstr_name(new_node, name, capacity) != 0) {
+    FreeDosEntry(new_node);
+    return ERROR_INVALID_COMPONENT_NAME;
+  }
 
   if (g_fatso_volume.volume_node != NULL) {
     FreeDosEntry(g_fatso_volume.volume_node);
@@ -686,11 +688,11 @@ static void handle_inhibit(struct DosPacket *pkt) {
 
   if (inhibit) {
     if (fatso_has_user_objects()) {
-      fatso_reply_packet(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
+      ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
       return;
     }
     g_fatso_volume.inhibited = TRUE;
-    fatso_reply_packet(pkt, DOSTRUE, 0);
+    ReplyPkt(pkt, DOSTRUE, 0);
     return;
   }
 
@@ -701,7 +703,7 @@ static void handle_inhibit(struct DosPacket *pkt) {
     f_unmount(FATSO_FATFS_DRIVE);
     g_fatso_volume.mounted = FALSE;
   }
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 }
 
 static void handle_current_volume(struct DosPacket *pkt) {
@@ -710,9 +712,9 @@ static void handle_current_volume(struct DosPacket *pkt) {
   }
 
   if (g_fatso_volume.volume_node != NULL) {
-    fatso_reply_packet(pkt, MKBADDR(g_fatso_volume.volume_node), 0);
+    ReplyPkt(pkt, MKBADDR(g_fatso_volume.volume_node), 0);
   } else {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
+    ReplyPkt(pkt, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
   }
 }
 
@@ -734,7 +736,7 @@ static void handle_info(struct DosPacket *pkt) {
   FATFS *fs;
 
   if (info == NULL) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_NUMBER);
+    ReplyPkt(pkt, DOSFALSE, ERROR_BAD_NUMBER);
     return;
   }
 
@@ -763,7 +765,7 @@ static void handle_info(struct DosPacket *pkt) {
       "wb info type=%ld blocks=%ld used=%ld bsize=%ld vnode=%lx state=%ld",
       pkt->dp_Type, info->id_NumBlocks, info->id_NumBlocksUsed,
       info->id_BytesPerBlock, info->id_VolumeNode, info->id_DiskState);
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 }
 
 static void put_be32(BYTE *buf, ULONG offset, ULONG value) {
@@ -1052,27 +1054,27 @@ static void handle_format(struct DosPacket *pkt) {
   BYTE fs_type;
 
   if (fatso_has_user_objects()) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
     return;
   }
 
   if (!copy_format_label(label, sizeof(label), pkt->dp_Arg1)) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_INVALID_COMPONENT_NAME);
+    ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_COMPONENT_NAME);
     return;
   }
   if (!fatso_amiga_to_fatfs(converted_label, sizeof(converted_label), label) ||
       strlen(converted_label) + 3 >= sizeof(fatfs_label)) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_INVALID_COMPONENT_NAME);
+    ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_COMPONENT_NAME);
     return;
   }
 
   err = fatso_ensure_mounted();
   if (err != 0 && err != ERROR_NOT_A_DOS_DISK) {
-    fatso_reply_packet(pkt, DOSFALSE, err);
+    ReplyPkt(pkt, DOSFALSE, err);
     return;
   }
   if (g_fatso_volume.read_only) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_DISK_WRITE_PROTECTED);
+    ReplyPkt(pkt, DOSFALSE, ERROR_DISK_WRITE_PROTECTED);
     return;
   }
 
@@ -1088,7 +1090,7 @@ static void handle_format(struct DosPacket *pkt) {
 
   err = promote_whole_disk_to_hybrid(fmt);
   if (err != 0) {
-    fatso_reply_packet(pkt, DOSFALSE, err);
+    ReplyPkt(pkt, DOSFALSE, err);
     return;
   }
 
@@ -1102,14 +1104,14 @@ static void handle_format(struct DosPacket *pkt) {
 
   fres = f_mkfs(FATSO_FATFS_DRIVE, &opt, format_work, sizeof(format_work));
   if (fres != FR_OK) {
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(fres));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(fres));
     return;
   }
 
   memset(&g_fatso_volume.fatfs, 0, sizeof(g_fatso_volume.fatfs));
   fres = f_mount(&g_fatso_volume.fatfs, FATSO_FATFS_DRIVE, 1);
   if (fres != FR_OK) {
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(fres));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(fres));
     return;
   }
   g_fatso_volume.mounted = TRUE;
@@ -1119,13 +1121,13 @@ static void handle_format(struct DosPacket *pkt) {
   strcat(fatfs_label, converted_label);
   fres = f_setlabel(fatfs_label);
   if (fres != FR_OK) {
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(fres));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(fres));
     return;
   }
 
   err = fatso_disk_sync();
   if (err != 0) {
-    fatso_reply_packet(pkt, DOSFALSE, err);
+    ReplyPkt(pkt, DOSFALSE, err);
     return;
   }
 
@@ -1134,7 +1136,7 @@ static void handle_format(struct DosPacket *pkt) {
     err = register_volume_node(NULL);
   }
   if (err != 0) {
-    fatso_reply_packet(pkt, DOSFALSE, err);
+    ReplyPkt(pkt, DOSFALSE, err);
     return;
   }
 
@@ -1142,7 +1144,7 @@ static void handle_format(struct DosPacket *pkt) {
   DateStamp(&g_fatso_volume.root_date);
   g_fatso_volume.root_date_valid = TRUE;
   fatso_log("format ok fs=%s", fs_type_name(fs_type));
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 }
 
 static void handle_rename_disk(struct DosPacket *pkt) {
@@ -1155,19 +1157,19 @@ static void handle_rename_disk(struct DosPacket *pkt) {
 
   err = fatso_ensure_mounted();
   if (err != 0) {
-    fatso_reply_packet(pkt, DOSFALSE, err);
+    ReplyPkt(pkt, DOSFALSE, err);
     return;
   }
 
   if (g_fatso_volume.read_only) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_DISK_WRITE_PROTECTED);
+    ReplyPkt(pkt, DOSFALSE, ERROR_DISK_WRITE_PROTECTED);
     return;
   }
 
   copy_bstr_to_c(name, sizeof(name), (BSTR)pkt->dp_Arg1);
   if (!fatso_amiga_to_fatfs(fatfs_name, sizeof(fatfs_name), name) ||
       strlen(fatfs_name) + 3 >= sizeof(label_path)) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_INVALID_COMPONENT_NAME);
+    ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_COMPONENT_NAME);
     return;
   }
 
@@ -1175,13 +1177,13 @@ static void handle_rename_disk(struct DosPacket *pkt) {
   strcat(label_path, fatfs_name);
   fres = f_setlabel(label_path);
   if (fres != FR_OK) {
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(fres));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(fres));
     return;
   }
 
   err = fatso_disk_sync();
   if (err != 0) {
-    fatso_reply_packet(pkt, DOSFALSE, err);
+    ReplyPkt(pkt, DOSFALSE, err);
     return;
   }
 
@@ -1190,14 +1192,14 @@ static void handle_rename_disk(struct DosPacket *pkt) {
     err = register_volume_node(NULL);
   }
   if (err != 0) {
-    fatso_reply_packet(pkt, DOSFALSE, err);
+    ReplyPkt(pkt, DOSFALSE, err);
     return;
   }
 
   g_fatso_volume.dirty = TRUE;
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 #else
-  fatso_reply_packet(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
+  ReplyPkt(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
 #endif
 }
 
@@ -1399,7 +1401,7 @@ static void handle_startup(struct DosPacket *pkt) {
   }
 
   if (startup == NULL) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
+    ReplyPkt(pkt, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
     return;
   }
 
@@ -1414,9 +1416,9 @@ static void handle_startup(struct DosPacket *pkt) {
     if (mount_err == 0) {
       try_pending_volume_register();
     }
-    fatso_reply_packet(pkt, DOSTRUE, 0);
+    ReplyPkt(pkt, DOSTRUE, 0);
   } else {
-    fatso_reply_packet(pkt, DOSFALSE, err);
+    ReplyPkt(pkt, DOSFALSE, err);
   }
 }
 
@@ -1427,7 +1429,7 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
   if (g_fatso_volume.inhibited && pkt->dp_Type != ACTION_INHIBIT &&
       pkt->dp_Type != ACTION_FORMAT && pkt->dp_Type != ACTION_DIE &&
       pkt->dp_Type != ACTION_STARTUP) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
+    ReplyPkt(pkt, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
     return;
   }
 
@@ -1436,7 +1438,7 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
     if (g_fatso_volume.device_name[0] == '\0') {
       handle_startup(pkt);
     } else {
-      fatso_reply_packet(pkt, DOSTRUE, 0);
+      ReplyPkt(pkt, DOSTRUE, 0);
     }
     break;
 
@@ -1484,7 +1486,7 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
     fatso_log("wb exall_end arg1=%ld arg2=%ld arg3=%ld arg4=%ld arg5=%ld",
               pkt->dp_Arg1, pkt->dp_Arg2, pkt->dp_Arg3, pkt->dp_Arg4,
               pkt->dp_Arg5);
-    fatso_reply_packet(pkt, DOSTRUE, 0);
+    ReplyPkt(pkt, DOSTRUE, 0);
     break;
 
   case ACTION_FINDINPUT:
@@ -1492,7 +1494,7 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
     break;
 
   case ACTION_IS_FILESYSTEM:
-    fatso_reply_packet(pkt, DOSTRUE, 0);
+    ReplyPkt(pkt, DOSTRUE, 0);
     break;
 
   case ACTION_READ:
@@ -1570,7 +1572,7 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
   case ACTION_MORE_CACHE:
     fatso_log("wb more_cache unsupported arg1=%ld arg2=%ld arg3=%ld arg4=%ld",
               pkt->dp_Arg1, pkt->dp_Arg2, pkt->dp_Arg3, pkt->dp_Arg4);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
+    ReplyPkt(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
     break;
 
   case ACTION_SERIALIZE_DISK: {
@@ -1580,24 +1582,24 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
           &g_fatso_volume.volume_node->dol_misc.dol_volume.dol_VolumeDate);
     }
     fatso_log("wb serialize_disk err=%ld", err);
-    fatso_reply_packet(pkt, err == 0 ? DOSTRUE : DOSFALSE, err);
+    ReplyPkt(pkt, err == 0 ? DOSTRUE : DOSFALSE, err);
     break;
   }
 
   case ACTION_CHANGE_SIGNAL:
     fatso_log("wb change_signal arg1=%ld arg2=%ld arg3=%ld arg4=%ld",
               pkt->dp_Arg1, pkt->dp_Arg2, pkt->dp_Arg3, pkt->dp_Arg4);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
+    ReplyPkt(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
     break;
 
   case ACTION_SCREEN_MODE:
     fatso_log("wb screen_mode arg1=%ld arg2=%ld arg3=%ld arg4=%ld",
               pkt->dp_Arg1, pkt->dp_Arg2, pkt->dp_Arg3, pkt->dp_Arg4);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
+    ReplyPkt(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
     break;
 
   case ACTION_DISK_TYPE:
-    fatso_reply_packet(pkt, FATSO_DOSTYPE, 0);
+    ReplyPkt(pkt, FATSO_DOSTYPE, 0);
     break;
 
   case ACTION_DISK_CHANGE:
@@ -1607,7 +1609,7 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
        open volume windows after ordinary file operations. */
     fatso_log("wb disk_change arg1=%ld arg2=%ld arg3=%ld arg4=%ld -> nochange",
               pkt->dp_Arg1, pkt->dp_Arg2, pkt->dp_Arg3, pkt->dp_Arg4);
-    fatso_reply_packet(pkt, DOSFALSE, 0);
+    ReplyPkt(pkt, DOSFALSE, 0);
     break;
 
   case ACTION_ADD_NOTIFY: {
@@ -1617,7 +1619,7 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
 
     if (nr == NULL) {
       fatso_log("wb add_notify null arg=%ld", pkt->dp_Arg1);
-      fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_NUMBER);
+      ReplyPkt(pkt, DOSFALSE, ERROR_BAD_NUMBER);
       break;
     }
 
@@ -1629,7 +1631,7 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
 
     for (notify = active_notifies; notify != NULL; notify = notify->next) {
       if (notify->request == nr) {
-        fatso_reply_packet(pkt, DOSTRUE, 0);
+        ReplyPkt(pkt, DOSTRUE, 0);
         break;
       }
     }
@@ -1640,7 +1642,7 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
     notify = (struct FatsoNotify *)AllocVec(sizeof(*notify),
                                             MEMF_PUBLIC | MEMF_CLEAR);
     if (notify == NULL) {
-      fatso_reply_packet(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
+      ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
       break;
     }
     notify->request = nr;
@@ -1651,7 +1653,7 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
     if (nr->nr_Flags & NRF_NOTIFY_INITIAL) {
       send_notify(nr);
     }
-    fatso_reply_packet(pkt, DOSTRUE, 0);
+    ReplyPkt(pkt, DOSTRUE, 0);
     break;
   }
 
@@ -1677,7 +1679,7 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
     } else {
       fatso_log("wb remove_notify null arg=%ld", pkt->dp_Arg1);
     }
-    fatso_reply_packet(pkt, DOSTRUE, 0);
+    ReplyPkt(pkt, DOSTRUE, 0);
     break;
   }
 
@@ -1690,14 +1692,14 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
     LONG err = fatso_disk_sync();
     fatso_log("wb flush err=%ld dirty=%ld write_error=%ld", err,
               g_fatso_volume.dirty, g_fatso_volume.write_error);
-    fatso_reply_packet(pkt, err == 0 ? DOSTRUE : DOSFALSE, err);
+    ReplyPkt(pkt, err == 0 ? DOSTRUE : DOSFALSE, err);
     break;
   }
 
   case ACTION_DIE:
     remove_all_notifies();
     fatso_unmount();
-    fatso_reply_packet(pkt, DOSTRUE, 0);
+    ReplyPkt(pkt, DOSTRUE, 0);
     fatso_log_close();
     *done = TRUE;
     break;
@@ -1707,7 +1709,7 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
               "arg5=%ld",
               pkt->dp_Type, pkt->dp_Arg1, pkt->dp_Arg2, pkt->dp_Arg3,
               pkt->dp_Arg4, pkt->dp_Arg5);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
+    ReplyPkt(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
     break;
   }
 }

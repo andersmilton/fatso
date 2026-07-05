@@ -26,8 +26,7 @@ struct FatsoLock {
   ULONG magic;
   LONG access;
   BYTE is_dir;
-  BYTE dir_open;
-  DIR dir;
+  DIR *dir;
   struct FatsoLock *next;
   char path[FATSO_MAX_PATH];
 };
@@ -40,22 +39,14 @@ struct FatsoFile {
   char path[FATSO_MAX_PATH];
 };
 
-struct FatsoKeyMap {
-  LONG key;
-  struct FatsoKeyMap *next;
-  char path[FATSO_MAX_PATH];
-};
-
 static struct FatsoLock *active_locks = NULL;
 static struct FatsoFile *active_files = NULL;
-static struct FatsoKeyMap *key_maps = NULL;
-static LONG next_key = 1000;
 
 static int ensure_mounted_or_reply(struct DosPacket *pkt) {
   LONG err = fatso_ensure_mounted();
 
   if (err != 0) {
-    fatso_reply_packet(pkt, DOSFALSE, err);
+    ReplyPkt(pkt, DOSFALSE, err);
     return 0;
   }
 
@@ -66,7 +57,7 @@ static int ensure_mounted_or_reply_io(struct DosPacket *pkt) {
   LONG err = fatso_ensure_mounted();
 
   if (err != 0) {
-    fatso_reply_packet(pkt, -1, err);
+    ReplyPkt(pkt, -1, err);
     return 0;
   }
 
@@ -499,7 +490,7 @@ static int writable_path_has_conflict(const char *path) {
 
 static int ensure_writable_or_reply(struct DosPacket *pkt) {
   if (g_fatso_volume.read_only) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_DISK_WRITE_PROTECTED);
+    ReplyPkt(pkt, DOSFALSE, ERROR_DISK_WRITE_PROTECTED);
     return 0;
   }
 
@@ -508,7 +499,7 @@ static int ensure_writable_or_reply(struct DosPacket *pkt) {
 
 static int ensure_writable_or_reply_io(struct DosPacket *pkt) {
   if (g_fatso_volume.read_only) {
-    fatso_reply_packet(pkt, -1, ERROR_DISK_WRITE_PROTECTED);
+    ReplyPkt(pkt, -1, ERROR_DISK_WRITE_PROTECTED);
     return 0;
   }
 
@@ -556,79 +547,37 @@ static FRESULT stat_with_display_fallback(char *path, ULONG path_size,
   return res;
 }
 
-static LONG allocate_key(void) {
-  LONG key = next_key++;
-
-  if (next_key <= 0 || next_key > 0x3fffffffL) {
-    next_key = 1000;
-  }
-  return key;
-}
-
-static struct FatsoKeyMap *find_key_map(const char *path) {
-  struct FatsoKeyMap *map;
-
-  for (map = key_maps; map != NULL; map = map->next) {
-    if (strcmp(map->path, path) == 0) {
-      return map;
-    }
-  }
-  return NULL;
-}
-
 static LONG lock_key_for_path(const char *path) {
-  struct FatsoKeyMap *map;
+  ULONG key = 5381;
+  const UBYTE *p = (const UBYTE *)path;
 
   if (path == NULL || strcmp(path, FATSO_FATFS_DRIVE "/") == 0) {
     return 1;
   }
-  map = find_key_map(path);
-  if (map != NULL) {
-    return map->key;
-  }
 
-  map = (struct FatsoKeyMap *)AllocVec(sizeof(*map), MEMF_PUBLIC | MEMF_CLEAR);
-  if (map == NULL) {
-    return 2;
+  while (*p != '\0') {
+    key = ((key << 5) + key) ^ *p++;
   }
-  copy_string(map->path, path, sizeof(map->path));
-  map->key = allocate_key();
-  map->next = key_maps;
-  key_maps = map;
-  return map->key;
+  key &= 0x3fffffffUL;
+  return (LONG)(key < 2 ? key + 2 : key);
 }
 
-static void remember_key_for_path(const char *path) {
-  (void)lock_key_for_path(path);
-}
+#define remember_key_for_path(path)                                            \
+  do {                                                                         \
+  } while (0)
+#define forget_key_for_path(path)                                              \
+  do {                                                                         \
+  } while (0)
+#define rename_key_for_path(old_path, new_path)                                \
+  do {                                                                         \
+  } while (0)
 
-static void forget_key_for_path(const char *path) {
-  struct FatsoKeyMap **link;
-
-  if (path == NULL) {
-    return;
+static void close_lock_dir(struct FatsoLock *fl) {
+  if (fl != NULL && fl->dir != NULL) {
+    f_closedir(fl->dir);
+    FreeVec(fl->dir);
+    fl->dir = NULL;
   }
-  for (link = &key_maps; *link != NULL; link = &(*link)->next) {
-    if (strcmp((*link)->path, path) == 0) {
-      struct FatsoKeyMap *dead = *link;
-      *link = dead->next;
-      FreeVec(dead);
-      return;
-    }
-  }
-}
-
-static void rename_key_for_path(const char *old_path, const char *new_path) {
-  if (old_path == NULL || new_path == NULL) {
-    return;
-  }
-
-  /* Treat renamed objects as new public identities.  Workbench's rename
-     refresh path can hold stale icon state for the old name, so avoid making
-     the newly located object indistinguishable from the pre-rename one. */
-  forget_key_for_path(old_path);
-  forget_key_for_path(new_path);
-  remember_key_for_path(new_path);
 }
 
 static struct FatsoLock *alloc_lock(const char *path, LONG access,
@@ -665,9 +614,8 @@ static void close_active_dir_scans(void) {
   struct FatsoLock *lock;
 
   for (lock = active_locks; lock != NULL; lock = lock->next) {
-    if (lock->dir_open) {
-      f_closedir(&lock->dir);
-      lock->dir_open = FALSE;
+    if (lock->dir != NULL) {
+      close_lock_dir(lock);
       fatso_log("wb close_dir_scan path=%s", lock->path);
     }
   }
@@ -691,9 +639,7 @@ static void free_lock(struct FatsoLock *fl) {
   fatso_log("wb free_lock path=%s bptr=%lx key=%ld", fl->path, MKBADDR(fl),
             fl->fl.fl_Key);
 
-  if (fl->dir_open) {
-    f_closedir(&fl->dir);
-  }
+  close_lock_dir(fl);
 
   fl->magic = 0;
   FreeVec(fl);
@@ -850,29 +796,28 @@ static void datestamp_to_fat_time(const struct DateStamp *ds, WORD *fdate,
   *ftime = (WORD)((hour << 11) | (minute << 5) | (second / 2));
 }
 
-static const char *current_volume_name(void) {
-  static char name[64];
+static void current_volume_name(char *name, ULONG name_size) {
   UBYTE *bstr;
   UBYTE len;
 
+  copy_string(name, "FAT0", name_size);
   if (g_fatso_volume.volume_node == NULL ||
       g_fatso_volume.volume_node->dol_Name == 0) {
-    return "FAT0";
+    return;
   }
 
   bstr = (UBYTE *)BADDR(g_fatso_volume.volume_node->dol_Name);
   if (bstr == NULL || TypeOfMem(bstr) == 0) {
-    return "FAT0";
+    return;
   }
 
   len = bstr[0];
-  if (len >= sizeof(name)) {
-    len = sizeof(name) - 1;
+  if (len >= name_size) {
+    len = name_size - 1;
   }
 
   memcpy(name, &bstr[1], len);
   name[len] = '\0';
-  return name;
 }
 
 static void set_fib_name(struct FileInfoBlock *fib, const char *name) {
@@ -913,7 +858,9 @@ static void fill_fib(struct FileInfoBlock *fib, const FILINFO *fi, BYTE root,
 
   memset(fib, 0, sizeof(*fib));
   if (root) {
-    set_fib_name(fib, current_volume_name());
+    char volume_name[64];
+    current_volume_name(volume_name, sizeof(volume_name));
+    set_fib_name(fib, volume_name);
   } else {
     fatso_fatfs_to_amiga(display_name, sizeof(display_name),
                          fi_display_name(fi));
@@ -960,7 +907,7 @@ void fatso_handle_locate_object(struct DosPacket *pkt) {
   if (!make_path(path, sizeof(path), (BPTR)pkt->dp_Arg1, (BPTR)pkt->dp_Arg2)) {
     fatso_log("wb locate failed line-too-long arg1=%ld arg2=%ld access=%ld",
               pkt->dp_Arg1, pkt->dp_Arg2, pkt->dp_Arg3);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_LINE_TOO_LONG);
+    ReplyPkt(pkt, DOSFALSE, ERROR_LINE_TOO_LONG);
     return;
   }
 
@@ -976,7 +923,7 @@ void fatso_handle_locate_object(struct DosPacket *pkt) {
     if (res != FR_OK) {
       fatso_log("wb locate failed path=%s fr=%ld err=%ld", path, (LONG)res,
                 fatso_map_fresult(res));
-      fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+      ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
       return;
     }
     fl = alloc_lock(path, pkt->dp_Arg3, (fi.fattrib & AM_DIR) != 0);
@@ -984,11 +931,11 @@ void fatso_handle_locate_object(struct DosPacket *pkt) {
 
   if (fl == NULL) {
     fatso_log("wb locate no-store path=%s", path);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
     return;
   }
 
-  fatso_reply_packet(pkt, MKBADDR(fl), 0);
+  ReplyPkt(pkt, MKBADDR(fl), 0);
 }
 
 void fatso_handle_free_lock(struct DosPacket *pkt) {
@@ -998,7 +945,7 @@ void fatso_handle_free_lock(struct DosPacket *pkt) {
     free_lock(fl);
   }
 
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 }
 
 static struct FatsoLock *dup_lock_for_path(const char *path, LONG access,
@@ -1012,7 +959,7 @@ void fatso_handle_copy_dir(struct DosPacket *pkt) {
 
   if (src == NULL) {
     fatso_log("wb copy_dir invalid src=%ld", pkt->dp_Arg1);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_INVALID_LOCK);
+    ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_LOCK);
     return;
   }
 
@@ -1021,13 +968,13 @@ void fatso_handle_copy_dir(struct DosPacket *pkt) {
   dst = dup_lock_for_path(src->path, src->access, src->is_dir);
   if (dst == NULL) {
     fatso_log("wb copy_dir no-store src=%s", src->path);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
     return;
   }
 
   fatso_log("wb copy_dir ok src=%s dstlock=%lx key=%ld", src->path,
             MKBADDR(dst), dst->fl.fl_Key);
-  fatso_reply_packet(pkt, MKBADDR(dst), 0);
+  ReplyPkt(pkt, MKBADDR(dst), 0);
 }
 
 static int parent_path_for(const char *src, char *path, ULONG path_size) {
@@ -1055,13 +1002,13 @@ void fatso_handle_parent(struct DosPacket *pkt) {
 
   if (src == NULL) {
     fatso_log("wb parent invalid src=%ld", pkt->dp_Arg1);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_INVALID_LOCK);
+    ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_LOCK);
     return;
   }
 
   if (!parent_path_for(src->path, path, sizeof(path))) {
     fatso_log("wb parent root src=%s -> 0", src->path);
-    fatso_reply_packet(pkt, 0, 0);
+    ReplyPkt(pkt, 0, 0);
     return;
   }
 
@@ -1069,13 +1016,13 @@ void fatso_handle_parent(struct DosPacket *pkt) {
   parent = alloc_lock(path, SHARED_LOCK, TRUE);
   if (parent == NULL) {
     fatso_log("wb parent no-store src=%s parent=%s", src->path, path);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
     return;
   }
 
   fatso_log("wb parent ok src=%s parent=%s lock=%lx key=%ld", src->path, path,
             MKBADDR(parent), parent->fl.fl_Key);
-  fatso_reply_packet(pkt, MKBADDR(parent), 0);
+  ReplyPkt(pkt, MKBADDR(parent), 0);
 }
 
 static int lock_is_active(struct FatsoLock *want) {
@@ -1100,13 +1047,13 @@ void fatso_handle_same_lock(struct DosPacket *pkt) {
   if (!lock_is_active(a) || !lock_is_active(b)) {
     fatso_log("wb same_lock invalid aarg=%ld barg=%ld a=%lx b=%lx -> diff",
               pkt->dp_Arg1, pkt->dp_Arg2, (ULONG)a, (ULONG)b);
-    fatso_reply_packet(pkt, LOCK_DIFFERENT, 0);
+    ReplyPkt(pkt, LOCK_DIFFERENT, 0);
     return;
   }
 
   if (a->fl.fl_Task != b->fl.fl_Task || a->fl.fl_Volume != b->fl.fl_Volume) {
     result = LOCK_DIFFERENT;
-  } else if (a->fl.fl_Key == b->fl.fl_Key) {
+  } else if (strcmp(a->path, b->path) == 0) {
     result = LOCK_SAME;
   } else {
     result = LOCK_SAME_VOLUME;
@@ -1128,7 +1075,7 @@ void fatso_handle_same_lock(struct DosPacket *pkt) {
       "wb same_lock aarg=%ld a=%lx akey=%ld barg=%ld b=%lx bkey=%ld reply=%ld",
       pkt->dp_Arg1, (ULONG)a, a->fl.fl_Key, pkt->dp_Arg2, (ULONG)b,
       b->fl.fl_Key, result);
-  fatso_reply_packet(pkt, result, 0);
+  ReplyPkt(pkt, result, 0);
 }
 
 void fatso_handle_copy_dir_fh(struct DosPacket *pkt) {
@@ -1136,17 +1083,17 @@ void fatso_handle_copy_dir_fh(struct DosPacket *pkt) {
   struct FatsoLock *lock;
 
   if (file == NULL) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
+    ReplyPkt(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
     return;
   }
 
   lock = dup_lock_for_path(file->path, SHARED_LOCK, FALSE);
   if (lock == NULL) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
     return;
   }
 
-  fatso_reply_packet(pkt, MKBADDR(lock), 0);
+  ReplyPkt(pkt, MKBADDR(lock), 0);
 }
 
 void fatso_handle_parent_fh(struct DosPacket *pkt) {
@@ -1155,22 +1102,22 @@ void fatso_handle_parent_fh(struct DosPacket *pkt) {
   struct FatsoLock *parent;
 
   if (file == NULL) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
+    ReplyPkt(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
     return;
   }
 
   if (!parent_path_for(file->path, path, sizeof(path))) {
-    fatso_reply_packet(pkt, 0, 0);
+    ReplyPkt(pkt, 0, 0);
     return;
   }
 
   parent = alloc_lock(path, SHARED_LOCK, TRUE);
   if (parent == NULL) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
     return;
   }
 
-  fatso_reply_packet(pkt, MKBADDR(parent), 0);
+  ReplyPkt(pkt, MKBADDR(parent), 0);
 }
 
 void fatso_handle_examine_object(struct DosPacket *pkt) {
@@ -1182,7 +1129,7 @@ void fatso_handle_examine_object(struct DosPacket *pkt) {
   FRESULT res;
 
   if (fl == NULL || fib == NULL) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_INVALID_LOCK);
+    ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_LOCK);
     return;
   }
 
@@ -1198,26 +1145,27 @@ void fatso_handle_examine_object(struct DosPacket *pkt) {
   } else {
     res = f_stat(fl->path, &fi);
     if (res != FR_OK) {
-      fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+      ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
       return;
     }
     fill_fib(fib, &fi, FALSE, fl->path);
   }
 
-  if (fl->dir_open) {
-    f_closedir(&fl->dir);
-    fl->dir_open = FALSE;
-  }
+  close_lock_dir(fl);
 
   if (fl->is_dir) {
-    res = f_opendir(&fl->dir, fl->path);
-    if (res == FR_OK) {
-      fl->dir_open = TRUE;
+    fl->dir = (DIR *)AllocVec(sizeof(*fl->dir), MEMF_PUBLIC | MEMF_CLEAR);
+    if (fl->dir != NULL) {
+      res = f_opendir(fl->dir, fl->path);
+      if (res != FR_OK) {
+        close_lock_dir(fl);
+      }
+      fatso_log("wb examine_object opendir path=%s fr=%ld", fl->path,
+                (LONG)res);
     }
-    fatso_log("wb examine_object opendir path=%s fr=%ld", fl->path, (LONG)res);
   }
 
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 }
 
 static ULONG exall_entry_field_size(LONG type) {
@@ -1302,11 +1250,11 @@ void fatso_handle_examine_all(struct DosPacket *pkt) {
   }
 
   if (fl == NULL || buffer == NULL || control == NULL || buffer_size <= 0) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_NUMBER);
+    ReplyPkt(pkt, DOSFALSE, ERROR_BAD_NUMBER);
     return;
   }
   if (!fl->is_dir) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_OBJECT_WRONG_TYPE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_WRONG_TYPE);
     return;
   }
   if (!ensure_mounted_or_reply(pkt)) {
@@ -1317,20 +1265,20 @@ void fatso_handle_examine_all(struct DosPacket *pkt) {
   if (field_size == 0) {
     control->eac_Entries = 0;
     fatso_log("wb exall unsupported type=%ld path=%s", type, fl->path);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_NUMBER);
+    ReplyPkt(pkt, DOSFALSE, ERROR_BAD_NUMBER);
     return;
   }
   if (control->eac_MatchString != NULL || control->eac_MatchFunc != NULL) {
     control->eac_Entries = 0;
     fatso_log("wb exall unsupported match path=%s type=%ld", fl->path, type);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_NOT_IMPLEMENTED);
+    ReplyPkt(pkt, DOSFALSE, ERROR_NOT_IMPLEMENTED);
     return;
   }
 
   res = f_opendir(&dir, fl->path);
   if (res != FR_OK) {
     control->eac_Entries = 0;
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
   }
 
@@ -1342,7 +1290,7 @@ void fatso_handle_examine_all(struct DosPacket *pkt) {
       control->eac_Entries = 0;
       fatso_log("wb exall end while skipping path=%s lastkey=%ld", fl->path,
                 control->eac_LastKey);
-      fatso_reply_packet(pkt, DOSFALSE, ERROR_NO_MORE_ENTRIES);
+      ReplyPkt(pkt, DOSFALSE, ERROR_NO_MORE_ENTRIES);
       return;
     }
     consumed++;
@@ -1365,7 +1313,7 @@ void fatso_handle_examine_all(struct DosPacket *pkt) {
     if (res != FR_OK) {
       f_closedir(&dir);
       control->eac_Entries = returned;
-      fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+      ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
       return;
     }
     if (fi.fname[0] == '\0') {
@@ -1410,11 +1358,11 @@ void fatso_handle_examine_all(struct DosPacket *pkt) {
             (LONG)more);
 
   if (returned == 0 && more) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
   } else if (more) {
-    fatso_reply_packet(pkt, DOSTRUE, 0);
+    ReplyPkt(pkt, DOSTRUE, 0);
   } else {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_NO_MORE_ENTRIES);
+    ReplyPkt(pkt, DOSFALSE, ERROR_NO_MORE_ENTRIES);
   }
 }
 
@@ -1427,8 +1375,8 @@ void fatso_handle_examine_next(struct DosPacket *pkt) {
   FRESULT res;
   char key_path[FATSO_MAX_PATH];
 
-  if (fl == NULL || fib == NULL || !fl->dir_open) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_INVALID_LOCK);
+  if (fl == NULL || fib == NULL || fl->dir == NULL) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_LOCK);
     return;
   }
 
@@ -1436,15 +1384,15 @@ void fatso_handle_examine_next(struct DosPacket *pkt) {
     return;
   }
 
-  res = f_readdir(&fl->dir, &fi);
+  res = f_readdir(fl->dir, &fi);
   if (res != FR_OK) {
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
   }
 
   if (fi.fname[0] == '\0') {
     fatso_log("wb examine_next end path=%s", fl->path);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_NO_MORE_ENTRIES);
+    ReplyPkt(pkt, DOSFALSE, ERROR_NO_MORE_ENTRIES);
     return;
   }
 
@@ -1453,7 +1401,7 @@ void fatso_handle_examine_next(struct DosPacket *pkt) {
   fatso_log("wb examine_next parent=%s name=%s key=%ld", fl->path,
             fi_display_name(&fi), lock_key_for_path(key_path));
   fill_fib(fib, &fi, FALSE, key_path);
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 }
 
 static void handle_find_file(struct DosPacket *pkt,
@@ -1475,21 +1423,21 @@ static void handle_find_file(struct DosPacket *pkt,
 
   if (fh == NULL ||
       !make_path(path, sizeof(path), (BPTR)pkt->dp_Arg2, (BPTR)pkt->dp_Arg3)) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
+    ReplyPkt(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
     return;
   }
 
   if (resolve_existing) {
     res = stat_with_display_fallback(path, sizeof(path), &fi);
     if (res != FR_OK && resolve_existing == 1) {
-      fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+      ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
       return;
     }
   }
 
   if (can_write && writable_path_has_conflict(path)) {
     fatso_log("wb open conflict path=%s mode=%ld", path, (LONG)mode);
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
     return;
   }
 
@@ -1497,7 +1445,7 @@ static void handle_find_file(struct DosPacket *pkt,
             (LONG)can_write);
   file = (struct FatsoFile *)AllocVec(sizeof(*file), MEMF_PUBLIC | MEMF_CLEAR);
   if (file == NULL) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
     return;
   }
 
@@ -1510,7 +1458,7 @@ static void handle_find_file(struct DosPacket *pkt,
     fatso_log("wb open failed path=%s fr=%ld err=%ld", file->path, (LONG)res,
               fatso_map_fresult(res));
     FreeVec(file);
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
   }
 
@@ -1526,7 +1474,7 @@ static void handle_find_file(struct DosPacket *pkt,
   fh->fh_Arg1 = MKBADDR(file);
   fh->fh_Arg2 = 0;
 
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 }
 
 void fatso_handle_findinput(struct DosPacket *pkt,
@@ -1553,7 +1501,7 @@ void fatso_handle_examine_fh(struct DosPacket *pkt) {
   FRESULT res;
 
   if (file == NULL || fib == NULL) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
+    ReplyPkt(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
     return;
   }
 
@@ -1563,12 +1511,12 @@ void fatso_handle_examine_fh(struct DosPacket *pkt) {
 
   res = f_stat(file->path, &fi);
   if (res != FR_OK) {
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
   }
 
   fill_fib(fib, &fi, FALSE, file->path);
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 }
 
 void fatso_handle_fh_from_lock(struct DosPacket *pkt,
@@ -1581,7 +1529,7 @@ void fatso_handle_fh_from_lock(struct DosPacket *pkt,
   FRESULT res;
 
   if (fh == NULL || lock == NULL || lock->is_dir) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_OBJECT_WRONG_TYPE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_WRONG_TYPE);
     return;
   }
 
@@ -1595,13 +1543,13 @@ void fatso_handle_fh_from_lock(struct DosPacket *pkt,
   }
 
   if (can_write && writable_path_has_conflict(lock->path)) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
     return;
   }
 
   file = (struct FatsoFile *)AllocVec(sizeof(*file), MEMF_PUBLIC | MEMF_CLEAR);
   if (file == NULL) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
     return;
   }
 
@@ -1611,7 +1559,7 @@ void fatso_handle_fh_from_lock(struct DosPacket *pkt,
   res = f_open(&file->file, file->path, mode);
   if (res != FR_OK) {
     FreeVec(file);
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
   }
 
@@ -1625,7 +1573,7 @@ void fatso_handle_fh_from_lock(struct DosPacket *pkt,
   fh->fh_Arg2 = 0;
 
   free_lock(lock);
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 }
 
 void fatso_handle_read(struct DosPacket *pkt) {
@@ -1636,7 +1584,7 @@ void fatso_handle_read(struct DosPacket *pkt) {
   FRESULT res;
 
   if (file == NULL || buffer == NULL) {
-    fatso_reply_packet(pkt, -1, ERROR_BAD_STREAM_NAME);
+    ReplyPkt(pkt, -1, ERROR_BAD_STREAM_NAME);
     return;
   }
 
@@ -1646,17 +1594,17 @@ void fatso_handle_read(struct DosPacket *pkt) {
 
   if (!fsize_fits_dos_long(f_tell(&file->file)) ||
       (FSIZE_t)requested > (FSIZE_t)FATSO_DOS_MAX_LONG - f_tell(&file->file)) {
-    fatso_reply_packet(pkt, -1, ERROR_OBJECT_TOO_LARGE);
+    ReplyPkt(pkt, -1, ERROR_OBJECT_TOO_LARGE);
     return;
   }
 
   res = f_read(&file->file, buffer, requested, &actual);
   if (res != FR_OK) {
-    fatso_reply_packet(pkt, -1, fatso_map_fresult(res));
+    ReplyPkt(pkt, -1, fatso_map_fresult(res));
     return;
   }
 
-  fatso_reply_packet(pkt, (LONG)actual, 0);
+  ReplyPkt(pkt, (LONG)actual, 0);
 }
 
 void fatso_handle_write(struct DosPacket *pkt) {
@@ -1667,7 +1615,7 @@ void fatso_handle_write(struct DosPacket *pkt) {
   FRESULT res;
 
   if (file == NULL || buffer == NULL || !file->can_write) {
-    fatso_reply_packet(pkt, -1, ERROR_BAD_STREAM_NAME);
+    ReplyPkt(pkt, -1, ERROR_BAD_STREAM_NAME);
     return;
   }
 
@@ -1681,7 +1629,7 @@ void fatso_handle_write(struct DosPacket *pkt) {
 
   if (f_tell(&file->file) > (FSIZE_t)FATSO_DOS_MAX_LONG ||
       (FSIZE_t)requested > (FSIZE_t)FATSO_DOS_MAX_LONG - f_tell(&file->file)) {
-    fatso_reply_packet(pkt, -1, ERROR_OBJECT_TOO_LARGE);
+    ReplyPkt(pkt, -1, ERROR_OBJECT_TOO_LARGE);
     return;
   }
 
@@ -1689,7 +1637,7 @@ void fatso_handle_write(struct DosPacket *pkt) {
   if (res != FR_OK) {
     fatso_log("wb write failed path=%s req=%ld fr=%ld err=%ld", file->path,
               (LONG)requested, (LONG)res, fatso_map_fresult(res));
-    fatso_reply_packet(pkt, -1, fatso_map_fresult(res));
+    ReplyPkt(pkt, -1, fatso_map_fresult(res));
     return;
   }
 
@@ -1701,7 +1649,7 @@ void fatso_handle_write(struct DosPacket *pkt) {
     notify_path_and_parent(file->path);
   }
 
-  fatso_reply_packet(pkt, (LONG)actual, 0);
+  ReplyPkt(pkt, (LONG)actual, 0);
 }
 
 static int file_offset_from_mode(struct FatsoFile *file, LONG pos, LONG mode,
@@ -1741,7 +1689,7 @@ void fatso_handle_seek(struct DosPacket *pkt) {
   FRESULT res;
 
   if (file == NULL) {
-    fatso_reply_packet(pkt, -1, ERROR_BAD_STREAM_NAME);
+    ReplyPkt(pkt, -1, ERROR_BAD_STREAM_NAME);
     return;
   }
 
@@ -1751,27 +1699,27 @@ void fatso_handle_seek(struct DosPacket *pkt) {
 
   old = f_tell(&file->file);
   if (old > (FSIZE_t)FATSO_DOS_MAX_LONG) {
-    fatso_reply_packet(pkt, -1, ERROR_OBJECT_TOO_LARGE);
+    ReplyPkt(pkt, -1, ERROR_OBJECT_TOO_LARGE);
     return;
   }
 
   if (!file_offset_from_mode(file, pos, mode, &target)) {
-    fatso_reply_packet(pkt, -1, ERROR_SEEK_ERROR);
+    ReplyPkt(pkt, -1, ERROR_SEEK_ERROR);
     return;
   }
 
   if (target > (FSIZE_t)FATSO_DOS_MAX_LONG) {
-    fatso_reply_packet(pkt, -1, ERROR_OBJECT_TOO_LARGE);
+    ReplyPkt(pkt, -1, ERROR_OBJECT_TOO_LARGE);
     return;
   }
 
   res = f_lseek(&file->file, target);
   if (res != FR_OK) {
-    fatso_reply_packet(pkt, -1, fatso_map_fresult(res));
+    ReplyPkt(pkt, -1, fatso_map_fresult(res));
     return;
   }
 
-  fatso_reply_packet(pkt, (LONG)old, 0);
+  ReplyPkt(pkt, (LONG)old, 0);
 }
 
 void fatso_handle_set_file_size(struct DosPacket *pkt) {
@@ -1784,7 +1732,7 @@ void fatso_handle_set_file_size(struct DosPacket *pkt) {
   FRESULT res;
 
   if (file == NULL || !file->can_write) {
-    fatso_reply_packet(pkt, -1, ERROR_BAD_STREAM_NAME);
+    ReplyPkt(pkt, -1, ERROR_BAD_STREAM_NAME);
     return;
   }
 
@@ -1793,12 +1741,12 @@ void fatso_handle_set_file_size(struct DosPacket *pkt) {
   }
 
   if (!file_offset_from_mode(file, pos, mode, &target)) {
-    fatso_reply_packet(pkt, -1, ERROR_SEEK_ERROR);
+    ReplyPkt(pkt, -1, ERROR_SEEK_ERROR);
     return;
   }
 
   if (target > (FSIZE_t)FATSO_DOS_MAX_LONG) {
-    fatso_reply_packet(pkt, -1, ERROR_OBJECT_TOO_LARGE);
+    ReplyPkt(pkt, -1, ERROR_OBJECT_TOO_LARGE);
     return;
   }
 
@@ -1813,7 +1761,7 @@ void fatso_handle_set_file_size(struct DosPacket *pkt) {
     res = f_sync(&file->file);
   }
   if (res != FR_OK) {
-    fatso_reply_packet(pkt, -1, fatso_map_fresult(res));
+    ReplyPkt(pkt, -1, fatso_map_fresult(res));
     return;
   }
 
@@ -1821,14 +1769,14 @@ void fatso_handle_set_file_size(struct DosPacket *pkt) {
     res = f_lseek(&file->file, old_pos);
   }
   if (res != FR_OK) {
-    fatso_reply_packet(pkt, -1, fatso_map_fresult(res));
+    ReplyPkt(pkt, -1, fatso_map_fresult(res));
     return;
   }
 
   g_fatso_volume.dirty = TRUE;
   touch_root_date();
   notify_path_and_parent(file->path);
-  fatso_reply_packet(pkt, (LONG)target, 0);
+  ReplyPkt(pkt, (LONG)target, 0);
 }
 
 int fatso_has_user_objects(void) {
@@ -1862,12 +1810,12 @@ void fatso_handle_create_dir(struct DosPacket *pkt) {
   }
 
   if (!make_path(path, sizeof(path), (BPTR)pkt->dp_Arg1, (BPTR)pkt->dp_Arg2)) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_LINE_TOO_LONG);
+    ReplyPkt(pkt, DOSFALSE, ERROR_LINE_TOO_LONG);
     return;
   }
 
   if (writable_path_has_conflict(path)) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
     return;
   }
 
@@ -1877,7 +1825,7 @@ void fatso_handle_create_dir(struct DosPacket *pkt) {
   if (res != FR_OK) {
     fatso_log("wb create_dir failed path=%s fr=%ld err=%ld", path, (LONG)res,
               fatso_map_fresult(res));
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
   }
 
@@ -1888,12 +1836,12 @@ void fatso_handle_create_dir(struct DosPacket *pkt) {
 
   fl = alloc_lock(path, SHARED_LOCK, TRUE);
   if (fl == NULL) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
     return;
   }
 
   fatso_log("wb create_dir ok path=%s lock=%lx", path, MKBADDR(fl));
-  fatso_reply_packet(pkt, MKBADDR(fl), 0);
+  ReplyPkt(pkt, MKBADDR(fl), 0);
 }
 
 void fatso_handle_delete_object(struct DosPacket *pkt) {
@@ -1911,12 +1859,12 @@ void fatso_handle_delete_object(struct DosPacket *pkt) {
 
   if (!make_existing_path(path, sizeof(path), (BPTR)pkt->dp_Arg1,
                           (BPTR)pkt->dp_Arg2, &fi, &res)) {
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
   }
 
   if (path_has_active_users(path)) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
     return;
   }
 
@@ -1926,7 +1874,7 @@ void fatso_handle_delete_object(struct DosPacket *pkt) {
   if (res != FR_OK) {
     fatso_log("wb delete failed path=%s fr=%ld err=%ld", path, (LONG)res,
               fatso_map_fresult(res));
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
   }
 
@@ -1935,7 +1883,7 @@ void fatso_handle_delete_object(struct DosPacket *pkt) {
   touch_root_date();
   notify_path_and_parent(path);
   fatso_log("wb delete ok path=%s", path);
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 }
 
 static struct DateStamp *date_ptr_from_arg(LONG arg) {
@@ -2001,7 +1949,7 @@ void fatso_handle_set_date(struct DosPacket *pkt) {
     direct_name = cstr_from_arg(pkt->dp_Arg3);
     if (ds != NULL && direct_name != NULL) {
       if (!make_path_from_cstr(path, sizeof(path), direct_name)) {
-        fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
+        ReplyPkt(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
         return;
       }
     } else if (ds != NULL &&
@@ -2017,7 +1965,7 @@ void fatso_handle_set_date(struct DosPacket *pkt) {
     if (ds != NULL) {
       if (!make_path(path, sizeof(path), (BPTR)pkt->dp_Arg1,
                      (BPTR)pkt->dp_Arg2)) {
-        fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
+        ReplyPkt(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
         return;
       }
     }
@@ -2029,17 +1977,17 @@ void fatso_handle_set_date(struct DosPacket *pkt) {
     ds = date_ptr_from_arg(pkt->dp_Arg2);
     direct_name = cstr_from_arg(pkt->dp_Arg1);
     if (ds == NULL) {
-      fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
+      ReplyPkt(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
       return;
     }
 
     if (direct_name != NULL) {
       if (!make_path_from_cstr(path, sizeof(path), direct_name)) {
-        fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
+        ReplyPkt(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
         return;
       }
     } else if (!make_path(path, sizeof(path), 0, (BPTR)pkt->dp_Arg1)) {
-      fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
+      ReplyPkt(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
       return;
     }
   }
@@ -2049,14 +1997,14 @@ void fatso_handle_set_date(struct DosPacket *pkt) {
 
   res = f_utime(path, &fi);
   if (res != FR_OK) {
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
   }
 
   g_fatso_volume.dirty = TRUE;
   touch_root_date();
   notify_path_and_parent(path);
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 }
 
 void fatso_handle_set_protect(struct DosPacket *pkt) {
@@ -2076,7 +2024,7 @@ void fatso_handle_set_protect(struct DosPacket *pkt) {
   if (!make_path_from_packet_name_args(path, sizeof(path), pkt->dp_Arg1,
                                        pkt->dp_Arg2, pkt->dp_Arg3, pkt->dp_Arg4,
                                        &protection)) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
+    ReplyPkt(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
     return;
   }
 
@@ -2086,14 +2034,14 @@ void fatso_handle_set_protect(struct DosPacket *pkt) {
 
   res = f_chmod(path, attr, AM_RDO);
   if (res != FR_OK) {
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
   }
 
   g_fatso_volume.dirty = TRUE;
   touch_root_date();
   notify_path_and_parent(path);
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 }
 
 void fatso_handle_rename_object(struct DosPacket *pkt) {
@@ -2112,18 +2060,18 @@ void fatso_handle_rename_object(struct DosPacket *pkt) {
 
   if (!make_existing_path(old_path, sizeof(old_path), (BPTR)pkt->dp_Arg1,
                           (BPTR)pkt->dp_Arg2, &fi, &res)) {
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
   }
 
   if (!make_path(new_path, sizeof(new_path), (BPTR)pkt->dp_Arg3,
                  (BPTR)pkt->dp_Arg4)) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_LINE_TOO_LONG);
+    ReplyPkt(pkt, DOSFALSE, ERROR_LINE_TOO_LONG);
     return;
   }
 
   if (path_has_active_users(old_path) || writable_path_has_conflict(new_path)) {
-    fatso_reply_packet(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
+    ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
     return;
   }
 
@@ -2133,7 +2081,7 @@ void fatso_handle_rename_object(struct DosPacket *pkt) {
   if (res != FR_OK) {
     fatso_log("wb rename failed old=%s new=%s fr=%ld err=%ld", old_path,
               new_path, (LONG)res, fatso_map_fresult(res));
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
   }
 
@@ -2144,7 +2092,7 @@ void fatso_handle_rename_object(struct DosPacket *pkt) {
     if (sync_err != 0) {
       fatso_log("wb rename sync failed old=%s new=%s err=%ld", old_path,
                 new_path, sync_err);
-      fatso_reply_packet(pkt, DOSFALSE, sync_err);
+      ReplyPkt(pkt, DOSFALSE, sync_err);
       return;
     }
   }
@@ -2155,7 +2103,7 @@ void fatso_handle_rename_object(struct DosPacket *pkt) {
   notify_path_and_parent(old_path);
   notify_path_and_parent(new_path);
   fatso_log("wb rename ok old=%s new=%s", old_path, new_path);
-  fatso_reply_packet(pkt, DOSTRUE, 0);
+  ReplyPkt(pkt, DOSTRUE, 0);
 }
 
 void fatso_close_all_objects(void) {
@@ -2163,8 +2111,6 @@ void fatso_close_all_objects(void) {
   struct FatsoFile *next_file;
   struct FatsoLock *lock;
   struct FatsoLock *next_lock;
-  struct FatsoKeyMap *map;
-  struct FatsoKeyMap *next_map;
 
   for (file = active_files; file != NULL; file = next_file) {
     next_file = file->next;
@@ -2180,20 +2126,11 @@ void fatso_close_all_objects(void) {
   for (lock = active_locks; lock != NULL; lock = next_lock) {
     next_lock = lock->next;
     unlink_volume_lock(lock);
-    if (lock->dir_open) {
-      f_closedir(&lock->dir);
-    }
+    close_lock_dir(lock);
     lock->magic = 0;
     FreeVec(lock);
   }
   active_locks = NULL;
-
-  for (map = key_maps; map != NULL; map = next_map) {
-    next_map = map->next;
-    FreeVec(map);
-  }
-  key_maps = NULL;
-  next_key = 1000;
 }
 
 void fatso_handle_end(struct DosPacket *pkt) {
@@ -2222,10 +2159,10 @@ void fatso_handle_end(struct DosPacket *pkt) {
   }
 
   if (sync_res != FR_OK) {
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(sync_res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(sync_res));
   } else if (close_res != FR_OK) {
-    fatso_reply_packet(pkt, DOSFALSE, fatso_map_fresult(close_res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(close_res));
   } else {
-    fatso_reply_packet(pkt, DOSTRUE, 0);
+    ReplyPkt(pkt, DOSTRUE, 0);
   }
 }
