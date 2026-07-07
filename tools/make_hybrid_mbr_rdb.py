@@ -161,7 +161,7 @@ def make_rdb(
     put_u32(buf, 4, summed_longs)
     put_u32(buf, 12, 7)  # HostID; conventional nonzero value
     put_u32(buf, 16, SECTOR)
-    put_u32(buf, 20, 0)
+    put_u32(buf, 20, 0x00000007)  # RDBFF_LAST | RDBFF_LASTLUN | RDBFF_LASTTID
     put_u32(buf, 24, NULL_BLOCK)  # BadBlockList
     put_u32(buf, 28, 1)  # PartitionList
     put_u32(buf, 32, FSHD_BLOCK)  # FileSysHeaderList
@@ -196,9 +196,13 @@ def make_rdb(
     return bytes(buf)
 
 
+def default_filesystem_path(root: Path) -> Path:
+    return root / "build" / "fatso"
+
+
 def make_fshd(first_lseg: int) -> bytes:
     buf = bytearray(SECTOR)
-    summed_longs = 64
+    summed_longs = SECTOR // 4
     put_u32(buf, 0, ID_FSHD)
     put_u32(buf, 4, summed_longs)
     put_u32(buf, 12, 7)  # HostID
@@ -207,19 +211,20 @@ def make_fshd(first_lseg: int) -> bytes:
     put_u32(buf, 32, DOS_TYPE)  # fhb_DosType
     put_u32(buf, 36, 0x00010000)  # fhb_Version 1.0
     put_u32(
-        buf, 40, 0x00000190
-    )  # StackSize + SegList + GlobalVec, matching common RDB practice
+        buf, 40, 0x000001B0
+    )  # StackSize + Priority + SegList + GlobalVec, matching the PFS3 FTSO test header
     put_u32(buf, 44, 0)  # fhb_Type
     put_u32(buf, 48, 0)  # fhb_Task
     put_u32(buf, 52, 0)  # fhb_Lock
     put_u32(buf, 56, 0)  # fhb_Handler
     put_u32(buf, 60, 16384)  # fhb_StackSize
-    put_u32(buf, 64, 0)  # fhb_Priority; not patched by 0x190
+    put_u32(buf, 64, 10)  # fhb_Priority
     put_u32(buf, 68, 0)  # fhb_Startup
     put_u32(buf, 72, first_lseg)  # fhb_SegListBlocks
     put_u32(buf, 76, 0xFFFFFFFF)  # fhb_GlobalVec
-    name = b"fatso embedded from build/fatso"
-    buf[172 : 172 + len(name)] = name
+    # Leave fhb_FileSysName empty for embedded RDB payloads.  Known-working
+    # PFS3AIO RDB headers do this; a non-empty name may make some importers try
+    # to treat the header as path-backed rather than purely LSEG-backed.
     set_checksum(buf, summed_longs)
     assert verify_checksum(buf, summed_longs)
     return bytes(buf)
@@ -229,19 +234,20 @@ def make_lseg_blocks(payload: bytes) -> dict[int, bytes]:
     blocks: dict[int, bytes] = {}
     padded = payload + bytes((-len(payload)) % 4)
     count = (len(padded) + LSEG_PAYLOAD - 1) // LSEG_PAYLOAD
+    full_len = count * LSEG_PAYLOAD
+    padded = padded.ljust(full_len, b"\0")
     for i in range(count):
         block_no = LSEG_START + i
         next_block = LSEG_START + i + 1 if i + 1 < count else NULL_BLOCK
         chunk = padded[i * LSEG_PAYLOAD : (i + 1) * LSEG_PAYLOAD]
-        valid_longs = 5 + len(chunk) // 4
         buf = bytearray(SECTOR)
         put_u32(buf, 0, ID_LSEG)
-        put_u32(buf, 4, valid_longs)
+        put_u32(buf, 4, SECTOR // 4)
         put_u32(buf, 12, 7)  # HostID
         put_u32(buf, 16, next_block)
         buf[20 : 20 + len(chunk)] = chunk
-        set_checksum(buf, valid_longs)
-        assert verify_checksum(buf, valid_longs)
+        set_checksum(buf, SECTOR // 4)
+        assert verify_checksum(buf, SECTOR // 4)
         blocks[block_no] = bytes(buf)
     return blocks
 
@@ -275,12 +281,17 @@ def main() -> None:
         default=None,
         help="handler binary to embed in RDB LSEG blocks",
     )
+    parser.add_argument(
+        "--pure-rdb",
+        action="store_true",
+        help="write a plain RDB block 0 instead of preserving the sector-0 MBR",
+    )
     args = parser.parse_args()
 
     root = args.root
     src = args.input or root / "misc" / "mbr_mixed.hdf"
     dst = args.output or root / "misc" / "hybrid_mbr_rdb.hdf"
-    fs_path = args.filesystem or root / "build" / "fatso"
+    fs_path = args.filesystem or default_filesystem_path(root)
 
     data = bytearray(src.read_bytes())
     expected_size = TOTAL_SECTORS * SECTOR
@@ -312,7 +323,8 @@ def main() -> None:
             )
         )
 
-    blocks = {0: make_rdb(data[:SECTOR], partition_blocks[-1])}
+    rdb_base = None if args.pure_rdb else data[:SECTOR]
+    blocks = {0: make_rdb(rdb_base, partition_blocks[-1])}
     for part in partitions:
         blocks[part.block] = make_part(part)
     blocks[FSHD_BLOCK] = make_fshd(LSEG_START)
@@ -325,7 +337,7 @@ def main() -> None:
     dst.write_bytes(data)
     print(f"wrote {dst} from {src}")
     print("wrote RDB blocks:")
-    print("  block 0: MBR + RDSK")
+    print("  block 0: RDSK" + ("" if args.pure_rdb else " + MBR"))
     for part in partitions:
         print(
             f"  block {part.block}: PART {part.name} "
@@ -338,9 +350,14 @@ def main() -> None:
     print(
         f"  blocks {LSEG_START}..{LSEG_START + len(lseg_blocks) - 1}: LSEG chain from {fs_path} ({len(fs_payload)} bytes)"
     )
-    print(
-        "MBR partition table/signature and FAT/exFAT payload partitions were left unchanged."
-    )
+    if args.pure_rdb:
+        print(
+            "FAT/exFAT payload partitions were left unchanged; sector-0 MBR was replaced by plain RDSK."
+        )
+    else:
+        print(
+            "MBR partition table/signature and FAT/exFAT payload partitions were left unchanged."
+        )
 
 
 if __name__ == "__main__":

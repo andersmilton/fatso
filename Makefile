@@ -4,6 +4,7 @@
 # Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
 
 VC ?= /opt/vbcc/bin/vc
+VLINK ?= /opt/vbcc/bin/vlink
 TARGET ?= +aos68k
 CFLAGS ?= -c99 -warnings-as-errors -O1 -Ibuild -I/opt/vbcc/NDK/NDK3.2/include_h
 VBCCLIB ?= /opt/vbcc/targets/m68k-amigaos/lib
@@ -32,10 +33,11 @@ PROBE_OBJS = \
 	build/probe_rdbscan.o \
 	build/probe_dntrace.o \
 	build/probe_fsrestrace.o \
+	build/probe_voltrace.o \
 	build/probe_dostest.o \
 	build/probe_wbtrace.o
 
-all: build/fatso build/fatso-probe build/fatso-format build/fatso-mount
+all: build/fatso build/fatso-probe build/fatso-format build/fatso-mount build/fatso-disco
 
 build:
 	mkdir -p build
@@ -76,8 +78,12 @@ build/ff.o: fatfs/ff.c fatfs/ff.h fatfs/ffconf.h | build
 build/ffunicode.o: fatfs/ffunicode.c fatfs/ff.h fatfs/ffconf.h | build
 	$(VC) $(TARGET) $(CFLAGS) -c fatfs/ffunicode.c -o $@
 
+# Keep the distributed handler RDB-import friendly too: one stripped hunk with
+# no optional HUNK_SYMBOL records.  Normal LoadSeg() accepts this shape, and the
+# stricter expansion/RDB importer requires it for embedded LSEG payloads.
 build/fatso: $(OBJS)
-	$(VC) $(TARGET) $(CFLAGS) -nostdlib $(VBCCLIB)/minstart.o $(OBJS) -L$(VBCCLIB) -L$(NDKLIB) -lvc -o $@
+	$(VLINK) -bamigahunk -s -Bstatic -Cvbcc -nostdlib -mall $(VBCCLIB)/minstart.o $(OBJS) -L$(VBCCLIB) -L$(NDKLIB) -lvc -o $@
+
 
 build/probe_dispatch.o: src/probe_dispatch.c build/version.h | build
 	$(VC) $(TARGET) $(CFLAGS) -c src/probe_dispatch.c -o $@
@@ -100,6 +106,9 @@ build/probe_dntrace.o: src/dntrace.c | build
 build/probe_fsrestrace.o: src/fsrestrace.c | build
 	$(VC) $(TARGET) $(CFLAGS) -Dmain=fatso_probe_fsrestrace_main -c src/fsrestrace.c -o $@
 
+build/probe_voltrace.o: src/voltrace.c | build
+	$(VC) $(TARGET) $(CFLAGS) -Dmain=fatso_probe_voltrace_main -c src/voltrace.c -o $@
+
 build/probe_dostest.o: src/dostest.c | build
 	$(VC) $(TARGET) $(CFLAGS) -Dmain=fatso_probe_dostest_main -c src/dostest.c -o $@
 
@@ -121,11 +130,14 @@ build/fatso-patchdn: src/patchdn.c | build
 build/fatso-mount: src/mount.c src/fatso.h src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c build/version.h | build
 	$(VC) $(TARGET) $(CFLAGS) src/mount.c src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c -o $@
 
+build/fatso-disco: src/disco.c src/fatso.h src/amiga_diskio.c src/debuglog.c build/version.h | build
+	$(VC) $(TARGET) $(CFLAGS) src/disco.c src/amiga_diskio.c src/debuglog.c -o $@
+
 release: clean all
 	rm -rf $(DIST_DIR) $(DIST_LHA)
 	mkdir -p $(DIST_DIR)/C $(DIST_DIR)/L $(DIST_DIR)/DOSDrivers/MBR $(DIST_DIR)/DOSDrivers/Examples
 	cp build/fatso $(DIST_DIR)/L/fatso
-	cp build/fatso-format build/fatso-probe build/fatso-mount $(DIST_DIR)/C/
+	cp build/fatso-format build/fatso-probe build/fatso-mount build/fatso-disco $(DIST_DIR)/C/
 	cp fatso-mount.info $(DIST_DIR)/C/fatso-mount.info
 	cp VERSION LICENSE THIRD_PARTY_NOTICES fatso.guide fatso.guide.info $(DIST_DIR)/
 	cp misc/DOSDrivers/FAT12 misc/DOSDrivers/FAT16 misc/DOSDrivers/FAT32 misc/DOSDrivers/EXFAT $(DIST_DIR)/DOSDrivers/
@@ -152,12 +164,12 @@ diag: clean build/fatso build/fatso-probe
 # Safe debug/tool rebuild.  Do not enable DOS-file logging in the handler here:
 # logging to SYS:fatso.log from inside packet handling can reenter DOS and make
 # Workbench rename/delete paths crash.
-debug: clean build/fatso build/fatso-probe build/fatso-format build/fatso-mount
+debug: clean build/fatso build/fatso-probe build/fatso-format build/fatso-mount build/fatso-disco
 
 # Explicitly unsafe diagnostic build.  Use only for narrow CLI/emulator tests,
 # not for Workbench interaction.
 unsafe-log: CFLAGS += -DFATSO_UNSAFE_DOS_LOG
-unsafe-log: clean build/fatso build/fatso-probe build/fatso-format build/fatso-mount
+unsafe-log: clean build/fatso build/fatso-probe build/fatso-format build/fatso-mount build/fatso-disco
 
 clean:
 	rm -rf build

@@ -355,23 +355,58 @@ This copies `misc/mbr_mixed.hdf` to `misc/hybrid_mbr_rdb.hdf`, keeps the sector-
 | 3+ | `LSEG` | LoadSeg chain containing `build/fatso` |
 | after `LSEG` | `PART` | remaining RDB partitions: `MBR16`, `MBR32`, `MBREXF` |
 
-The generated RDB uses valid big-endian RDB checksums, embeds the current `build/fatso` binary as an RDB `LSEG` chain, and leaves all FAT/exFAT payload blocks untouched. Run `make build/fatso` before regenerating if you want a fresh handler embedded. When started from an RDB-loaded DeviceNode with a nonzero `dn_SegList`, `fatso` also self-registers that seglist in `FileSystem.resource`, mirroring the PFS3AIO pattern so later matching RDB partitions can reuse the loaded filesystem. Test it with both scanners:
+The generated RDB uses valid big-endian RDB checksums, embeds the current `build/fatso` handler binary as an RDB `LSEG` chain, and leaves all FAT/exFAT payload blocks untouched. Build the canonical handler first:
+
+```sh
+make build/fatso
+python3 tools/make_hybrid_mbr_rdb.py
+```
+
+To isolate hybrid-sector behavior from ordinary RDB behavior, generate a plain RDB control image without preserving the sector-0 MBR table/signature:
+
+```sh
+python3 tools/make_hybrid_mbr_rdb.py --pure-rdb --output misc/rdb_only.hdf
+```
+
+`tools/make_hybrid_mbr_rdb.py` embeds `build/fatso` by default. The normal distributed handler is deliberately linked as a single stripped Amiga hunk so the same file can be installed as `L:fatso` or embedded in an RDB `LSEG` chain. This matters because some AmigaOS/expansion.library RDB filesystem import paths reject or mishandle multi-hunk images, and may be less tolerant of optional hunk records such as `HUNK_SYMBOL`, even though `LoadSeg()` can load them normally. The generated `LSEG` chain uses full 512-byte, 128-long checksummed blocks with zero padding at the end of the executable, matching conservative RDB filesystem payload practice. The embedded `FSHD` leaves `fhb_FileSysName` empty, like the known-working PFS3AIO header, so the import path should treat it as a purely LSEG-backed filesystem. When started from an RDB-loaded DeviceNode with a nonzero `dn_SegList`, `fatso` also self-registers that seglist in `FileSystem.resource`, mirroring the PFS3AIO pattern so later matching RDB partitions can reuse the loaded filesystem. Test it with both scanners:
 
 ```text
 fatso-probe mbrscan uaehf.device <unit> 311296
 fatso-probe rdbscan uaehf.device <unit> 311296
 ```
 
-Caveat: the embedded filesystem header and RDB partitions use private `DosType = 0x4654534f` (`FTSO`) so AmigaOS should select the embedded `fatso` `FSHD` instead of an existing CrossDOS/FileSystem.resource entry for `ID_MSDOS_DISK`. The `FSHD` currently uses a PFS3-style `PatchFlags = 0x190` (`StackSize`, `SegList`, and `GlobalVec`) and the RDB `DosEnvec` table size is kept to 16. Once running, the handler still reports `ID_MSDOS_DISK` for Workbench/CrossDOS-compatible disk identity. This layout is intended for disposable emulator images first; validate automount behavior carefully before using it on real media.
+Caveat: the embedded filesystem header and RDB partitions use private `DosType = 0x4654534f` (`FTSO`) so AmigaOS should select the embedded `fatso` `FSHD` instead of an existing CrossDOS/FileSystem.resource entry for `ID_MSDOS_DISK`. The `RDSK` flags are set to the PFS3-style `RDBFF_LAST | RDBFF_LASTLUN | RDBFF_LASTTID` value, the `FSHD` uses a full 128-long checksum and `PatchFlags = 0x1b0` (`StackSize`, `Priority`, `SegList`, and `GlobalVec`), and the RDB `DosEnvec` table size is kept to 16. Once running, the handler still reports `ID_MSDOS_DISK` for Workbench/CrossDOS-compatible disk identity. This layout is intended for disposable emulator images first; validate automount behavior carefully before using it on real media.
 
-On the tested FS-UAE/AmigaOS setup, RDB `PART` blocks are discovered and DeviceNodes are created, but the embedded `FTSO` `FSHD` is not imported/applied automatically. Until that is understood, use the helper after booting the hybrid image:
+If the generated hybrid image still creates RDB `PART` DeviceNodes without importing the embedded `FTSO` filesystem, repeat the same boot test with `misc/rdb_only.hdf`. If the pure-RDB image imports `FTSO` but the hybrid one does not, the blocker is the sector-0 MBR/RDB coexistence rather than the handler or FSHD payload. Capture the boot state before running any helper:
 
 ```text
-fatso-mount
+fatso-probe fsrestrace
+fatso-probe dntrace MBR32:
 List MBR32:
 ```
 
-`fatso-mount` defaults to `L:fatso`, `DosType=0x4654534f`, and `ALL`. It registers the handler in `FileSystem.resource` and patches matching existing RDB-created DeviceNodes in one command. Its `scan` subcommand is the practical boot-time automount path for MBR media until native embedded RDB `FSHD` import is understood.
+Expected successful native RDB automount evidence is an `FTSO` entry in `FileSystem.resource` at boot and RDB-created DeviceNodes with the patched handler fields (`dn_StackSize`, `dn_SegList`, and `dn_GlobalVec`) before running `fatso-mount`. `fatso-mount` remains the manual workaround: it defaults to `L:fatso`, `DosType=0x4654534f`, and `ALL`, registers the handler in `FileSystem.resource`, and patches matching existing RDB-created DeviceNodes in one command.
+
+### Converting an existing RDB disk to hybrid MBR/RDB
+
+`fatso-disco` is a small Amiga-side disk converter. It inspects an existing RDB partition chain and, when safe, adds a PC-style MBR primary partition table plus the `0x55aa` boot signature to block 0. This can make an RDB-partitioned FAT/exFAT disk visible to PC-side tools without moving any partition payload data.
+
+```text
+fatso-disco <device> <unit> <sectors> [flags] [plan]
+fatso-disco <device> <unit> <sectors> [flags] write YES
+```
+
+The default mode is a dry-run plan. The write mode requires the final `YES` argument because it modifies block 0.
+
+The first implementation is deliberately conservative:
+
+- It only writes when the `RDSK` block is block 0.
+- It refuses layouts whose `RDSK` checksum area overlaps the MBR partition table at bytes `446..511`.
+- It refuses to overwrite existing non-matching MBR bytes.
+- It supports at most four RDB partitions, because a plain PC MBR has only four primary slots.
+- It infers each MBR type from the partition boot sector and currently accepts only FAT12 (`0x01`), FAT16 (`0x06`), FAT32 LBA (`0x0c`), and exFAT/NTFS-style (`0x07`).
+
+On a normal RDB disk, block 0 often has unused/reserved space after the checksummed RDB header. If `rdb_SummedLongs` is the common 64-long value, the checksum covers only bytes `0..255`, so the MBR table/signature area can coexist without changing the RDB checksum. `fatso-disco` checks this before writing.
 
 ## Formatting test media
 
@@ -416,7 +451,7 @@ Layout options:
 - `raw`: raw/superfloppy layout, with no MBR/RDB metadata.
 - `hybrid`: create one MBR/RDB partition starting at LBA 2048, then format inside it. For auto FAT modes, `fatso-format` refreshes the MBR partition type and RDB partition name after formatting once it knows whether FatFs created FAT12, FAT16, or FAT32.
 
-For hybrid formatting, the MBR partition type is `0x01` for FAT12, `0x06` for FAT16, `0x0c` for FAT32, and `0x07` for exFAT. The RDB side currently writes a minimal `RDSK` plus one `PART` with `DosType=0x4654534f` (`FTSO`) and no embedded `FSHD`; run `fatso-mount` after boot so AmigaOS can mount the RDB-created device. After formatting, the tool mounts the new filesystem through FatFs, sets the label, syncs, remounts, refreshes hybrid metadata if needed, and prints the detected filesystem type.
+For hybrid formatting, the MBR partition type is `0x01` for FAT12, `0x06` for FAT16, `0x0c` for FAT32, and `0x07` for exFAT. The RDB side writes an `RDSK`, one `PART` with `DosType=0x4654534f` (`FTSO`), and an embedded `FSHD`/`LSEG` chain containing `L:fatso`. This makes the disk self-contained for RDB boot-time import and automounting; it should not require `fatso-mount` after reboot. Because the handler is embedded from `L:fatso`, hybrid formatting fails if that file is missing or unreadable, and users should make sure `L:fatso` is the current canonical `fatso` binary before formatting. After formatting, the tool mounts the new filesystem through FatFs, sets the label, syncs, remounts, refreshes hybrid metadata if needed, and prints the detected filesystem type.
 
 Validated formatter results on the checked-in test image sizes:
 
@@ -433,7 +468,7 @@ Freshly formatted FAT12/FAT16/FAT32/exFAT images have passed `fatso-probe fatfs`
 
 ### AmigaDOS `Format` / handler-side `ACTION_FORMAT`
 
-The handler also implements experimental `ACTION_FORMAT`, so AmigaDOS formatting tools can call `Format()` on a mounted fatso device. If the mounted handler covers a raw whole disk (`LowCyl=0`) and the selected/preserved format is FAT32 or exFAT, handler-side formatting also promotes the media to a single hybrid MBR/RDB partition before formatting. Existing partition mounts remain partition-local. The filesystem type selection is intentionally not based on the public device name (`FAT0:`, `PC0:`, etc.):
+The handler also implements experimental `ACTION_FORMAT`, so AmigaDOS formatting tools can call `Format()` on a mounted fatso device. If the mounted handler covers a raw whole disk (`LowCyl=0`) and the selected/preserved format is FAT32 or exFAT, handler-side formatting also promotes the media to a single hybrid MBR/RDB partition before formatting. Existing partition mounts remain partition-local. Unlike standalone `fatso-format`, this handler-side path does not currently embed `L:fatso` into an RDB `FSHD`/`LSEG` chain, because doing DOS file I/O from inside the live handler is riskier. Use standalone `fatso-format ... hybrid YES` when you need a fully self-contained automounting disk. The filesystem type selection is intentionally not based on the public device name (`FAT0:`, `PC0:`, etc.):
 
 - If the target already contains a readable exFAT filesystem, handler-side format preserves exFAT.
 - FAT targets use FatFs automatic FAT12/FAT16/FAT32 selection from geometry, so FAT32 is selected when the media is too large for FAT16.

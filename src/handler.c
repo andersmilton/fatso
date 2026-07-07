@@ -334,6 +334,7 @@ static LONG set_volume_node_bstr_name(struct DosList *node, const char *name,
   bstr = (UBYTE *)BADDR(node->dol_Name);
   bstr[0] = (UBYTE)len;
   memcpy(&bstr[1], name, len);
+  bstr[len + 1] = '\0';
   return 0;
 }
 
@@ -789,13 +790,13 @@ static ULONG get_be32(const BYTE *buf, ULONG offset) {
 
 static void set_rdb_checksum(BYTE *buf, ULONG summed_longs) {
   ULONG i;
-  LONG sum = 0;
+  ULONG sum = 0;
 
   put_be32(buf, 8, 0);
   for (i = 0; i < summed_longs; i++) {
-    sum += (LONG)get_be32(buf, i * 4);
+    sum += get_be32(buf, i * 4);
   }
-  put_be32(buf, 8, (ULONG)(-sum));
+  put_be32(buf, 8, 0UL - sum);
 }
 
 static void put_bstr(BYTE *dst, ULONG size, const char *name) {
@@ -1101,8 +1102,8 @@ static void handle_format(struct DosPacket *pkt) {
   opt.n_root = 512;
   opt.au_size = 0;
   memset(format_work, 0, sizeof(format_work));
-
   fres = f_mkfs(FATSO_FATFS_DRIVE, &opt, format_work, sizeof(format_work));
+
   if (fres != FR_OK) {
     ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(fres));
     return;
@@ -1335,15 +1336,9 @@ static BOOL looks_like_startup(struct FileSysStartupMsg *startup) {
   return TRUE;
 }
 
-static struct DeviceNode *device_node_from_arg(LONG arg) {
-  struct DeviceNode *dn;
+static struct DeviceNode *device_node_from_ptr(struct DeviceNode *dn) {
   struct FileSysStartupMsg *startup;
 
-  if (!is_valid_bptr(arg)) {
-    return NULL;
-  }
-
-  dn = (struct DeviceNode *)BADDR(arg);
   if (dn == NULL || TypeOfMem(dn) == 0 || !is_valid_bptr(dn->dn_Startup)) {
     return NULL;
   }
@@ -1356,15 +1351,36 @@ static struct DeviceNode *device_node_from_arg(LONG arg) {
   return dn;
 }
 
+static struct DeviceNode *device_node_from_arg(LONG arg) {
+  struct DeviceNode *dn;
+
+  if (is_valid_bptr(arg)) {
+    dn = device_node_from_ptr((struct DeviceNode *)BADDR(arg));
+    if (dn != NULL) {
+      return dn;
+    }
+  }
+
+  dn = device_node_from_ptr((struct DeviceNode *)arg);
+  if (dn != NULL) {
+    return dn;
+  }
+
+  return NULL;
+}
+
 static struct FileSysStartupMsg *startup_from_arg(LONG arg) {
   struct FileSysStartupMsg *startup;
   struct DeviceNode *dn;
 
-  if (!is_valid_bptr(arg)) {
-    return NULL;
+  if (is_valid_bptr(arg)) {
+    startup = (struct FileSysStartupMsg *)BADDR(arg);
+    if (looks_like_startup(startup)) {
+      return startup;
+    }
   }
 
-  startup = (struct FileSysStartupMsg *)BADDR(arg);
+  startup = (struct FileSysStartupMsg *)arg;
   if (looks_like_startup(startup)) {
     return startup;
   }
@@ -1378,6 +1394,95 @@ static struct FileSysStartupMsg *startup_from_arg(LONG arg) {
   }
 
   return NULL;
+}
+
+static BOOL same_bstr_text(BSTR a, BSTR b) {
+  UBYTE *ap;
+  UBYTE *bp;
+  UBYTE alen;
+  UBYTE blen;
+
+  if (!is_valid_bptr(a) || !is_valid_bptr(b)) {
+    return FALSE;
+  }
+
+  ap = (UBYTE *)BADDR(a);
+  bp = (UBYTE *)BADDR(b);
+  if (ap == NULL || bp == NULL || TypeOfMem(ap) == 0 || TypeOfMem(bp) == 0) {
+    return FALSE;
+  }
+
+  alen = ap[0];
+  blen = bp[0];
+  return alen == blen && memcmp(ap + 1, bp + 1, alen) == 0;
+}
+
+static BOOL same_startup_envec(BPTR a, BPTR b) {
+  struct DosEnvec *ade;
+  struct DosEnvec *bde;
+
+  if (!is_valid_bptr(a) || !is_valid_bptr(b)) {
+    return FALSE;
+  }
+
+  ade = (struct DosEnvec *)BADDR(a);
+  bde = (struct DosEnvec *)BADDR(b);
+  if (ade == NULL || bde == NULL || TypeOfMem(ade) == 0 ||
+      TypeOfMem(bde) == 0) {
+    return FALSE;
+  }
+
+  return ade->de_TableSize == bde->de_TableSize &&
+         ade->de_SizeBlock == bde->de_SizeBlock &&
+         ade->de_SectorPerBlock == bde->de_SectorPerBlock &&
+         ade->de_Surfaces == bde->de_Surfaces &&
+         ade->de_BlocksPerTrack == bde->de_BlocksPerTrack &&
+         ade->de_LowCyl == bde->de_LowCyl &&
+         ade->de_HighCyl == bde->de_HighCyl &&
+         ade->de_DosType == bde->de_DosType;
+}
+
+static BOOL same_startup_message(struct FileSysStartupMsg *a,
+                                 struct FileSysStartupMsg *b) {
+  if (!looks_like_startup(a) || !looks_like_startup(b)) {
+    return FALSE;
+  }
+
+  return a == b ||
+         (a->fssm_Unit == b->fssm_Unit && a->fssm_Flags == b->fssm_Flags &&
+          same_bstr_text(a->fssm_Device, b->fssm_Device) &&
+          same_startup_envec(a->fssm_Environ, b->fssm_Environ));
+}
+
+static struct DeviceNode *
+device_node_from_startup(struct FileSysStartupMsg *startup) {
+  struct DosList *dl;
+  struct DeviceNode *found = NULL;
+
+  if (!looks_like_startup(startup)) {
+    return NULL;
+  }
+
+  dl = LockDosList(LDF_DEVICES | LDF_READ);
+  if (dl == NULL) {
+    return NULL;
+  }
+
+  for (dl = NextDosEntry(dl, LDF_DEVICES); dl != NULL;
+       dl = NextDosEntry(dl, LDF_DEVICES)) {
+    struct DeviceNode *dn = (struct DeviceNode *)dl;
+    if (dn->dn_Startup != 0) {
+      struct FileSysStartupMsg *dn_startup =
+          (struct FileSysStartupMsg *)BADDR(dn->dn_Startup);
+      if (same_startup_message(dn_startup, startup)) {
+        found = dn;
+        break;
+      }
+    }
+  }
+
+  UnLockDosList(LDF_DEVICES | LDF_READ);
+  return found;
 }
 
 static void handle_startup(struct DosPacket *pkt) {
@@ -1405,6 +1510,13 @@ static void handle_startup(struct DosPacket *pkt) {
     return;
   }
 
+  {
+    struct DeviceNode *real_device_node = device_node_from_startup(startup);
+    if (real_device_node != NULL) {
+      g_fatso_volume.device_node = real_device_node;
+    }
+  }
+
   err = fatso_mount(startup);
   if (err == 0 && g_fatso_volume.device_node != NULL) {
     g_fatso_volume.device_node->dn_Task = g_fatso_volume.handler_port;
@@ -1415,8 +1527,10 @@ static void handle_startup(struct DosPacket *pkt) {
     LONG mount_err = fatso_ensure_mounted();
     if (mount_err == 0) {
       try_pending_volume_register();
+      ReplyPkt(pkt, DOSTRUE, 0);
+    } else {
+      ReplyPkt(pkt, DOSFALSE, mount_err);
     }
-    ReplyPkt(pkt, DOSTRUE, 0);
   } else {
     ReplyPkt(pkt, DOSFALSE, err);
   }
@@ -1724,6 +1838,11 @@ int main(void) {
     return RETURN_FAIL;
   }
 
+  if (fatso_install_task_volume() == NULL) {
+    CloseLibrary((struct Library *)DOSBase);
+    return RETURN_FAIL;
+  }
+
   proc = (struct Process *)FindTask(NULL);
   port = &proc->pr_MsgPort;
   g_fatso_volume.handler_port = port;
@@ -1745,6 +1864,7 @@ int main(void) {
     }
   }
 
+  fatso_remove_task_volume();
   CloseLibrary((struct Library *)DOSBase);
   return RETURN_OK;
 }

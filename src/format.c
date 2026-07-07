@@ -27,6 +27,12 @@ const char fatso_format_version_string[] =
 #define RDB_NULL_BLOCK 0xffffffffUL
 #define RDB_ID_RDSK 0x5244534bUL
 #define RDB_ID_PART 0x50415254UL
+#define RDB_ID_FSHD 0x46534844UL
+#define RDB_ID_LSEG 0x4c534547UL
+#define RDB_FSHD_BLOCK 2UL
+#define RDB_LSEG_START 3UL
+#define RDB_LSEG_PAYLOAD (123UL * 4UL)
+#define FATSO_HANDLER_PATH "L:fatso"
 #define MBR_TYPE_FAT12 0x01
 #define MBR_TYPE_FAT16 0x06
 #define MBR_TYPE_FAT32_LBA 0x0c
@@ -109,13 +115,13 @@ static ULONG get_be32(const BYTE *buf, ULONG offset) {
 
 static void set_rdb_checksum(BYTE *buf, ULONG summed_longs) {
   ULONG i;
-  LONG sum = 0;
+  ULONG sum = 0;
 
   put_be32(buf, 8, 0);
   for (i = 0; i < summed_longs; i++) {
-    sum += (LONG)get_be32(buf, i * 4);
+    sum += get_be32(buf, i * 4);
   }
-  put_be32(buf, 8, (ULONG)(-sum));
+  put_be32(buf, 8, 0UL - sum);
 }
 
 static void put_bstr(BYTE *dst, ULONG size, const char *name) {
@@ -264,16 +270,102 @@ static LONG setup_volume(const char *device, ULONG unit, ULONG flags,
   return setup_volume_range(device, unit, flags, 0, sectors);
 }
 
-static void build_rdb_block(BYTE *buf, ULONG total_sectors) {
+static LONG read_file_to_mem(const char *path, UBYTE **out_data,
+                             ULONG *out_size) {
+  BPTR fh;
+  UBYTE *data = NULL;
+  ULONG size = 0;
+  ULONG capacity = 0;
+  LONG got;
+
+  *out_data = NULL;
+  *out_size = 0;
+
+  fh = Open((CONST_STRPTR)path, MODE_OLDFILE);
+  if (fh == 0) {
+    return IoErr() != 0 ? IoErr() : ERROR_OBJECT_NOT_FOUND;
+  }
+
+  for (;;) {
+    if (size == capacity) {
+      ULONG new_capacity = capacity == 0 ? 65536UL : capacity * 2UL;
+      UBYTE *new_data;
+
+      if (new_capacity < capacity || new_capacity > 1024UL * 1024UL) {
+        if (data != NULL) {
+          FreeMem(data, capacity);
+        }
+        Close(fh);
+        return ERROR_NO_FREE_STORE;
+      }
+
+      new_data = AllocMem(new_capacity, MEMF_PUBLIC);
+      if (new_data == NULL) {
+        if (data != NULL) {
+          FreeMem(data, capacity);
+        }
+        Close(fh);
+        return ERROR_NO_FREE_STORE;
+      }
+
+      if (data != NULL) {
+        memcpy(new_data, data, size);
+        FreeMem(data, capacity);
+      }
+      data = new_data;
+      capacity = new_capacity;
+    }
+
+    got = Read(fh, data + size, capacity - size);
+    if (got < 0) {
+      LONG err = IoErr() != 0 ? IoErr() : ERROR_READ_PROTECTED;
+      FreeMem(data, capacity);
+      Close(fh);
+      return err;
+    }
+    if (got == 0) {
+      break;
+    }
+    size += (ULONG)got;
+  }
+
+  Close(fh);
+
+  if (size == 0) {
+    if (data != NULL) {
+      FreeMem(data, capacity);
+    }
+    return ERROR_OBJECT_WRONG_TYPE;
+  }
+
+  if (capacity != size) {
+    UBYTE *exact_data = AllocMem(size, MEMF_PUBLIC);
+    if (exact_data == NULL) {
+      FreeMem(data, capacity);
+      return ERROR_NO_FREE_STORE;
+    }
+    memcpy(exact_data, data, size);
+    FreeMem(data, capacity);
+    data = exact_data;
+  }
+
+  *out_data = data;
+  *out_size = size;
+  return 0;
+}
+
+static void build_rdb_block(BYTE *buf, ULONG total_sectors,
+                            ULONG high_rdsk_block) {
   memset(buf, 0, 512);
   put_be32(buf, 0, RDB_ID_RDSK);
   put_be32(buf, 4, 64);
   put_be32(buf, 12, 7);
   put_be32(buf, 16, 512);
-  put_be32(buf, 20, 0);
+  put_be32(buf, 20,
+           0x00000007); /* RDBFF_LAST | RDBFF_LASTLUN | RDBFF_LASTTID */
   put_be32(buf, 24, RDB_NULL_BLOCK);
   put_be32(buf, 28, 1);
-  put_be32(buf, 32, RDB_NULL_BLOCK);
+  put_be32(buf, 32, RDB_FSHD_BLOCK);
   put_be32(buf, 36, RDB_NULL_BLOCK);
   put_be32(buf, 40, RDB_NULL_BLOCK);
   put_be32(buf, 44, RDB_NULL_BLOCK);
@@ -292,7 +384,7 @@ static void build_rdb_block(BYTE *buf, ULONG total_sectors) {
   put_be32(buf, 140, total_sectors - 1);
   put_be32(buf, 144, 1);
   put_be32(buf, 148, 0);
-  put_be32(buf, 152, 1);
+  put_be32(buf, 152, high_rdsk_block);
   memcpy(buf + 160, "FATSO   ", 8);
   memcpy(buf + 168, "HYBRID-FORMAT   ", 16);
   memcpy(buf + 184, "0001", 4);
@@ -300,6 +392,41 @@ static void build_rdb_block(BYTE *buf, ULONG total_sectors) {
   memcpy(buf + 196, "FORMAT          ", 16);
   memcpy(buf + 212, "0001", 4);
   set_rdb_checksum(buf, 64);
+}
+
+static void build_fshd_block(BYTE *buf) {
+  memset(buf, 0, 512);
+  put_be32(buf, 0, RDB_ID_FSHD);
+  put_be32(buf, 4, 128);
+  put_be32(buf, 12, 7);
+  put_be32(buf, 16, RDB_NULL_BLOCK);
+  put_be32(buf, 20, 0);
+  put_be32(buf, 32, FATSO_RDB_DOSTYPE);
+  put_be32(buf, 36, FATSO_FS_VERSION);
+  put_be32(buf, 40, FATSO_FS_PATCHFLAGS);
+  put_be32(buf, 44, 0);
+  put_be32(buf, 48, 0);
+  put_be32(buf, 52, 0);
+  put_be32(buf, 56, 0);
+  put_be32(buf, 60, 16384);
+  put_be32(buf, 64, 10);
+  put_be32(buf, 68, 0);
+  put_be32(buf, 72, RDB_LSEG_START);
+  put_be32(buf, 76, 0xffffffffUL);
+  set_rdb_checksum(buf, 128);
+}
+
+static void build_lseg_block(BYTE *buf, ULONG next_block, const UBYTE *payload,
+                             ULONG payload_size) {
+  memset(buf, 0, 512);
+  put_be32(buf, 0, RDB_ID_LSEG);
+  put_be32(buf, 4, 128);
+  put_be32(buf, 12, 7);
+  put_be32(buf, 16, next_block);
+  if (payload_size != 0) {
+    memcpy(buf + 20, payload, payload_size);
+  }
+  set_rdb_checksum(buf, 128);
 }
 
 static void build_part_block(BYTE *buf, ULONG part_start, ULONG part_sectors,
@@ -356,19 +483,69 @@ static LONG write_hybrid_metadata(ULONG total_sectors, ULONG part_start,
                                   ULONG part_sectors, BYTE mbr_type,
                                   const char *rdb_name) {
   BYTE block[512];
+  UBYTE *handler_data;
+  ULONG handler_size;
+  ULONG lseg_count;
+  ULONG lseg_index;
+  ULONG lseg_end;
+  LONG err;
   DRESULT dr;
 
-  build_rdb_block(block, total_sectors);
-  build_mbr_partition_entry(block + 446, mbr_type, part_start, part_sectors);
-  block[510] = 0x55;
-  block[511] = 0xaa;
-  dr = disk_write(0, block, 0, 1);
-  if (dr != RES_OK) {
-    return ERROR_SEEK_ERROR;
+  err = read_file_to_mem(FATSO_HANDLER_PATH, &handler_data, &handler_size);
+  if (err != 0) {
+    printf("Could not read %s for embedded RDB filesystem err=%ld\n",
+           FATSO_HANDLER_PATH, err);
+    return err;
+  }
+
+  lseg_count = (handler_size + RDB_LSEG_PAYLOAD - 1) / RDB_LSEG_PAYLOAD;
+  if (lseg_count == 0) {
+    FreeMem(handler_data, handler_size);
+    return ERROR_OBJECT_WRONG_TYPE;
+  }
+  lseg_end = RDB_LSEG_START + lseg_count - 1;
+  if (lseg_end >= part_start) {
+    FreeMem(handler_data, handler_size);
+    printf("Embedded %s is too large for the reserved RDB area.\n",
+           FATSO_HANDLER_PATH);
+    return ERROR_NO_FREE_STORE;
   }
 
   build_part_block(block, part_start, part_sectors, rdb_name);
   dr = disk_write(0, block, 1, 1);
+  if (dr != RES_OK) {
+    FreeMem(handler_data, handler_size);
+    return ERROR_SEEK_ERROR;
+  }
+
+  build_fshd_block(block);
+  dr = disk_write(0, block, RDB_FSHD_BLOCK, 1);
+  if (dr != RES_OK) {
+    FreeMem(handler_data, handler_size);
+    return ERROR_SEEK_ERROR;
+  }
+
+  for (lseg_index = 0; lseg_index < lseg_count; lseg_index++) {
+    ULONG block_no = RDB_LSEG_START + lseg_index;
+    ULONG offset = lseg_index * RDB_LSEG_PAYLOAD;
+    ULONG remain = handler_size - offset;
+    ULONG chunk = remain > RDB_LSEG_PAYLOAD ? RDB_LSEG_PAYLOAD : remain;
+    ULONG next = lseg_index + 1 < lseg_count ? block_no + 1 : RDB_NULL_BLOCK;
+
+    build_lseg_block(block, next, handler_data + offset, chunk);
+    dr = disk_write(0, block, block_no, 1);
+    if (dr != RES_OK) {
+      FreeMem(handler_data, handler_size);
+      return ERROR_SEEK_ERROR;
+    }
+  }
+
+  build_rdb_block(block, total_sectors, lseg_end);
+  build_mbr_partition_entry(block + 446, mbr_type, part_start, part_sectors);
+  block[510] = 0x55;
+  block[511] = 0xaa;
+  dr = disk_write(0, block, 0, 1);
+  FreeMem(handler_data, handler_size);
   if (dr != RES_OK) {
     return ERROR_SEEK_ERROR;
   }

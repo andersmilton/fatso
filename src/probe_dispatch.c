@@ -22,6 +22,7 @@ int fatso_probe_partscan_main(int argc, char **argv);
 int fatso_probe_rdbscan_main(int argc, char **argv);
 int fatso_probe_dntrace_main(int argc, char **argv);
 int fatso_probe_fsrestrace_main(int argc, char **argv);
+int fatso_probe_voltrace_main(int argc, char **argv);
 int fatso_probe_dostest_main(int argc, char **argv);
 int fatso_probe_wbtrace_main(int argc, char **argv);
 
@@ -37,6 +38,7 @@ static void usage(void) {
   printf("  rdbscan     scan RDB/PART/FSHD/LSEG blocks\n");
   printf("  dntrace     inspect a DOS DeviceNode\n");
   printf("  fsrestrace  inspect FileSystem.resource\n");
+  printf("  voltrace    inspect DOS volume list\n");
   printf("  dostest     run AmigaDOS filesystem regression tests\n");
   printf("  wbtrace     run Workbench-style lock/rename trace\n");
   printf("\n");
@@ -47,6 +49,7 @@ static void usage(void) {
   printf("  fatso-probe rdbscan uaehf.device 2 131072 0 160\n");
   printf("  fatso-probe dntrace FAT32:\n");
   printf("  fatso-probe fsrestrace\n");
+  printf("  fatso-probe voltrace\n");
   printf("  fatso-probe dostest FAT32:FS_TEST\n");
   printf("  fatso-probe wbtrace FAT32:\n");
 }
@@ -82,6 +85,9 @@ static int dispatch(int argc, char **argv) {
   }
   if (strcmp(cmd, "fsrestrace") == 0 || strcmp(cmd, "fsres") == 0) {
     return fatso_probe_fsrestrace_main(argc, argv);
+  }
+  if (strcmp(cmd, "voltrace") == 0 || strcmp(cmd, "vol") == 0) {
+    return fatso_probe_voltrace_main(argc, argv);
   }
   if (strcmp(cmd, "dostest") == 0 || strcmp(cmd, "test") == 0) {
     return fatso_probe_dostest_main(argc, argv);

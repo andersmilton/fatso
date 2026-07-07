@@ -1155,14 +1155,21 @@ void fatso_handle_examine_object(struct DosPacket *pkt) {
 
   if (fl->is_dir) {
     fl->dir = (DIR *)AllocVec(sizeof(*fl->dir), MEMF_PUBLIC | MEMF_CLEAR);
-    if (fl->dir != NULL) {
-      res = f_opendir(fl->dir, fl->path);
-      if (res != FR_OK) {
-        close_lock_dir(fl);
-      }
-      fatso_log("wb examine_object opendir path=%s fr=%ld", fl->path,
-                (LONG)res);
+    if (fl->dir == NULL) {
+      fatso_log("wb examine_object opendir no-store path=%s", fl->path);
+      ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
+      return;
     }
+
+    res = f_opendir(fl->dir, fl->path);
+    if (res != FR_OK) {
+      close_lock_dir(fl);
+      fatso_log("wb examine_object opendir failed path=%s fr=%ld err=%ld",
+                fl->path, (LONG)res, fatso_map_fresult(res));
+      ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
+      return;
+    }
+    fatso_log("wb examine_object opendir path=%s fr=%ld", fl->path, (LONG)res);
   }
 
   ReplyPkt(pkt, DOSTRUE, 0);

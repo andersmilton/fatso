@@ -56,6 +56,9 @@ void fatso_fatfs_to_amiga(char *dst, ULONG dst_size, const char *src) {
   ULONG i;
 
   if (dst_size == 0) {
+    if (dst_size != 0) {
+      dst[0] = '\0';
+    }
     return;
   }
 

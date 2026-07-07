@@ -8,13 +8,86 @@
 
 #include <devices/trackdisk.h>
 #include <exec/errors.h>
+#include <exec/memory.h>
+#include <exec/tasks.h>
 #include <proto/exec.h>
 #include <string.h>
 
+#define FATSO_NO_VOLUME_MACRO
 #include "fatso.h"
 #include "trace.h"
 
-struct FatsoVolume g_fatso_volume;
+#define FATSO_TASK_VOLUME_MAGIC 0x4654564cUL /* 'FTVL' */
+
+struct FatsoTaskVolume {
+  ULONG magic;
+  APTR previous_user_data;
+  struct FatsoVolume volume;
+};
+
+static struct FatsoVolume g_fatso_fallback_volume;
+
+struct FatsoVolume *fatso_current_volume(void) {
+  struct Task *task = FindTask(NULL);
+  struct FatsoTaskVolume *task_volume;
+
+  if (task != NULL && task->tc_UserData != NULL &&
+      TypeOfMem(task->tc_UserData) != 0) {
+    task_volume = (struct FatsoTaskVolume *)task->tc_UserData;
+    if (task_volume->magic == FATSO_TASK_VOLUME_MAGIC) {
+      return &task_volume->volume;
+    }
+  }
+
+  return &g_fatso_fallback_volume;
+}
+
+struct FatsoVolume *fatso_install_task_volume(void) {
+  struct Task *task = FindTask(NULL);
+  struct FatsoTaskVolume *task_volume;
+
+  if (task == NULL) {
+    return &g_fatso_fallback_volume;
+  }
+
+  if (task->tc_UserData != NULL && TypeOfMem(task->tc_UserData) != 0) {
+    task_volume = (struct FatsoTaskVolume *)task->tc_UserData;
+    if (task_volume->magic == FATSO_TASK_VOLUME_MAGIC) {
+      return &task_volume->volume;
+    }
+  }
+
+  task_volume = AllocMem(sizeof(*task_volume), MEMF_PUBLIC | MEMF_CLEAR);
+  if (task_volume == NULL) {
+    return NULL;
+  }
+
+  task_volume->magic = FATSO_TASK_VOLUME_MAGIC;
+  task_volume->previous_user_data = task->tc_UserData;
+  task->tc_UserData = task_volume;
+  return &task_volume->volume;
+}
+
+void fatso_remove_task_volume(void) {
+  struct Task *task = FindTask(NULL);
+  struct FatsoTaskVolume *task_volume;
+
+  if (task == NULL || task->tc_UserData == NULL ||
+      TypeOfMem(task->tc_UserData) == 0) {
+    return;
+  }
+
+  task_volume = (struct FatsoTaskVolume *)task->tc_UserData;
+  if (task_volume->magic != FATSO_TASK_VOLUME_MAGIC) {
+    return;
+  }
+
+  task->tc_UserData = task_volume->previous_user_data;
+  task_volume->magic = 0;
+  FreeMem(task_volume, sizeof(*task_volume));
+}
+
+#define g_fatso_volume (*fatso_current_volume())
 
 static int same_device_name(const char *a, const char *b) {
   while (*a != '\0' && *b != '\0') {

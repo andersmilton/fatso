@@ -165,7 +165,7 @@ static struct FileSysEntry *add_entry(ULONG dostype, BPTR seglist) {
   fse->fse_Lock = 0;
   fse->fse_Handler = 0;
   fse->fse_StackSize = 16384;
-  fse->fse_Priority = 0;
+  fse->fse_Priority = 10;
   fse->fse_Startup = 0;
   fse->fse_SegList = seglist;
   fse->fse_GlobalVec = (BPTR)-1;

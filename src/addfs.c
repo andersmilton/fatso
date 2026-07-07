@@ -18,7 +18,8 @@
 
 #define FATSO_RDB_DOSTYPE 0x4654534fUL /* 'FTSO' */
 #define FATSO_FS_VERSION 0x00010000UL
-#define FATSO_FS_PATCHFLAGS 0x00000190UL /* StackSize + SegList + GlobalVec */
+#define FATSO_FS_PATCHFLAGS                                                    \
+  0x000001b0UL /* StackSize + Priority + SegList + GlobalVec */
 
 static void usage(void) {
   printf("usage: fatso-addfs [handler-path] [dostype]\n");
@@ -127,7 +128,7 @@ int main(int argc, char **argv) {
   fse->fse_Lock = 0;
   fse->fse_Handler = 0;
   fse->fse_StackSize = 16384;
-  fse->fse_Priority = 0;
+  fse->fse_Priority = 10;
   fse->fse_Startup = 0;
   fse->fse_SegList = seglist;
   fse->fse_GlobalVec = (BPTR)-1;
@@ -138,7 +139,7 @@ int main(int argc, char **argv) {
   printf(
       "Added FileSystem.resource entry DosType=0x%08lx path=%s seglist=%ld\n",
       dostype, path, (LONG)seglist);
-  printf("patch_flags=0x%08lx stack=16384 priority=0 globalvec=-1\n",
+  printf("patch_flags=0x%08lx stack=16384 priority=10 globalvec=-1\n",
          FATSO_FS_PATCHFLAGS);
   return RETURN_OK;
 }

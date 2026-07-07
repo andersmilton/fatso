@@ -31,7 +31,8 @@
 #define FATSO_DOSTYPE ID_MSDOS_DISK /* 'MSD\0' */
 #define FATSO_RDB_DOSTYPE 0x4654534fUL /* 'FTSO' */
 #define FATSO_FS_VERSION 0x00010000UL
-#define FATSO_FS_PATCHFLAGS 0x00000190UL /* StackSize + SegList + GlobalVec */
+#define FATSO_FS_PATCHFLAGS                                                    \
+  0x000001b0UL /* StackSize + Priority + SegList + GlobalVec */
 #define FATSO_FORMAT_DOSTYPE_FAT 0x46415420UL   /* 'FAT ' */
 #define FATSO_FORMAT_DOSTYPE_FAT32 0x46413332UL /* 'FA32' */
 #define FATSO_FORMAT_DOSTYPE_EXFAT 0x45584641UL /* 'EXFA' */
@@ -84,7 +85,12 @@ struct FatsoVolume {
     BYTE inhibited;
 };
 
-extern struct FatsoVolume g_fatso_volume;
+struct FatsoVolume *fatso_current_volume(void);
+struct FatsoVolume *fatso_install_task_volume(void);
+void fatso_remove_task_volume(void);
+#ifndef FATSO_NO_VOLUME_MACRO
+#define g_fatso_volume (*fatso_current_volume())
+#endif
 
 /* amiga_diskio.c */
 LONG fatso_disk_open(void);
