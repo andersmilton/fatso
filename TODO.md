@@ -95,20 +95,22 @@
 - [ ] Validate whole-disk DOSDriver auto-mount of single-partition MBR exFAT media.
 - [x] Add practical multi-partition MBR mounting strategy via `fatso-mount scan` and `fatso-probe mbrscan ... dosdrivers`.
 - [x] Add standalone formatter support for creating single-partition hybrid MBR/RDB FAT32/exFAT disposable images.
-- [ ] Validate `fatso-format <device> <unit> <sectors> fat32 ...` hybrid output with `fatso-probe mbrscan`, `fatso-probe rdbscan`, `fatso-mount`, and `fatso-probe dostest`.
-- [ ] Validate `fatso-format <device> <unit> <sectors> exfat ...` hybrid output with `fatso-probe mbrscan`, `fatso-probe rdbscan`, `fatso-mount`, and `fatso-probe dostest`.
+- [ ] Re-run and document final `fatso-format <device> <unit> <sectors> fat32 ...` hybrid validation with `fatso-probe mbrscan`, `fatso-probe rdbscan`, boot-time automount, volume-name `List`, and `fatso-probe dostest`.
+- [ ] Re-run and document final `fatso-format <device> <unit> <sectors> exfat ...` hybrid validation with `fatso-probe mbrscan`, `fatso-probe rdbscan`, boot-time automount, volume-name `List`, and `fatso-probe dostest`.
 - [x] Add read-only RDB-family block scanner and mixed-image hybrid planning report.
-- [ ] Validate `fatso-probe rdbscan` on MBR-only mixed image and known RDB media.
-- [x] Add non-destructive host-side hybrid image generator that writes minimal RDB metadata to a copy.
-- [ ] Validate `misc/hybrid_mbr_rdb.hdf` in FS-UAE/AmigaOS and check whether `DHn:Uninitialized` disappears.
-- [x] Embed `build/fatso` in hybrid image via RDB `FSHD`/`LSEG` chain.
-- [ ] Validate RDB `FSHD`/`LSEG` automount behavior in FS-UAE/AmigaOS.
+- [x] Validate `fatso-probe rdbscan` on MBR-only mixed, hybrid, and plain RDB control images in the emulator workflow.
+- [x] Add non-destructive host-side hybrid image generator that writes RDB metadata to a copy while preserving MBR partition table/signature bytes.
+- [x] Validate `misc/hybrid_mbr_rdb.hdf` in FS-UAE/AmigaOS: RDB-created fatso volumes appear and are listable by volume name after boot.
+- [x] Embed canonical `build/fatso` in hybrid image via RDB `FSHD`/`LSEG` chain.
+- [x] Keep `build/fatso` RDB-import friendly: one stripped hunk with `HUNK_CODE`, `HUNK_RELOC32`, `HUNK_END` and no `HUNK_SYMBOL`.
+- [x] Validate RDB `FSHD`/`LSEG` automount behavior in FS-UAE/AmigaOS.
 - [x] Move RDB automount tests to private `DosType` `FTSO` to avoid CrossDOS/FileSystem.resource conflicts.
 - [x] Add PFS3AIO-style handler self-registration into `FileSystem.resource` when started from an RDB DeviceNode with `dn_SegList`.
-- [x] Retest regenerated PFS-style `misc/hybrid_mbr_rdb.hdf`; AmigaOS creates RDB DeviceNodes but does not import/apply embedded `FTSO` `FSHD` automatically in the current FS-UAE setup.
+- [x] Fix the embedded `FTSO` `FSHD` import/automount path and validate boot-time `FileSystem.resource`, DeviceNode, volume-list, Workbench visibility, and volume-name `List` behavior.
 - [x] Add `fatso-mount` helper to register `L:fatso` in `FileSystem.resource` and patch existing RDB DeviceNodes in one step.
 - [x] Compare fat95's documented/source-visible partition selection strategy; fat95 uses partition-selecting DosTypes/mountlists rather than depending solely on embedded RDB `FSHD` import.
-- [ ] Investigate why embedded `FTSO` `FSHD` is skipped despite valid RDB checksums/layout.
+- [x] Add `fatso-disco` converter to inspect compatible RDB FAT/exFAT disks and add PC MBR primary entries/signature when safe.
+- [x] Make `fatso-disco` plan mode tolerate existing non-matching MBR bytes while keeping write mode conservative.
 
 ### Real-device and media correctness
 
@@ -160,10 +162,14 @@
 - [ ] Add scripted test-image regeneration.
 - [ ] Revisit character encoding policy for exFAT/LFN Unicode names.
 
-## Documentation
+## Documentation / release
 
 - [x] Update README with current implemented feature set.
 - [x] Document `fatso-probe dostest` usage and coverage.
 - [x] Add manual Workbench checklist.
 - [x] Document known warnings from the vbcc build.
+- [x] Update README and `fatso.guide` for self-contained hybrid MBR/RDB formatting, RDB automount, `fatso-disco`, and alpha-quality scope.
+- [x] Bump package version to `0.1-alpha2`.
+- [x] Build and inspect `dist/fatso-0.1-alpha2.lha` with `L/fatso`, `C/fatso-format`, `C/fatso-probe`, `C/fatso-mount`, `C/fatso-disco`, guide, icons, DOSDrivers, and examples.
+- [x] Tag and publish `v0.1-alpha1` / `v0.1-alpha2` Forgejo releases with `.lha` assets.
 - [ ] Document supported/unsupported AmigaOS versions and tested emulator/device combinations.
