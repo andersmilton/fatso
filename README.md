@@ -138,7 +138,7 @@ diskutil eraseVolume "MS-DOS FAT16" FAT10M /dev/disk4
 hdiutil detach /dev/disk4
 ```
 
-For emulator testing with the older image, add `misc/fat10M.hdf` as a raw hardfile and use `fatso-hdf.mount.example` as the DOSDrivers entry. Adjust `Device`/`Unit` to match your emulator, e.g. `uaehf.device` unit 0.
+For emulator testing with the older image, add `misc/fat10M.hdf` as a raw hardfile and use `misc/DOSDrivers/Examples/fatso-hdf.mount.example` as the DOSDrivers entry. Adjust `Device`/`Unit` to match your emulator, e.g. `uaehf.device` unit 0.
 
 Probe the hardfile device directly on the Amiga before mounting:
 
@@ -527,10 +527,10 @@ This is intentionally not full Unicode support. FAT LFN stores Unicode internall
 
 ## Mount example
 
-`fatso.mount.example` is now a DOSDrivers-style single-device file. In this format, the device name comes from the filename, so install or rename it as the device name you want, for example:
+`misc/DOSDrivers/Examples/fatso.mount.example` is a DOSDrivers-style single-device file. In this format, the device name comes from the filename, so install or rename it as the device name you want, for example:
 
 ```text
-Copy fatso.mount.example DEVS:DOSDrivers/FAT0
+Copy misc/DOSDrivers/Examples/fatso.mount.example DEVS:DOSDrivers/FAT0
 Mount FAT0:
 ```
 
@@ -540,13 +540,13 @@ The examples use `DosType = 0x4d534400` (`ID_MSDOS_DISK`, `MSD\0`). If you alrea
 
 ## Documentation
 
-`fatso.guide` is an AmigaGuide manual covering installation, mounting, MBR scanning, formatting, diagnostics, DOSDriver fields, Workbench notes, and troubleshooting. On AmigaOS, open it with AmigaGuide or MultiView, for example:
+`docs/fatso.guide` is an AmigaGuide manual covering installation, mounting, MBR scanning, formatting, diagnostics, DOSDriver fields, Workbench notes, and troubleshooting. In the release archive it is copied to the archive root as `fatso.guide`; on AmigaOS, open it with AmigaGuide or MultiView, for example:
 
 ```text
 MultiView fatso.guide
 ```
 
-Workbench `.info` sidecar icons are included for `fatso.guide` and the mount examples. A `fatso-mount.info` Tool icon is also included; edit its Tool Types with Workbench `Information...` to configure `MODE`, `DEVICE`, `UNIT`, `SECTORS`, `FLAGS`, `PREFIX`, or `HANDLER` for Workbench-launched scans.
+Workbench `.info` sidecar icons are included for `docs/fatso.guide` and the mount examples. The source tree keeps the `fatso-mount.info` Tool icon in `icons/`; the release archive installs it as `C/fatso-mount.info`. Edit its Tool Types with Workbench `Information...` to configure `MODE`, `DEVICE`, `UNIT`, `SECTORS`, `FLAGS`, `PREFIX`, or `HANDLER` for Workbench-launched scans.
 
 ## Versioning and release archive
 

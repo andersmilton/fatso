@@ -169,14 +169,20 @@ Important project files
   THIRD_PARTY_NOTICES
       Third-party notices, including Elm-Chan FatFs.
 
-  fatso.mount.example
-      Example DOSDriver-style mount file.
-
-  fatso-hdf.mount.example
-      Older hardfile mount example.
+  docs/fatso.guide
+      AmigaGuide documentation source.
 
   misc/DOSDrivers/
       Test DOSDrivers for raw FAT12/FAT16/FAT32/exFAT images.
+
+  misc/DOSDrivers/Examples/fatso.mount.example
+      Example DOSDriver-style mount file.
+
+  misc/DOSDrivers/Examples/fatso-hdf.mount.example
+      Older hardfile mount example.
+
+  icons/fatso-mount.info
+      Workbench Tool icon for launching fatso-mount.
 
 @ENDNODE
 
@@ -760,8 +766,10 @@ Examples:
 
 Workbench tool icon
 
-  fatso-mount.info can start fatso-mount from Workbench.  Edit the
-  icon with Workbench Information... and change these Tool Types:
+  The source tree keeps this icon as icons/fatso-mount.info.  In the
+  release archive it is installed as C/fatso-mount.info and can start
+  fatso-mount from Workbench.  Edit the icon with Workbench
+  Information... and change these Tool Types:
 
     MODE=SCAN          ; SCAN or PATCH
     DEVICE=uaehf.device
