@@ -518,12 +518,10 @@ int main(int argc, char **argv) {
   }
 
   if (!mbr_area_is_empty(block0)) {
-    printf(
-        "Refusing to overwrite existing non-matching MBR bytes in block 0.\n");
-    printf(
-        "Use a disk backup and inspect block 0 before modifying manually.\n");
+    printf("Block 0 already contains non-matching MBR bytes.\n");
+    printf("Write mode would refuse to overwrite them; no blocks written.\n");
     fatso_disk_close();
-    return RETURN_FAIL;
+    return write_mode ? RETURN_FAIL : RETURN_OK;
   }
 
   if (!write_mode) {
