@@ -616,13 +616,24 @@ There is an explicit unsafe diagnostic target for narrow CLI/emulator experiment
 make unsafe-log
 ```
 
-The Makefile honors `VBCC`, `NDK32_INC`, `NDK32_ROOT`, and `NDK32_LIB` if they are set. It also allows lower-level overrides such as `VC`, `VLINK`, `VBCCLIB`, `NDKLIB`, and `CFLAGS`. `NDK32_ROOT` is used by `make release` for the stock Workbench icons and defaults to the parent of `NDK32_INC`. For example:
+The Makefile honors `VBCC`, `NDK32_INC`, `NDK32_ROOT`, and `NDK32_LIB` if they are set. It also allows lower-level overrides such as `VC`, `VLINK`, `VBCCLIB`, `NDKLIB`, and `CFLAGS`. `NDK32_ROOT` is used by `make release` for the stock Workbench icons and defaults to the parent of `NDK32_INC`.
+
+On a POSIX build host, for example:
 
 ```sh
 export VBCC=/opt/vbcc
 export NDK32_ROOT=/opt/vbcc/NDK/NDK3.2
 export NDK32_INC=/opt/vbcc/NDK/NDK3.2/include_h
 export NDK32_LIB=/opt/vbcc/NDK/NDK3.2/lib
+```
+
+On an Amiga/native build setup, the same variables can use Amiga paths, for example:
+
+```text
+setenv VBCC Work:Dev/VBCC
+setenv NDK32_ROOT Work:Dev/NDK/NDK3.2
+setenv NDK32_INC Work:Dev/NDK/NDK3.2/include_h
+setenv NDK32_LIB Work:Dev/NDK/NDK3.2/lib
 ```
 
 The default build enables vbcc `-warnings-as-errors`, so compiler warnings are treated as build failures. It uses `-O1 -size` because that currently produces smaller handler/tool binaries than `-O2` with vbcc while preserving the RDB-safe single stripped hunk shape for `build/fatso`. The Makefile intentionally does not use vbcc `-ansi` because the Amiga NDK inline prototype headers rely on vbcc-specific extensions such as `__reg()`.

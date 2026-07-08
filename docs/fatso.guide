@@ -270,12 +270,21 @@ Build on the host with vbcc installed at /opt/vbcc:
 
 The Makefile honors VBCC, NDK32_INC, NDK32_ROOT, and NDK32_LIB if
 they are set.  NDK32_ROOT is used by make release for the stock
-Workbench icons and defaults to the parent of NDK32_INC.  For example:
+Workbench icons and defaults to the parent of NDK32_INC.
 
-  setenv VBCC /opt/vbcc
-  setenv NDK32_ROOT /opt/vbcc/NDK/NDK3.2
-  setenv NDK32_INC /opt/vbcc/NDK/NDK3.2/include_h
-  setenv NDK32_LIB /opt/vbcc/NDK/NDK3.2/lib
+On an Amiga/native build setup, use Amiga-style paths, for example:
+
+  setenv VBCC Work:Dev/VBCC
+  setenv NDK32_ROOT Work:Dev/NDK/NDK3.2
+  setenv NDK32_INC Work:Dev/NDK/NDK3.2/include_h
+  setenv NDK32_LIB Work:Dev/NDK/NDK3.2/lib
+
+On a POSIX cross-build host, the same variables usually look more like:
+
+  export VBCC=/opt/vbcc
+  export NDK32_ROOT=/opt/vbcc/NDK/NDK3.2
+  export NDK32_INC=/opt/vbcc/NDK/NDK3.2/include_h
+  export NDK32_LIB=/opt/vbcc/NDK/NDK3.2/lib
 
 The main build outputs are:
 
