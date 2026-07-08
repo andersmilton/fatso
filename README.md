@@ -217,7 +217,7 @@ fatso-probe dostest EXFAT:FS_TEST
 
 ## MBR partition scanning
 
-`fatso-probe mbrscan` is a read-only helper for inspecting raw media. It opens a block device, reads sector 0, identifies raw FAT/exFAT superfloppy volumes or MBR partition entries, probes each in-bounds partition's first sector for FAT/exFAT, and prints suggested DOSDriver geometry for mounting a partition through the current `LowCyl`/`HighCyl` offset mechanism. Add `dosdrivers [prefix]` to emit ready-to-copy DOSDriver stanzas.
+`fatso-probe mbrscan` is a read-only helper for inspecting raw media. It opens a block device, reads sector 0, identifies raw FAT/exFAT superfloppy volumes or MBR partition entries, probes each in-bounds partition's first sector for FAT/exFAT, and prints suggested DOSDriver geometry for mounting a partition through the current `LowCyl`/`HighCyl` offset mechanism. Add `dosdrivers [prefix]` to emit MountList-style stanzas named with the selected prefix.
 
 Syntax:
 
@@ -249,7 +249,7 @@ The handler also has conservative automatic single-partition MBR selection: if a
 
 For multi-partition MBR disks, there are two practical options:
 
-- Generate static DOSDrivers with `fatso-probe mbrscan ... dosdrivers [prefix]`, then copy the desired entries to `DEVS:DOSDrivers/`.
+- Generate static MountList-style stanzas with `fatso-probe mbrscan ... dosdrivers [prefix]`, then adapt the desired entries for `DEVS:DOSDrivers/` or an old-style MountList.
 - Use the boot-time helper to add live DeviceNodes for all detected FAT/exFAT MBR partitions:
 
 ```text
@@ -303,7 +303,7 @@ Attach `misc/mbr_mixed.hdf` as a raw hardfile, update the `Unit` fields if your 
 fatso-probe mbrscan uaehf.device <unit> 311296
 ```
 
-The scanner should report both primary partitions and the logical partitions from the EBR chain. You can then copy the generated DOSDrivers to `DEVS:DOSDrivers/`, mount them, and run targeted tests such as:
+The scanner should report both primary partitions and the logical partitions from the EBR chain. You can then use `fatso-mount scan` for dynamic devices, or adapt generated/static DOSDrivers, mount them, and run targeted tests such as:
 
 ```text
 Mount MBR12:
@@ -548,33 +548,61 @@ MultiView fatso.guide
 
 Workbench `.info` sidecar icons are included for `docs/fatso.guide` and the mount examples. The source tree keeps the `fatso-mount.info` Tool icon in `icons/`; the release archive installs it as `C/fatso-mount.info`. Edit its Tool Types with Workbench `Information...` to configure `MODE`, `DEVICE`, `UNIT`, `SECTORS`, `FLAGS`, `PREFIX`, or `HANDLER` for Workbench-launched scans.
 
+## Installing from a release archive
+
+The Amiga release archive is `dist/fatso-<version>.lha`. It contains `fatso.guide`, `Install-fatso`, `L/fatso`, `C/fatso-format`, `C/fatso-probe`, `C/fatso-mount`, `C/fatso-disco`, Workbench icons, and example `DOSDrivers/` entries. The archive also includes a drawer icon for the extracted `fatso-<version>` folder.
+
+On AmigaOS, extract the archive and enter the drawer:
+
+```text
+lha x fatso-0.1-alpha3.lha RAM:
+CD RAM:fatso-0.1-alpha3
+```
+
+The included AmigaDOS script installs the core handler and tools:
+
+```text
+Execute Install-fatso
+```
+
+By default it copies only `L/fatso` and the `C:` tools. DOSDrivers are site-specific and may auto-mount devices on the next boot, so they are optional. For most MBR disks you can skip static DOSDrivers and use `fatso-mount scan` instead:
+
+```text
+Execute Install-fatso DOSDRIVERS      ; also copy raw/superfloppy DOSDrivers
+Execute Install-fatso DOSDRIVERS MBR  ; also copy MBR DOSDrivers
+```
+
+Manual core install is simply:
+
+```text
+Copy L/#? L:
+Copy C/#? C:
+```
+
+Then copy only the DOSDrivers you actually want to `DEVS:DOSDrivers/` or keep them in `Storage/DOSDrivers/` and mount manually.
+
 ## Versioning and release archive
 
 The package version is kept in `VERSION` and is embedded into the handler/tools at build time. The command-line tools accept `version` or `--version`.
 
-Build an Amiga release archive with:
+Maintainers can build an Amiga release archive with:
 
 ```sh
 make release
 ```
 
-This creates `dist/fatso-<version>.lha` containing `fatso.guide`, `L/fatso`, `C/fatso-format`, `C/fatso-probe`, `C/fatso-mount`, `C/fatso-disco`, Workbench icons, and example `DOSDrivers/` entries. On AmigaOS, extract the archive and copy the drawers into place, for example:
+## Building from source
 
-```text
-Copy C/#? C:
-Copy L/#? L:
-Copy DOSDrivers/#? DEVS:DOSDrivers/ ALL
-```
+End users should normally install from a release archive. The source tree is useful for development, rebuilding tools, and generating test images.
 
-## Build
-
-The Makefile assumes vbcc is installed at `/opt/vbcc` and uses the `+aos68k` config:
+The source repository is:
 
 ```sh
-make
+git clone https://git.uhc.fyi/UHC/fatso.git
+cd fatso
 ```
 
-For a clean rebuild of the handler and Amiga-side tools:
+The Makefile assumes vbcc is installed at `/opt/vbcc` and uses the `+aos68k` config. For a clean rebuild of the handler and Amiga-side tools:
 
 ```sh
 make clean all
@@ -588,10 +616,11 @@ There is an explicit unsafe diagnostic target for narrow CLI/emulator experiment
 make unsafe-log
 ```
 
-You may need environment variables expected by `vbcc/config/aos68k`, for example:
+The Makefile honors `VBCC`, `NDK32_INC`, `NDK32_ROOT`, and `NDK32_LIB` if they are set. It also allows lower-level overrides such as `VC`, `VLINK`, `VBCCLIB`, `NDKLIB`, and `CFLAGS`. `NDK32_ROOT` is used by `make release` for the stock Workbench icons and defaults to the parent of `NDK32_INC`. For example:
 
 ```sh
 export VBCC=/opt/vbcc
+export NDK32_ROOT=/opt/vbcc/NDK/NDK3.2
 export NDK32_INC=/opt/vbcc/NDK/NDK3.2/include_h
 export NDK32_LIB=/opt/vbcc/NDK/NDK3.2/lib
 ```

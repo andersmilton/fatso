@@ -3,12 +3,16 @@
 # SPDX-License-Identifier: MIT
 # Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
 
-VC ?= /opt/vbcc/bin/vc
-VLINK ?= /opt/vbcc/bin/vlink
+VBCC ?= /opt/vbcc
+NDK32_INC ?= $(VBCC)/NDK/NDK3.2/include_h
+NDK32_ROOT ?= $(patsubst %/include_h,%,$(NDK32_INC))
+NDK32_LIB ?= $(NDK32_ROOT)/lib
+VC ?= $(VBCC)/bin/vc
+VLINK ?= $(VBCC)/bin/vlink
 TARGET ?= +aos68k
-CFLAGS ?= -c99 -warnings-as-errors -O1 -size -Ibuild -I/opt/vbcc/NDK/NDK3.2/include_h
-VBCCLIB ?= /opt/vbcc/targets/m68k-amigaos/lib
-NDKLIB ?= /opt/vbcc/NDK/NDK3.2/lib
+CFLAGS ?= -c99 -warnings-as-errors -O1 -size -Ibuild -I$(NDK32_INC)
+VBCCLIB ?= $(VBCC)/targets/m68k-amigaos/lib
+NDKLIB ?= $(NDK32_LIB)
 LHA ?= /opt/homebrew/bin/lha
 PYTHON ?= python3
 VERSION := $(shell cat VERSION)
@@ -134,23 +138,24 @@ build/fatso-disco: src/disco.c src/fatso.h src/amiga_diskio.c build/version.h | 
 	$(VC) $(TARGET) $(CFLAGS) src/disco.c src/amiga_diskio.c -o $@
 
 release: clean all
-	rm -rf $(DIST_DIR) $(DIST_LHA)
+	rm -rf $(DIST_DIR) $(DIST_DIR).info $(DIST_LHA)
 	mkdir -p $(DIST_DIR)/C $(DIST_DIR)/L $(DIST_DIR)/DOSDrivers/MBR $(DIST_DIR)/DOSDrivers/Examples
+	cp icons/fatso-drawer.info $(DIST_DIR).info
 	cp build/fatso $(DIST_DIR)/L/fatso
 	cp build/fatso-format build/fatso-probe build/fatso-mount build/fatso-disco $(DIST_DIR)/C/
 	cp icons/fatso-mount.info $(DIST_DIR)/C/fatso-mount.info
-	cp VERSION LICENSE THIRD_PARTY_NOTICES docs/fatso.guide docs/fatso.guide.info $(DIST_DIR)/
+	cp VERSION LICENSE THIRD_PARTY_NOTICES docs/fatso.guide docs/fatso.guide.info scripts/Install-fatso $(DIST_DIR)/
 	cp misc/DOSDrivers/FAT12 misc/DOSDrivers/FAT16 misc/DOSDrivers/FAT32 misc/DOSDrivers/EXFAT $(DIST_DIR)/DOSDrivers/
 	cp misc/DOSDrivers/MBR/MBR12 misc/DOSDrivers/MBR/MBR16 misc/DOSDrivers/MBR/MBR32 misc/DOSDrivers/MBR/MBREXF $(DIST_DIR)/DOSDrivers/MBR/
-	cp /opt/vbcc/NDK/NDK3.2/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR12.info
-	cp /opt/vbcc/NDK/NDK3.2/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR16.info
-	cp /opt/vbcc/NDK/NDK3.2/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR32.info
-	cp /opt/vbcc/NDK/NDK3.2/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBREXF.info
-	cp /opt/vbcc/NDK/NDK3.2/mumanual/c_sources.info $(DIST_DIR)/C.info
-	cp /opt/vbcc/NDK/NDK3.2/mumanual/include.info $(DIST_DIR)/L.info
-	cp /opt/vbcc/NDK/NDK3.2/mumanual/manual.info $(DIST_DIR)/DOSDrivers.info
-	cp /opt/vbcc/NDK/NDK3.2/mumanual/autodocs.info $(DIST_DIR)/DOSDrivers/MBR.info
-	cp /opt/vbcc/NDK/NDK3.2/mumanual/shell_only.info $(DIST_DIR)/DOSDrivers/Examples.info
+	cp $(NDK32_ROOT)/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR12.info
+	cp $(NDK32_ROOT)/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR16.info
+	cp $(NDK32_ROOT)/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR32.info
+	cp $(NDK32_ROOT)/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBREXF.info
+	cp $(NDK32_ROOT)/mumanual/c_sources.info $(DIST_DIR)/C.info
+	cp $(NDK32_ROOT)/mumanual/include.info $(DIST_DIR)/L.info
+	cp $(NDK32_ROOT)/mumanual/manual.info $(DIST_DIR)/DOSDrivers.info
+	cp $(NDK32_ROOT)/mumanual/autodocs.info $(DIST_DIR)/DOSDrivers/MBR.info
+	cp $(NDK32_ROOT)/mumanual/shell_only.info $(DIST_DIR)/DOSDrivers/Examples.info
 	cp misc/DOSDrivers/Examples/fatso.mount.example misc/DOSDrivers/Examples/fatso.mount.example.info $(DIST_DIR)/DOSDrivers/Examples/
 	cp misc/DOSDrivers/Examples/fatso-hdf.mount.example misc/DOSDrivers/Examples/fatso-hdf.mount.example.info $(DIST_DIR)/DOSDrivers/Examples/
 	$(PYTHON) tools/make_lha_lh0.py $(DIST_LHA) $(DIST_DIR)

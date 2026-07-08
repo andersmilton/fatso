@@ -90,8 +90,15 @@ def iter_files(root: Path):
 def make_archive(archive: Path, root: Path) -> None:
     root = root.resolve()
     base = root.parent
+    root_info = root.with_name(root.name + ".info")
 
     with archive.open("wb") as out:
+        if root_info.is_file():
+            st = root_info.stat()
+            rel = root_info.resolve().relative_to(base)
+            data = root_info.read_bytes()
+            out.write(file_header(lha_name(rel), data, st.st_mtime))
+            out.write(data)
         for path, st in iter_files(root):
             rel = path.resolve().relative_to(base)
             data = path.read_bytes()

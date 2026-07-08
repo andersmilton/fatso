@@ -172,4 +172,6 @@
 - [x] Bump package version to `0.1-alpha2`.
 - [x] Build and inspect `dist/fatso-0.1-alpha2.lha` with `L/fatso`, `C/fatso-format`, `C/fatso-probe`, `C/fatso-mount`, `C/fatso-disco`, guide, icons, DOSDrivers, and examples.
 - [x] Tag and publish `v0.1-alpha1` / `v0.1-alpha2` Forgejo releases with `.lha` assets.
+- [x] Prepare `0.1-alpha3` packaging polish: release drawer icon, `Install-fatso` AmigaDOS install script, release-first docs, source-build section with repository URL, and direct Makefile support for `VBCC`/`NDK32_INC`/`NDK32_LIB`.
+- [x] Tag and publish `v0.1-alpha3` Forgejo release with `.lha` asset.
 - [ ] Document supported/unsupported AmigaOS versions and tested emulator/device combinations.

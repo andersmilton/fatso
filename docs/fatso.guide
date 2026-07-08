@@ -17,6 +17,7 @@ Contents
   @{"About and license" LINK About}
   @{"Files and commands" LINK Files}
   @{"Installing fatso" LINK Install}
+  @{"Building from source" LINK BuildSource}
   @{"Mounting raw volumes" LINK MountRaw}
   @{"MBR media and automatic scan" LINK MountMBR}
   @{"Formatting" LINK Formatting}
@@ -42,17 +43,19 @@ wrong unit can destroy data.  Test first with disposable hardfiles.
 @NEXT About
 Quick start
 
-Build on the host:
+Extract the release archive on the Amiga and enter the drawer:
 
-  make clean all
+  lha x fatso-0.1-alpha3.lha RAM:
+  CD RAM:fatso-0.1-alpha3
 
-Copy the Amiga-side binaries to the Amiga system:
+Install the core handler and tools:
 
-  Copy build/fatso L:fatso
-  Copy build/fatso-format C:fatso-format
-  Copy build/fatso-mount C:fatso-mount
-  Copy build/fatso-disco C:fatso-disco
-  Copy build/fatso-probe C:fatso-probe
+  Execute Install-fatso
+
+Or copy the core drawers manually:
+
+  Copy L/#? L:
+  Copy C/#? C:
 
 For a multi-partition PC/MBR hardfile or removable device on
 uaehf.device, let fatso-mount find all FAT/exFAT partitions:
@@ -72,9 +75,10 @@ For a known unit only:
 
   fatso-mount scan uaehf.device 2 0 0 FAT
 
-For a static DOSDriver, copy or create a DOSDrivers file, then mount:
+For a static DOSDriver from the release drawer, copy or create a
+DOSDrivers file, then mount:
 
-  Copy misc/DOSDrivers/FAT32 DEVS:DOSDrivers/FAT32
+  Copy DOSDrivers/FAT32 DEVS:DOSDrivers/FAT32
   Mount FAT32:
   List FAT32:
 
@@ -150,13 +154,10 @@ Installed files
       Diagnostic and regression-test tool.  It contains several
       subcommands such as mbrscan, rdbscan, dntrace, voltrace, and dostest.
 
-Build outputs
-
-  build/fatso
-  build/fatso-mount
-  build/fatso-format
-  build/fatso-disco
-  build/fatso-probe
+  Install-fatso
+      Simple AmigaDOS installer script included in release archives.
+      It installs the handler and tools by default.  DOSDrivers are copied
+      only when requested with DOSDRIVERS and/or MBR.
 
 Important project files
 
@@ -189,23 +190,48 @@ Important project files
 @NODE Install "Installing fatso"
 @TOC MAIN
 @PREV Files
-@NEXT MountRaw
-Installing fatso
+@NEXT BuildSource
+Installing fatso from a release archive
 
-Minimum manual installation
+Extract the release archive, then enter the extracted drawer:
 
-  Copy build/fatso L:fatso
-  Copy build/fatso-format C:fatso-format
-  Copy build/fatso-mount C:fatso-mount
-  Copy build/fatso-disco C:fatso-disco
-  Copy build/fatso-probe C:fatso-probe
+  lha x fatso-0.1-alpha3.lha RAM:
+  CD RAM:fatso-0.1-alpha3
 
-For static mounts, install DOSDrivers into DEVS:DOSDrivers or keep
-them in Storage/DOSDrivers and mount manually.
+The easiest core install is the included AmigaDOS script:
 
-Example:
+  Execute Install-fatso
 
-  Copy misc/DOSDrivers/FAT32 DEVS:DOSDrivers/FAT32
+This copies:
+
+  L/fatso             to L:fatso
+  C/fatso-format      to C:fatso-format
+  C/fatso-mount       to C:fatso-mount
+  C/fatso-disco       to C:fatso-disco
+  C/fatso-probe       to C:fatso-probe
+
+By default the script does not install DOSDrivers, because those are
+site-specific and may auto-mount devices on the next boot.  For most MBR
+disks you can skip static DOSDrivers and use fatso-mount scan instead.
+To also copy the raw/superfloppy DOSDriver examples:
+
+  Execute Install-fatso DOSDRIVERS
+
+To also copy the MBR examples into DEVS:DOSDrivers/MBR:
+
+  Execute Install-fatso DOSDRIVERS MBR
+
+Manual install
+
+If you prefer to copy manually:
+
+  Copy L/#? L:
+  Copy C/#? C:
+
+For static mounts, install selected DOSDrivers into DEVS:DOSDrivers or
+keep them in Storage/DOSDrivers and mount manually.  Example:
+
+  Copy DOSDrivers/FAT32 DEVS:DOSDrivers/FAT32
   Mount FAT32:
 
 For dynamic MBR mounting, add a startup command after the handler and
@@ -224,9 +250,50 @@ manual Shell access.
 
 @ENDNODE
 
-@NODE MountRaw "Mounting raw volumes"
+@NODE BuildSource "Building from source"
 @TOC MAIN
 @PREV Install
+@NEXT MountRaw
+Building from source
+
+End users should normally install from the release archive.  The source
+tree is useful for development, rebuilding tools, and generating test
+images.
+
+The source repository is:
+
+  https://git.uhc.fyi/UHC/fatso.git
+
+Build on the host with vbcc installed at /opt/vbcc:
+
+  make clean all
+
+The Makefile honors VBCC, NDK32_INC, NDK32_ROOT, and NDK32_LIB if
+they are set.  NDK32_ROOT is used by make release for the stock
+Workbench icons and defaults to the parent of NDK32_INC.  For example:
+
+  setenv VBCC /opt/vbcc
+  setenv NDK32_ROOT /opt/vbcc/NDK/NDK3.2
+  setenv NDK32_INC /opt/vbcc/NDK/NDK3.2/include_h
+  setenv NDK32_LIB /opt/vbcc/NDK/NDK3.2/lib
+
+The main build outputs are:
+
+  build/fatso
+  build/fatso-mount
+  build/fatso-format
+  build/fatso-disco
+  build/fatso-probe
+
+Create an Amiga release archive with:
+
+  make release
+
+@ENDNODE
+
+@NODE MountRaw "Mounting raw volumes"
+@TOC MAIN
+@PREV BuildSource
 @NEXT MountMBR
 Mounting raw or superfloppy volumes
 
@@ -352,7 +419,9 @@ Use fatso-probe mbrscan to inspect MBR media without mounting:
   fatso-probe mbrscan uaehf.device 2 311296
   fatso-probe mbrscan uaehf.device 2 311296 0 dosdrivers FAT
 
-The dosdrivers mode prints ready-to-copy DOSDriver stanzas.
+The dosdrivers mode prints MountList-style stanzas named with the
+selected prefix.  Adapt the desired entries for DEVS:DOSDrivers/ or an
+old-style MountList.
 
 @ENDNODE
 
@@ -509,7 +578,8 @@ fatso-probe is a multi-tool.  Its subcommands are:
       ENC_TEST directory with representative file names.
 
   mbrscan
-      Read-only raw/VBR/MBR scanner.  Can print static DOSDrivers.
+      Read-only raw/VBR/MBR scanner.  Can print MountList-style
+      stanzas for static mounting.
 
   rdbscan
       Read-only RDB/PART/FSHD/LSEG scanner.
@@ -828,6 +898,7 @@ Index
 
   @{"About and license" LINK About}
   @{"AmigaDOS Format" LINK OSFormat}
+  @{"Building from source" LINK BuildSource}
   @{"Character set" LINK Charset}
   @{"Command reference" LINK Commands}
   @{"Diagnostics" LINK Probe}

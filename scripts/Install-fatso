@@ -1,0 +1,52 @@
+; $VER: Install-fatso 0.1-alpha3 (08.07.2026)
+; Simple AmigaDOS installer for the fatso release archive.
+;
+; Usage from the extracted fatso drawer:
+;
+;   Execute Install-fatso
+;   Execute Install-fatso DOSDRIVERS
+;   Execute Install-fatso DOSDRIVERS MBR
+;
+; The default install copies only L:fatso and the C: tools.  DOSDriver
+; examples are installed only when DOSDRIVERS and/or MBR are requested.
+
+.key DOSDRIVERS/S,MBR/S
+.bra {
+.ket }
+
+FailAt 20
+
+Echo ""
+Echo "fatso release installer"
+Echo "Copying handler and tools..."
+
+Copy L/fatso L:fatso
+Copy C/fatso-format C:fatso-format
+Copy C/fatso-mount C:fatso-mount
+Copy C/fatso-disco C:fatso-disco
+Copy C/fatso-probe C:fatso-probe
+
+If "{DOSDRIVERS}" EQ "1"
+  Echo "Copying raw/superfloppy DOSDriver examples to DEVS:DOSDrivers..."
+  Copy DOSDrivers/FAT12 DEVS:DOSDrivers/FAT12
+  Copy DOSDrivers/FAT16 DEVS:DOSDrivers/FAT16
+  Copy DOSDrivers/FAT32 DEVS:DOSDrivers/FAT32
+  Copy DOSDrivers/EXFAT DEVS:DOSDrivers/EXFAT
+EndIf
+
+If "{MBR}" EQ "1"
+  If NOT EXISTS DEVS:DOSDrivers/MBR
+    MakeDir DEVS:DOSDrivers/MBR
+  EndIf
+  Echo "Copying MBR DOSDriver examples to DEVS:DOSDrivers/MBR..."
+  Copy DOSDrivers/MBR/#? DEVS:DOSDrivers/MBR/ ALL
+EndIf
+
+Echo ""
+Echo "fatso core install complete."
+Echo ""
+Echo "Optional next steps:"
+Echo "  - copy selected DOSDrivers from this drawer to DEVS:DOSDrivers"
+Echo "  - run: fatso-mount scan uaehf.device"
+Echo "  - open: MultiView fatso.guide"
+Echo ""
