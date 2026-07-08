@@ -51,6 +51,7 @@ Copy the Amiga-side binaries to the Amiga system:
   Copy build/fatso L:fatso
   Copy build/fatso-format C:fatso-format
   Copy build/fatso-mount C:fatso-mount
+  Copy build/fatso-disco C:fatso-disco
   Copy build/fatso-probe C:fatso-probe
 
 For a multi-partition PC/MBR hardfile or removable device on
@@ -92,6 +93,15 @@ About and license
 fatso is an AmigaOS 2.04+ AmigaDOS filehandler for FAT12, FAT16,
 FAT32, and exFAT media.
 
+Current scope
+
+fatso is intended to be a practical AmigaDOS-compatible FAT/exFAT
+filesystem with Workbench integration and RDB automount support.  It is
+not yet a complete Amiga-native metadata filesystem: file comments,
+full protection-bit preservation, owner/group metadata, links, record
+locking, and boot/install-as-SYS workflows are not yet claimed as fully
+supported.
+
 Project copyright and license
 
   Copyright (c) 2026 Anders Milton/UHC.
@@ -130,17 +140,22 @@ Installed files
 
   C:fatso-format
       Standalone formatter for raw media, mounted fatso devices, and
-      hybrid MBR/RDB layouts.
+      self-contained hybrid MBR/RDB layouts.
+
+  C:fatso-disco
+      Disk converter helper.  It can inspect an RDB FAT/exFAT disk and,
+      when safe, add PC MBR primary partition entries to block 0.
 
   C:fatso-probe
       Diagnostic and regression-test tool.  It contains several
-      subcommands such as mbrscan, rdbscan, dntrace, and dostest.
+      subcommands such as mbrscan, rdbscan, dntrace, voltrace, and dostest.
 
 Build outputs
 
   build/fatso
   build/fatso-mount
   build/fatso-format
+  build/fatso-disco
   build/fatso-probe
 
 Important project files
@@ -176,6 +191,7 @@ Minimum manual installation
   Copy build/fatso L:fatso
   Copy build/fatso-format C:fatso-format
   Copy build/fatso-mount C:fatso-mount
+  Copy build/fatso-disco C:fatso-disco
   Copy build/fatso-probe C:fatso-probe
 
 For static mounts, install DOSDrivers into DEVS:DOSDrivers or keep
@@ -297,6 +313,32 @@ FAT/exFAT MBR partition, the handler internally shifts to that
 partition.  Multi-partition MBR disks are not auto-selected by the
 handler; use fatso-mount scan or static DOSDrivers.
 
+Hybrid MBR/RDB disks
+
+fatso also supports self-contained hybrid disks that carry both a PC
+MBR partition table and Amiga RDB metadata.  The RDB side uses the
+private fatso DosType:
+
+  0x4654534f   FTSO
+
+A hybrid disk created by current fatso-format or the host-side hybrid
+image generator embeds the canonical fatso handler in an RDB FSHD/LSEG
+chain.  On boot, AmigaOS can import that embedded filesystem and mount
+RDB partitions without running fatso-mount.
+
+Converting an existing RDB disk
+
+fatso-disco is a conservative converter for existing RDB FAT/exFAT
+disks:
+
+  fatso-disco <device> <unit> <sectors> [flags] [plan]
+  fatso-disco <device> <unit> <sectors> [flags] write YES
+
+The default plan mode prints proposed MBR primary entries and writes
+nothing.  Write mode refuses to overwrite existing non-matching MBR
+bytes, refuses RDB checksum areas that overlap the MBR table, and only
+supports the four plain MBR primary slots.
+
 Read-only inspection
 
 Use fatso-probe mbrscan to inspect MBR media without mounting:
@@ -355,8 +397,8 @@ Layout modes
       Raw or superfloppy layout.  No MBR/RDB metadata.
 
   hybrid
-      Create one MBR/RDB partition starting at LBA 2048, then format
-      inside it.
+      Create one MBR/RDB partition starting at LBA 2048, embed L:fatso
+      as an RDB filesystem payload, then format inside the partition.
 
 Examples
 
@@ -379,13 +421,15 @@ For hybrid formatting, the MBR partition type is:
   FAT32  0x0c
   exFAT  0x07
 
-The RDB side currently writes a minimal RDSK plus one PART with the
-private fatso DosType:
+The RDB side writes RDSK/PART metadata with the private fatso DosType:
 
   0x4654534f   FTSO
 
-After booting from such media, run fatso-mount if needed so AmigaOS
-can patch or start the RDB-created device.
+It also embeds L:fatso in a full checksummed RDB FSHD/LSEG chain.  This
+makes the disk self-contained for AmigaOS RDB boot-time filesystem
+import and automounting.  Hybrid formatting fails if L:fatso is missing
+or unreadable, so install the current canonical handler before creating
+hybrid disks.
 
 @ENDNODE
 
@@ -411,6 +455,10 @@ Behavior
 
   - Whole-disk FAT32 or exFAT targets are promoted to a single
     hybrid MBR/RDB partition before formatting.
+
+  - Unlike standalone fatso-format, handler-side Format does not embed
+    L:fatso into an RDB FSHD/LSEG chain.  Use fatso-format when you
+    need a fully self-contained automounting hybrid disk.
 
   - If the target already contains readable exFAT, handler-side
     format preserves exFAT.
@@ -465,6 +513,9 @@ fatso-probe is a multi-tool.  Its subcommands are:
 
   fsrestrace
       Inspect FileSystem.resource.
+
+  voltrace
+      Inspect the DOS volume list.
 
   dostest
       AmigaDOS filesystem regression test suite.
@@ -737,6 +788,15 @@ Examples:
   fatso-format EXFAT: exfat EXFATTEST YES
   fatso-format uaehf.device 2 131072 fat32 FAT32TEST YES
 
+fatso-disco
+
+  fatso-disco <device> <unit> <sectors> [flags] [plan]
+  fatso-disco <device> <unit> <sectors> [flags] write YES
+
+Plan mode inspects an RDB disk and prints proposed MBR primary
+partition entries.  Write mode modifies block 0 only when the existing
+layout is safe and the final YES argument is present.
+
 fatso-probe
 
   fatso-probe io <device> <unit> [flags]
@@ -747,6 +807,7 @@ fatso-probe
   fatso-probe rdbscan plan-mixed
   fatso-probe dntrace <device-name:>
   fatso-probe fsrestrace
+  fatso-probe voltrace
   fatso-probe dostest [volume:path] [persist-create|persist-check]
   fatso-probe wbtrace [volume:path]
 
@@ -763,6 +824,7 @@ Index
   @{"Command reference" LINK Commands}
   @{"Diagnostics" LINK Probe}
   @{"DOSDrivers" LINK DOSDriver}
+  @{"fatso-disco" LINK Commands}
   @{"fatso-format" LINK Formatting}
   @{"fatso-mount" LINK MountMBR}
   @{"fatso-probe" LINK Probe}

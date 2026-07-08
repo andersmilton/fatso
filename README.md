@@ -2,7 +2,7 @@
 
 Experimental AmigaOS 2.04+ AmigaDOS filehandler for FAT12, FAT16, FAT32, and exFAT filesystems.
 
-fatso presents FAT/exFAT media as normal AmigaDOS volumes, with long filename support, Workbench volume integration, Western filename/label conversion, formatting tools, MBR scanning helpers, and Amiga-side regression tests.
+fatso presents FAT/exFAT media as normal AmigaDOS volumes, with long filename support, Workbench volume integration, Western filename/label conversion, formatting tools, MBR/RDB hybrid helpers, and Amiga-side regression tests.
 
 ## About and license
 
@@ -24,6 +24,8 @@ Important NDK structures:
 - `struct IOStdReq` in `exec/io.h`
 
 ## Current status
+
+fatso is still alpha-quality software: the core FAT/exFAT handler, hybrid RDB automount path, and tools work on the current emulator/hardfile setup, but real-hardware coverage and full Amiga-native filesystem semantics are still pending.
 
 Implemented and tested on the current emulator/hardfile setup:
 
@@ -61,6 +63,8 @@ Implemented and tested on the current emulator/hardfile setup:
 - `MaxTransfer` splitting
 - FatFs volume label get/set support
 - Standalone raw-media formatter tool (`fatso-format`) using FatFs `f_mkfs()`
+- Self-contained hybrid MBR/RDB formatting: `fatso-format ... hybrid YES` embeds `L:fatso` into an RDB `FSHD`/`LSEG` chain for boot-time import/automount
+- Hybrid/RDB converter tool (`fatso-disco`) for adding PC MBR entries to compatible existing RDB FAT/exFAT disks
 - Experimental handler-side `ACTION_FORMAT` support for AmigaDOS `Format()` / `Format DRIVE ...`
 - Standard AmigaDOS MS-DOS disk type (`ID_MSDOS_DISK`, `0x4d534400`) for Workbench/CrossDOS compatibility
 - Basic write safety:
@@ -78,6 +82,8 @@ Known remaining gaps:
 - Optional 64-bit block-device commands (`TD_READ64`/`TD_WRITE64`, NSD/SCSI direct)
 - exFAT hardening beyond the current small-volume 32-bit-limited FatFs enablement
 - Broader character set/Unicode policy beyond the current Western Latin-1-ish ↔ CP850 mapping
+- Full Amiga-native metadata semantics such as file comments, all protection bits, owner/group, links, and record locking
+- Boot/install validation for using fatso as a SYS: volume; current hybrid RDB automount support makes this plausible, but it is not yet a supported/released workflow
 
 ## Hardfile test images
 
@@ -552,7 +558,7 @@ Build an Amiga release archive with:
 make release
 ```
 
-This creates `dist/fatso-<version>.lha` containing `fatso.guide`, `L/fatso`, `C/fatso-format`, `C/fatso-probe`, `C/fatso-mount`, Workbench icons, and example `DOSDrivers/` entries. On AmigaOS, extract the archive and copy the drawers into place, for example:
+This creates `dist/fatso-<version>.lha` containing `fatso.guide`, `L/fatso`, `C/fatso-format`, `C/fatso-probe`, `C/fatso-mount`, `C/fatso-disco`, Workbench icons, and example `DOSDrivers/` entries. On AmigaOS, extract the archive and copy the drawers into place, for example:
 
 ```text
 Copy C/#? C:
@@ -590,7 +596,7 @@ export NDK32_INC=/opt/vbcc/NDK/NDK3.2/include_h
 export NDK32_LIB=/opt/vbcc/NDK/NDK3.2/lib
 ```
 
-The default build enables vbcc `-warnings-as-errors`, so compiler warnings are treated as build failures. It uses `-O1` because that currently produces a smaller handler than `-O2` with vbcc. The Makefile intentionally does not use vbcc `-ansi` because the Amiga NDK inline prototype headers rely on vbcc-specific extensions such as `__reg()`.
+The default build enables vbcc `-warnings-as-errors`, so compiler warnings are treated as build failures. It uses `-O1 -size` because that currently produces smaller handler/tool binaries than `-O2` with vbcc while preserving the RDB-safe single stripped hunk shape for `build/fatso`. The Makefile intentionally does not use vbcc `-ansi` because the Amiga NDK inline prototype headers rely on vbcc-specific extensions such as `__reg()`.
 
 The FatFs configuration is also size/memory oriented while keeping write, exFAT, LFN, label, protection/date, and formatting support enabled: LFN work buffers are allocated on the handler stack (`FF_USE_LFN=2`), and file data uses the shared FatFs sector window (`FF_FS_TINY=1`) instead of a private 512-byte buffer per open file.
 
@@ -607,6 +613,7 @@ fatso-probe dntrace     ; inspect a DOS DeviceNode
 fatso-probe fsrestrace  ; inspect FileSystem.resource
 fatso-probe dostest     ; AmigaDOS filesystem regression tests
 fatso-probe wbtrace     ; Workbench-style lock/rename trace
+fatso-probe voltrace    ; inspect DOS volume list
 ```
 
 `fatso-probe dostest` is an AmigaDOS regression test subcommand built into `build/fatso-probe`.
