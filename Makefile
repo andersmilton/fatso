@@ -6,7 +6,7 @@
 VC ?= /opt/vbcc/bin/vc
 VLINK ?= /opt/vbcc/bin/vlink
 TARGET ?= +aos68k
-CFLAGS ?= -c99 -warnings-as-errors -O1 -Ibuild -I/opt/vbcc/NDK/NDK3.2/include_h
+CFLAGS ?= -c99 -warnings-as-errors -O1 -size -Ibuild -I/opt/vbcc/NDK/NDK3.2/include_h
 VBCCLIB ?= /opt/vbcc/targets/m68k-amigaos/lib
 NDKLIB ?= /opt/vbcc/NDK/NDK3.2/lib
 LHA ?= /opt/homebrew/bin/lha
@@ -127,11 +127,11 @@ build/fatso-addfs: src/addfs.c | build
 build/fatso-patchdn: src/patchdn.c | build
 	$(VC) $(TARGET) $(CFLAGS) src/patchdn.c -o $@
 
-build/fatso-mount: src/mount.c src/fatso.h src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c build/version.h | build
-	$(VC) $(TARGET) $(CFLAGS) src/mount.c src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c -o $@
+build/fatso-mount: src/mount.c src/fatso.h src/amiga_diskio.c build/version.h | build
+	$(VC) $(TARGET) $(CFLAGS) src/mount.c src/amiga_diskio.c -o $@
 
-build/fatso-disco: src/disco.c src/fatso.h src/amiga_diskio.c src/debuglog.c build/version.h | build
-	$(VC) $(TARGET) $(CFLAGS) src/disco.c src/amiga_diskio.c src/debuglog.c -o $@
+build/fatso-disco: src/disco.c src/fatso.h src/amiga_diskio.c build/version.h | build
+	$(VC) $(TARGET) $(CFLAGS) src/disco.c src/amiga_diskio.c -o $@
 
 release: clean all
 	rm -rf $(DIST_DIR) $(DIST_LHA)

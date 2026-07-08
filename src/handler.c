@@ -29,8 +29,6 @@ struct DosLibrary *DOSBase;
 #define FATSO_MBR_TYPE_FAT32_LBA 0x0c
 #define FATSO_MBR_TYPE_EXFAT_NTFS 0x07
 
-static BYTE format_work[FATSO_FORMAT_WORK_SIZE];
-
 struct FatsoNotify {
   struct NotifyRequest *request;
   struct FatsoNotify *next;
@@ -1053,6 +1051,7 @@ static void handle_format(struct DosPacket *pkt) {
   LONG err;
   BYTE fmt;
   BYTE fs_type;
+  BYTE *format_work;
 
   if (fatso_has_user_objects()) {
     ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
@@ -1101,8 +1100,13 @@ static void handle_format(struct DosPacket *pkt) {
   opt.align = 1;
   opt.n_root = 512;
   opt.au_size = 0;
-  memset(format_work, 0, sizeof(format_work));
-  fres = f_mkfs(FATSO_FATFS_DRIVE, &opt, format_work, sizeof(format_work));
+  format_work = AllocMem(FATSO_FORMAT_WORK_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
+  if (format_work == NULL) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
+    return;
+  }
+  fres = f_mkfs(FATSO_FATFS_DRIVE, &opt, format_work, FATSO_FORMAT_WORK_SIZE);
+  FreeMem(format_work, FATSO_FORMAT_WORK_SIZE);
 
   if (fres != FR_OK) {
     ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(fres));

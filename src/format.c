@@ -38,7 +38,6 @@ const char fatso_format_version_string[] =
 #define MBR_TYPE_FAT32_LBA 0x0c
 #define MBR_TYPE_EXFAT_NTFS 0x07
 
-static BYTE format_work[FORMAT_WORK_SIZE];
 static FATFS format_fs;
 
 struct FormatMode {
@@ -652,6 +651,7 @@ int main(int argc, char **argv) {
   MKFS_PARM opt;
   FRESULT fr;
   BYTE detected_fs_type = 0;
+  BYTE *format_work;
   char fatfs_label[FF_MAX_LFN + 4];
   char converted_label[FF_MAX_LFN + 1];
 
@@ -807,8 +807,14 @@ int main(int argc, char **argv) {
 
   printf("f_mkfs begin requested=%s fmt=0x%02lx...\n", format_mode.want,
          (ULONG)opt.fmt);
-  memset(format_work, 0, sizeof(format_work));
-  fr = f_mkfs(FATSO_FATFS_DRIVE, &opt, format_work, sizeof(format_work));
+  format_work = AllocMem(FORMAT_WORK_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
+  if (format_work == NULL) {
+    printf("Could not allocate format work buffer.\n");
+    fatso_disk_close();
+    return RETURN_FAIL;
+  }
+  fr = f_mkfs(FATSO_FATFS_DRIVE, &opt, format_work, FORMAT_WORK_SIZE);
+  FreeMem(format_work, FORMAT_WORK_SIZE);
   printf("f_mkfs result=%ld\n", (LONG)fr);
   if (fr != FR_OK) {
     fatso_disk_close();

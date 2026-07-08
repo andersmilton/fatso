@@ -87,8 +87,6 @@ void fatso_remove_task_volume(void) {
   FreeMem(task_volume, sizeof(*task_volume));
 }
 
-#define g_fatso_volume (*fatso_current_volume())
-
 static int same_device_name(const char *a, const char *b) {
   while (*a != '\0' && *b != '\0') {
     char ca = *a++;
@@ -257,23 +255,21 @@ static LONG validate_geometry(struct FatsoVolume *vol) {
 }
 
 LONG fatso_disk_open(void) {
-  TRACE2("disk_open device=%s unit=%ld", g_fatso_volume.device_name,
-         g_fatso_volume.unit);
-
-  struct MsgPort *handler_port = g_fatso_volume.handler_port;
+  struct FatsoVolume *vol = fatso_current_volume();
   struct MsgPort *port;
   struct IOStdReq *io;
   LONG err;
 
-  g_fatso_volume.handler_port = handler_port;
-  g_fatso_volume.status = STA_NOINIT;
+  TRACE2("disk_open device=%s unit=%ld", vol->device_name, vol->unit);
 
-  if (g_fatso_volume.device_name[0] == '\0' || g_fatso_volume.de == NULL) {
+  vol->status = STA_NOINIT;
+
+  if (vol->device_name[0] == '\0' || vol->de == NULL) {
     return ERROR_DEVICE_NOT_MOUNTED;
   }
 
-  init_geometry_from_envec(&g_fatso_volume);
-  g_fatso_volume.read_only = FALSE;
+  init_geometry_from_envec(vol);
+  vol->read_only = FALSE;
 
   port = CreateMsgPort();
   if (port == NULL) {
@@ -286,9 +282,8 @@ LONG fatso_disk_open(void) {
     return ERROR_NO_FREE_STORE;
   }
 
-  err =
-      OpenDevice((CONST_STRPTR)g_fatso_volume.device_name, g_fatso_volume.unit,
-                 (struct IORequest *)io, g_fatso_volume.flags);
+  err = OpenDevice((CONST_STRPTR)vol->device_name, vol->unit,
+                   (struct IORequest *)io, vol->flags);
   TRACE1("OpenDevice err=%ld", err);
   if (err != 0) {
     DeleteIORequest((struct IORequest *)io);
@@ -296,15 +291,15 @@ LONG fatso_disk_open(void) {
     return ERROR_DEVICE_NOT_MOUNTED;
   }
 
-  if (same_device_name(g_fatso_volume.device_name, "mfm.device")) {
-    g_fatso_volume.mfm_de = *g_fatso_volume.de;
-    g_fatso_volume.mfm_de.de_SectorPerBlock = 1;
-    g_fatso_volume.mfm_de.de_SecOrg = 0;
-    g_fatso_volume.mfm_de.de_Reserved = 1;
-    g_fatso_volume.mfm_de.de_DosType = ID_MSDOS_DISK;
+  if (same_device_name(vol->device_name, "mfm.device")) {
+    vol->mfm_de = *vol->de;
+    vol->mfm_de.de_SectorPerBlock = 1;
+    vol->mfm_de.de_SecOrg = 0;
+    vol->mfm_de.de_Reserved = 1;
+    vol->mfm_de.de_DosType = ID_MSDOS_DISK;
 
     io->io_Command = MD_SETPARMS;
-    io->io_Data = &g_fatso_volume.mfm_de;
+    io->io_Data = &vol->mfm_de;
     io->io_Length = 0;
     io->io_Offset = 0;
     io->io_Actual = 0;
@@ -317,45 +312,48 @@ LONG fatso_disk_open(void) {
     }
   }
 
-  g_fatso_volume.io_port = port;
-  g_fatso_volume.io = io;
+  vol->io_port = port;
+  vol->io = io;
 
-  if (g_fatso_volume.block_count == 0 || g_fatso_volume.block_size == 0) {
-    err = query_device_geometry(&g_fatso_volume);
+  if (vol->block_count == 0 || vol->block_size == 0) {
+    err = query_device_geometry(vol);
     if (err != 0) {
       fatso_disk_close();
       return err;
     }
   }
 
-  err = validate_geometry(&g_fatso_volume);
+  err = validate_geometry(vol);
   if (err != 0) {
     fatso_disk_close();
     return err;
   }
 
-  g_fatso_volume.status = 0;
-  probe_write_protect(&g_fatso_volume);
+  vol->status = 0;
+  probe_write_protect(vol);
   return 0;
 }
 
 void fatso_disk_close(void) {
-  if (g_fatso_volume.io != NULL) {
-    CloseDevice((struct IORequest *)g_fatso_volume.io);
-    DeleteIORequest((struct IORequest *)g_fatso_volume.io);
-    g_fatso_volume.io = NULL;
+  struct FatsoVolume *vol = fatso_current_volume();
+
+  if (vol->io != NULL) {
+    CloseDevice((struct IORequest *)vol->io);
+    DeleteIORequest((struct IORequest *)vol->io);
+    vol->io = NULL;
   }
 
-  if (g_fatso_volume.io_port != NULL) {
-    DeleteMsgPort(g_fatso_volume.io_port);
-    g_fatso_volume.io_port = NULL;
+  if (vol->io_port != NULL) {
+    DeleteMsgPort(vol->io_port);
+    vol->io_port = NULL;
   }
 
-  g_fatso_volume.status = STA_NOINIT;
+  vol->status = STA_NOINIT;
 }
 
 LONG fatso_disk_sync(void) {
-  struct IOStdReq *io = g_fatso_volume.io;
+  struct FatsoVolume *vol = fatso_current_volume();
+  struct IOStdReq *io = vol->io;
 
   if (io == NULL) {
     return ERROR_DEVICE_NOT_MOUNTED;
@@ -369,8 +367,8 @@ LONG fatso_disk_sync(void) {
 
   DoIO((struct IORequest *)io);
   if (io->io_Error == 0) {
-    g_fatso_volume.dirty = FALSE;
-    g_fatso_volume.write_error = 0;
+    vol->dirty = FALSE;
+    vol->write_error = 0;
     return 0;
   }
 
@@ -383,25 +381,25 @@ LONG fatso_disk_sync(void) {
     io->io_Actual = 0;
     DoIO((struct IORequest *)io);
     if (io->io_Error == 0) {
-      g_fatso_volume.dirty = FALSE;
-      g_fatso_volume.write_error = 0;
+      vol->dirty = FALSE;
+      vol->write_error = 0;
       return 0;
     }
   }
 #endif
 
-  g_fatso_volume.write_error = ERROR_SEEK_ERROR;
+  vol->write_error = ERROR_SEEK_ERROR;
   return ERROR_SEEK_ERROR;
 }
 
-static DRESULT transfer(ULONG command, FF_BYTE *buff, LBA_t sector,
-                        UINT count) {
-  struct IOStdReq *io = g_fatso_volume.io;
+static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
+                        LBA_t sector, UINT count) {
+  struct IOStdReq *io = vol->io;
   ULONG sectors_left;
   ULONG current_sector;
   FF_BYTE *current_buffer;
 
-  if (io == NULL || (g_fatso_volume.status & STA_NOINIT)) {
+  if (io == NULL || (vol->status & STA_NOINIT)) {
     return RES_NOTRDY;
   }
 
@@ -409,7 +407,7 @@ static DRESULT transfer(ULONG command, FF_BYTE *buff, LBA_t sector,
     return RES_PARERR;
   }
 
-  if (g_fatso_volume.block_size != 512) {
+  if (vol->block_size != 512) {
     return RES_PARERR;
   }
 
@@ -430,17 +428,16 @@ static DRESULT transfer(ULONG command, FF_BYTE *buff, LBA_t sector,
     sectors_this_time = sectors_left;
     bytes_this_time = sectors_this_time << 9;
 
-    if (g_fatso_volume.max_transfer != 0 &&
-        bytes_this_time > g_fatso_volume.max_transfer) {
-      sectors_this_time = g_fatso_volume.max_transfer >> 9;
+    if (vol->max_transfer != 0 && bytes_this_time > vol->max_transfer) {
+      sectors_this_time = vol->max_transfer >> 9;
       if (sectors_this_time == 0) {
         sectors_this_time = 1;
       }
       bytes_this_time = sectors_this_time << 9;
     }
 
-    block = g_fatso_volume.first_block + current_sector;
-    if (block < g_fatso_volume.first_block ||
+    block = vol->first_block + current_sector;
+    if (block < vol->first_block ||
         block > (FATSO_CLASSIC_IO_MAX_OFFSET >> 9) ||
         sectors_this_time - 1 > (FATSO_CLASSIC_IO_MAX_OFFSET >> 9) - block) {
       return RES_PARERR;
@@ -460,11 +457,11 @@ static DRESULT transfer(ULONG command, FF_BYTE *buff, LBA_t sector,
     TRACE2("io done err=%ld actual=%ld", io->io_Error, io->io_Actual);
     if (io->io_Error != 0) {
       if (io->io_Error == TDERR_WriteProt) {
-        g_fatso_volume.read_only = TRUE;
-        g_fatso_volume.write_error = ERROR_DISK_WRITE_PROTECTED;
+        vol->read_only = TRUE;
+        vol->write_error = ERROR_DISK_WRITE_PROTECTED;
         return RES_WRPRT;
       }
-      g_fatso_volume.write_error = ERROR_SEEK_ERROR;
+      vol->write_error = ERROR_SEEK_ERROR;
       return RES_ERROR;
     }
 
@@ -477,44 +474,52 @@ static DRESULT transfer(ULONG command, FF_BYTE *buff, LBA_t sector,
 }
 
 DSTATUS disk_initialize(FF_BYTE pdrv) {
+  struct FatsoVolume *vol = fatso_current_volume();
+
   if (pdrv != 0) {
     return STA_NOINIT;
   }
 
-  return (DSTATUS)g_fatso_volume.status;
+  return (DSTATUS)vol->status;
 }
 
 DSTATUS disk_status(FF_BYTE pdrv) {
+  struct FatsoVolume *vol = fatso_current_volume();
+
   if (pdrv != 0) {
     return STA_NOINIT;
   }
 
-  return (DSTATUS)g_fatso_volume.status;
+  return (DSTATUS)vol->status;
 }
 
 DRESULT disk_read(FF_BYTE pdrv, FF_BYTE *buff, LBA_t sector, UINT count) {
+  struct FatsoVolume *vol = fatso_current_volume();
+
   if (pdrv != 0) {
     return RES_PARERR;
   }
 
-  return transfer(CMD_READ, buff, sector, count);
+  return transfer(vol, CMD_READ, buff, sector, count);
 }
 
 #if FF_FS_READONLY == 0
 DRESULT disk_write(FF_BYTE pdrv, const FF_BYTE *buff, LBA_t sector,
                    UINT count) {
+  struct FatsoVolume *vol = fatso_current_volume();
+
   if (pdrv != 0) {
     return RES_PARERR;
   }
 
-  if (g_fatso_volume.read_only) {
+  if (vol->read_only) {
     return RES_WRPRT;
   }
 
   {
-    DRESULT res = transfer(CMD_WRITE, (FF_BYTE *)buff, sector, count);
+    DRESULT res = transfer(vol, CMD_WRITE, (FF_BYTE *)buff, sector, count);
     if (res == RES_OK) {
-      g_fatso_volume.dirty = TRUE;
+      vol->dirty = TRUE;
     }
     return res;
   }
@@ -522,11 +527,13 @@ DRESULT disk_write(FF_BYTE pdrv, const FF_BYTE *buff, LBA_t sector,
 #endif
 
 DRESULT disk_ioctl(FF_BYTE pdrv, FF_BYTE cmd, void *buff) {
+  struct FatsoVolume *vol = fatso_current_volume();
+
   if (pdrv != 0) {
     return RES_PARERR;
   }
 
-  if (g_fatso_volume.status & STA_NOINIT) {
+  if (vol->status & STA_NOINIT) {
     return RES_NOTRDY;
   }
 
@@ -537,13 +544,13 @@ DRESULT disk_ioctl(FF_BYTE pdrv, FF_BYTE cmd, void *buff) {
   case GET_SECTOR_COUNT:
     if (buff == NULL)
       return RES_PARERR;
-    *(LBA_t *)buff = (LBA_t)g_fatso_volume.block_count;
+    *(LBA_t *)buff = (LBA_t)vol->block_count;
     return RES_OK;
 
   case GET_SECTOR_SIZE:
     if (buff == NULL)
       return RES_PARERR;
-    *(WORD *)buff = (WORD)g_fatso_volume.block_size;
+    *(WORD *)buff = (WORD)vol->block_size;
     return RES_OK;
 
   case GET_BLOCK_SIZE:
