@@ -108,8 +108,9 @@ static void put_le32(BYTE *buf, ULONG offset, ULONG value) {
 }
 
 static ULONG get_be32(const BYTE *buf, ULONG offset) {
-  return ((ULONG)buf[offset + 0] << 24) | ((ULONG)buf[offset + 1] << 16) |
-         ((ULONG)buf[offset + 2] << 8) | (ULONG)buf[offset + 3];
+  const UBYTE *ubuf = (const UBYTE *)buf;
+  return ((ULONG)ubuf[offset + 0] << 24) | ((ULONG)ubuf[offset + 1] << 16) |
+         ((ULONG)ubuf[offset + 2] << 8) | (ULONG)ubuf[offset + 3];
 }
 
 static void set_rdb_checksum(BYTE *buf, ULONG summed_longs) {

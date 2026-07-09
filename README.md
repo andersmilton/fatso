@@ -65,7 +65,7 @@ Implemented and tested on the current emulator/hardfile setup:
 - Standalone raw-media formatter tool (`fatso-format`) using FatFs `f_mkfs()`
 - Self-contained hybrid MBR/RDB formatting: `fatso-format ... hybrid YES` embeds `L:fatso` into an RDB `FSHD`/`LSEG` chain for boot-time import/automount
 - Hybrid/RDB converter tool (`fatso-disco`) for adding PC MBR entries to compatible existing RDB FAT/exFAT disks
-- Experimental handler-side `ACTION_FORMAT` support for AmigaDOS `Format()` / `Format DRIVE ...`
+- Experimental handler-side `ACTION_FORMAT` support for AmigaDOS `Format()` / `Format DRIVE ...`, including whole-disk FAT32/exFAT hybrid promotion with embedded `L:fatso` in the RDB `FSHD`/`LSEG` chain
 - Standard AmigaDOS MS-DOS disk type (`ID_MSDOS_DISK`, `0x4d534400`) for Workbench/CrossDOS compatibility
 - Basic write safety:
   - write-protect latch/probe where supported
@@ -80,7 +80,7 @@ Known remaining gaps:
 - Bounce buffers for `Mask`/memory constraints
 - `BufMemType`-aware transfer allocation
 - Optional 64-bit block-device commands (`TD_READ64`/`TD_WRITE64`, NSD/SCSI direct)
-- exFAT hardening beyond the current small-volume 32-bit-limited FatFs enablement
+- exFAT hardening beyond the current small-volume 32-bit-limited FatFs enablement; newly formatted exFAT volumes use the standard Windows/macOS upcase table for better host automount compatibility
 - Broader character set/Unicode policy beyond the current Western Latin-1-ish ↔ CP850 mapping
 - Full Amiga-native metadata semantics such as file comments, all protection bits, owner/group, links, and record locking
 - Boot/install validation for using fatso as a SYS: volume; current hybrid RDB automount support makes this plausible, but it is not yet a supported/released workflow
@@ -361,7 +361,13 @@ This copies `misc/mbr_mixed.hdf` to `misc/hybrid_mbr_rdb.hdf`, keeps the sector-
 | 3+ | `LSEG` | LoadSeg chain containing `build/fatso` |
 | after `LSEG` | `PART` | remaining RDB partitions: `MBR16`, `MBR32`, `MBREXF` |
 
-The generated RDB uses valid big-endian RDB checksums, embeds the current `build/fatso` handler binary as an RDB `LSEG` chain, and leaves all FAT/exFAT payload blocks untouched. Build the canonical handler first:
+The generated RDB uses valid big-endian RDB checksums, embeds the current `build/fatso` handler binary as an RDB `LSEG` chain, and leaves all FAT/exFAT payload blocks untouched. The raw `.hdf` can be attached directly by emulators and by macOS with `-imagekey diskimage-class=CRawDiskImage`. Windows' built-in image mounter expects VHD/VHDX containers rather than arbitrary raw HDF files; for Windows smoke tests, wrap the raw image in a fixed VHD footer:
+
+```sh
+python3 tools/make_fixed_vhd.py misc/hybrid_mbr_rdb.hdf misc/hybrid_mbr_rdb.vhd
+```
+
+The `.vhd` contains the same sector data plus a 512-byte fixed-VHD footer. Build the canonical handler first:
 
 ```sh
 make build/fatso
@@ -474,7 +480,7 @@ Freshly formatted FAT12/FAT16/FAT32/exFAT images have passed `fatso-probe fatfs`
 
 ### AmigaDOS `Format` / handler-side `ACTION_FORMAT`
 
-The handler also implements experimental `ACTION_FORMAT`, so AmigaDOS formatting tools can call `Format()` on a mounted fatso device. If the mounted handler covers a raw whole disk (`LowCyl=0`) and the selected/preserved format is FAT32 or exFAT, handler-side formatting also promotes the media to a single hybrid MBR/RDB partition before formatting. Existing partition mounts remain partition-local. Unlike standalone `fatso-format`, this handler-side path does not currently embed `L:fatso` into an RDB `FSHD`/`LSEG` chain, because doing DOS file I/O from inside the live handler is riskier. Use standalone `fatso-format ... hybrid YES` when you need a fully self-contained automounting disk. The filesystem type selection is intentionally not based on the public device name (`FAT0:`, `PC0:`, etc.):
+The handler also implements experimental `ACTION_FORMAT`, so AmigaDOS formatting tools can call `Format()` on a mounted fatso device. If the mounted handler covers a raw whole disk (`LowCyl=0`) and the selected/preserved format is FAT32 or exFAT, handler-side formatting promotes the media to a single hybrid MBR/RDB partition before formatting. Existing partition mounts remain partition-local. For whole-disk FAT32/exFAT promotion, the handler now reads `L:fatso` and embeds it into an RDB `FSHD`/`LSEG` chain, matching standalone `fatso-format ... hybrid YES` so the resulting disk is self-contained for RDB boot-time import/automount. Because the live handler reads `L:fatso`, make sure `L:fatso` is installed and current before using AmigaDOS `Format` to create hybrid media. The filesystem type selection is intentionally not based on the public device name (`FAT0:`, `PC0:`, etc.):
 
 - If the target already contains a readable exFAT filesystem, handler-side format preserves exFAT.
 - FAT targets use FatFs automatic FAT12/FAT16/FAT32 selection from geometry, so FAT32 is selected when the media is too large for FAT16.
@@ -499,11 +505,11 @@ Format DRIVE EXFAT: NAME EXFATTEST
 
 Important limitations:
 
-- FAT32/exFAT whole-disk targets are promoted to single-partition hybrid MBR/RDB media; existing partition mounts stay partition-local.
+- FAT32/exFAT whole-disk targets are promoted to single-partition hybrid MBR/RDB media with an embedded `L:fatso` handler; existing partition mounts stay partition-local.
 - The target must not have open files/locks/Workbench windows; the handler returns `ERROR_OBJECT_IN_USE` if it sees active user objects.
 - Start with disposable images and verify afterwards with `fatso-probe fatfs`, `fatso-probe mbrscan`, `fatso-probe rdbscan`, `List`, and `fatso-probe dostest`.
 
-CLI `Format DRIVE ... NAME ...` and `QUICK` formatting have been validated on disposable images.
+CLI `Format DRIVE ... NAME ...` and `QUICK` formatting have been validated on disposable images, including a whole-disk FAT32 hybrid promotion whose RDB `FSHD`/`LSEG` chain was checksum-clean and mounted on both AmigaOS and Windows/macOS as an MBR disk.
 
 ## Charset policy
 
@@ -555,8 +561,8 @@ The Amiga release archive is `dist/fatso-<version>.lha`. It contains `fatso.guid
 On AmigaOS, extract the archive and enter the drawer:
 
 ```text
-lha x fatso-0.1-alpha3.lha RAM:
-CD RAM:fatso-0.1-alpha3
+lha x fatso-0.1-alpha4.lha RAM:
+CD RAM:fatso-0.1-alpha4
 ```
 
 The included AmigaDOS script installs the core handler and tools:
@@ -725,7 +731,9 @@ Known Workbench caveat: renaming the disk icon while its volume window is open c
 
 ## exFAT status and plan
 
-FatFs exFAT support is enabled for small-volume experiments:
+FatFs exFAT support is enabled for small-volume experiments. fatso's formatter uses the standard compressed exFAT upcase table (`5836` bytes, checksum `0xe619d30d`) because macOS and Windows are stricter about this during automount than FatFs' default generated table.
+
+FatFs configuration:
 
 ```c
 #define FF_FS_EXFAT 1

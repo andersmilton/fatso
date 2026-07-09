@@ -53,8 +53,8 @@ build/version.h: VERSION | build
 	  echo '#define FATSO_VERSION_H'; \
 	  echo "#define FATSO_VERSION \"$$ver\""; \
 	  echo '#define FATSO_AMIGA_VERSION "0.1"'; \
-	  echo '#define FATSO_VERSION_DATE "08.07.2026"'; \
-	  echo '#define FATSO_VER_STRING "$$VER: fatso 0.1 (08.07.2026) fatso '"$$ver"'"'; \
+	  echo '#define FATSO_VERSION_DATE "09.07.2026"'; \
+	  echo '#define FATSO_VER_STRING "$$VER: fatso 0.1 (09.07.2026) fatso '"$$ver"'"'; \
 	  echo '#endif'; \
 	} > $@
 
@@ -76,7 +76,7 @@ build/charset.o: src/charset.c src/fatso.h | build
 build/ffsystem_amiga.o: src/ffsystem_amiga.c src/fatso.h | build
 	$(VC) $(TARGET) $(CFLAGS) -c src/ffsystem_amiga.c -o $@
 
-build/ff.o: fatfs/ff.c fatfs/ff.h fatfs/ffconf.h | build
+build/ff.o: fatfs/ff.c fatfs/ff.h fatfs/ffconf.h fatfs/exfat_upcase.h | build
 	$(VC) $(TARGET) $(CFLAGS) -c fatfs/ff.c -o $@
 
 build/ffunicode.o: fatfs/ffunicode.c fatfs/ff.h fatfs/ffconf.h | build

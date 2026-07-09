@@ -45,8 +45,8 @@ Quick start
 
 Extract the release archive on the Amiga and enter the drawer:
 
-  lha x fatso-0.1-alpha3.lha RAM:
-  CD RAM:fatso-0.1-alpha3
+  lha x fatso-0.1-alpha4.lha RAM:
+  CD RAM:fatso-0.1-alpha4
 
 Install the core handler and tools:
 
@@ -195,8 +195,8 @@ Installing fatso from a release archive
 
 Extract the release archive, then enter the extracted drawer:
 
-  lha x fatso-0.1-alpha3.lha RAM:
-  CD RAM:fatso-0.1-alpha3
+  lha x fatso-0.1-alpha4.lha RAM:
+  CD RAM:fatso-0.1-alpha4
 
 The easiest core install is the included AmigaDOS script:
 
@@ -403,10 +403,22 @@ private fatso DosType:
 
   0x4654534f   FTSO
 
-A hybrid disk created by current fatso-format or the host-side hybrid
-image generator embeds the canonical fatso handler in an RDB FSHD/LSEG
-chain.  On boot, AmigaOS can import that embedded filesystem and mount
-RDB partitions without running fatso-mount.
+A hybrid disk created by current fatso-format, handler-side Format, or
+the host-side hybrid image generator embeds the canonical fatso handler
+in an RDB FSHD/LSEG chain.  On boot, AmigaOS can import that embedded
+filesystem and mount RDB partitions without running fatso-mount.
+
+Windows VHD wrapper
+
+The checked-in test images are raw HDF/IMG-style disk images.  Windows'
+built-in image mounter expects VHD/VHDX containers, not arbitrary raw
+HDF files.  To try the same sector data on Windows, create a fixed VHD
+on the host:
+
+  python3 tools/make_fixed_vhd.py misc/hybrid_mbr_rdb.hdf misc/hybrid_mbr_rdb.vhd
+
+The VHD contains the unchanged hybrid MBR/RDB image plus a 512-byte fixed
+VHD footer.
 
 Converting an existing RDB disk
 
@@ -513,7 +525,8 @@ It also embeds L:fatso in a full checksummed RDB FSHD/LSEG chain.  This
 makes the disk self-contained for AmigaOS RDB boot-time filesystem
 import and automounting.  Hybrid formatting fails if L:fatso is missing
 or unreadable, so install the current canonical handler before creating
-hybrid disks.
+hybrid disks.  exFAT formatting uses the standard Windows/macOS upcase
+table for better host automount compatibility.
 
 @ENDNODE
 
@@ -540,9 +553,10 @@ Behavior
   - Whole-disk FAT32 or exFAT targets are promoted to a single
     hybrid MBR/RDB partition before formatting.
 
-  - Unlike standalone fatso-format, handler-side Format does not embed
-    L:fatso into an RDB FSHD/LSEG chain.  Use fatso-format when you
-    need a fully self-contained automounting hybrid disk.
+  - During whole-disk FAT32/exFAT promotion, handler-side Format reads
+    L:fatso and embeds it into an RDB FSHD/LSEG chain, matching
+    fatso-format hybrid output.  Install the current canonical L:fatso
+    before creating hybrid media.
 
   - If the target already contains readable exFAT, handler-side
     format preserves exFAT.

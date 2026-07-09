@@ -22,6 +22,9 @@
 #include <string.h>
 #include "ff.h"			/* Basic definitions and declarations of API */
 #include "diskio.h"		/* Declarations of MAI */
+#if FF_FS_EXFAT && FF_USE_MKFS
+#include "exfat_upcase.h"
+#endif
 
 /*--------------------------------------------------------------------------
 
@@ -6210,19 +6213,19 @@ FRESULT f_mkfs (
 		szb_bit = (n_clst + 7) / 8;								/* Size of allocation bitmap */
 		clen[0] = (szb_bit + sz_au * ss - 1) / (sz_au * ss);	/* Number of allocation bitmap clusters */
 
-		/* Create a compressed up-case table */
+		/* Create the standard compressed exFAT up-case table */
 		sect = b_data + sz_au * clen[0];	/* Table start sector */
 		sum = 0;							/* Table checksum to be stored in the 82 entry */
 		st = 0; si = 0; i = 0; j = 0; szb_case = 0;
 		do {
 			switch (st) {
 			case 0:
-				ch = (WCHAR)ff_wtoupper(si);	/* Get an up-case char */
+				ch = (WCHAR)fatso_exfat_upcase(si);	/* Get an up-case char */
 				if (ch != si) {
 					si++; break;		/* Store the up-case char if exist */
 				}
-				for (j = 1; (WCHAR)(si + j) && (WCHAR)(si + j) == ff_wtoupper((WCHAR)(si + j)); j++) ;	/* Get run length of no-case block */
-				if (j >= 128) {
+				for (j = 1; (WCHAR)(si + j) && (WCHAR)(si + j) == fatso_exfat_upcase((WCHAR)(si + j)); j++) ;	/* Get run length of no-case block */
+				if (j >= 128 && fatso_exfat_upcase_compress_identity(si)) {
 					ch = 0xFFFF; st = 2; break;	/* Compress the no-case block if run is >= 128 chars */
 				}
 				st = 1;			/* Do not compress short run */
@@ -6245,6 +6248,7 @@ FRESULT f_mkfs (
 				sect += n; i = 0;
 			}
 		} while (si);
+		if (sum != FATSO_EXFAT_UPCASE_SUM || szb_case != FATSO_EXFAT_UPCASE_SIZE) LEAVE_MKFS(FR_INT_ERR);
 		clen[1] = (szb_case + sz_au * ss - 1) / (sz_au * ss);	/* Number of up-case table clusters */
 		clen[2] = 1;	/* Number of root directory clusters */
 
