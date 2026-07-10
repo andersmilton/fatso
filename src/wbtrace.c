@@ -256,10 +256,12 @@ static void print_exall(const char *label, const char *path) {
     while (ead != NULL && total < 20 && eac->eac_Entries > 0) {
       printf("%s ExAll entry name=%s type=%ld size=%lu prot=%lx days=%lu "
              "mins=%lu ticks=%lu comment=%s\n",
-             label, ead->ed_Name != NULL ? ead->ed_Name : "(null)",
+             label,
+             ead->ed_Name != NULL ? (const char *)ead->ed_Name : "(null)",
              ead->ed_Type, ead->ed_Size, ead->ed_Prot, ead->ed_Days,
              ead->ed_Mins, ead->ed_Ticks,
-             ead->ed_Comment != NULL ? ead->ed_Comment : "(null)");
+             ead->ed_Comment != NULL ? (const char *)ead->ed_Comment
+                                     : "(null)");
       total++;
       ead = ead->ed_Next;
     }

@@ -156,7 +156,7 @@ void fatso_notify_change(const char *path) {
     fatso_log("wb notify change path=%s request=%s flags=%lx",
               path != NULL ? path : "(null)",
               notify->request != NULL && notify->request->nr_Name != NULL
-                  ? notify->request->nr_Name
+                  ? (const char *)notify->request->nr_Name
                   : "(null)",
               notify->request != NULL ? notify->request->nr_Flags : 0);
     send_notify(notify->request);
@@ -494,9 +494,9 @@ LONG fatso_mount(struct FileSysStartupMsg *startup) {
   return 0;
 }
 
-static ULONG ld_le32(const BYTE *p) {
-  return (ULONG)(UBYTE)p[0] | ((ULONG)(UBYTE)p[1] << 8) |
-         ((ULONG)(UBYTE)p[2] << 16) | ((ULONG)(UBYTE)p[3] << 24);
+static ULONG ld_le32(const UBYTE *p) {
+  return (ULONG)p[0] | ((ULONG)p[1] << 8) | ((ULONG)p[2] << 16) |
+         ((ULONG)p[3] << 24);
 }
 
 static int mbr_type_is_fat(UBYTE type) {
@@ -514,7 +514,7 @@ static int mbr_type_is_fat(UBYTE type) {
   }
 }
 
-static int sector_looks_like_fat_vbr(const BYTE *sector) {
+static int sector_looks_like_fat_vbr(const UBYTE *sector) {
   if (sector[510] != 0x55 || sector[511] != 0xaa) {
     return FALSE;
   }
@@ -540,8 +540,8 @@ static int sector_looks_like_fat_vbr(const BYTE *sector) {
 }
 
 static LONG auto_select_single_mbr_partition(void) {
-  BYTE mbr[512];
-  BYTE vbr[512];
+  UBYTE mbr[512];
+  UBYTE vbr[512];
   ULONG selected_start = 0;
   ULONG selected_count = 0;
   int selected = 0;
@@ -560,7 +560,7 @@ static LONG auto_select_single_mbr_partition(void) {
   }
 
   for (i = 0; i < 4; i++) {
-    const BYTE *entry = mbr + 446 + i * 16;
+    const UBYTE *entry = mbr + 446 + i * 16;
     UBYTE type = entry[4];
     ULONG start = ld_le32(entry + 8);
     ULONG count = ld_le32(entry + 12);
@@ -773,27 +773,26 @@ static void handle_info(struct DosPacket *pkt) {
   ReplyPkt(pkt, DOSTRUE, 0);
 }
 
-static void put_be32(BYTE *buf, ULONG offset, ULONG value) {
-  buf[offset + 0] = (BYTE)(value >> 24);
-  buf[offset + 1] = (BYTE)(value >> 16);
-  buf[offset + 2] = (BYTE)(value >> 8);
-  buf[offset + 3] = (BYTE)value;
+static void put_be32(UBYTE *buf, ULONG offset, ULONG value) {
+  buf[offset + 0] = (UBYTE)(value >> 24);
+  buf[offset + 1] = (UBYTE)(value >> 16);
+  buf[offset + 2] = (UBYTE)(value >> 8);
+  buf[offset + 3] = (UBYTE)value;
 }
 
-static void put_le32(BYTE *buf, ULONG offset, ULONG value) {
-  buf[offset + 0] = (BYTE)value;
-  buf[offset + 1] = (BYTE)(value >> 8);
-  buf[offset + 2] = (BYTE)(value >> 16);
-  buf[offset + 3] = (BYTE)(value >> 24);
+static void put_le32(UBYTE *buf, ULONG offset, ULONG value) {
+  buf[offset + 0] = (UBYTE)value;
+  buf[offset + 1] = (UBYTE)(value >> 8);
+  buf[offset + 2] = (UBYTE)(value >> 16);
+  buf[offset + 3] = (UBYTE)(value >> 24);
 }
 
-static ULONG get_be32(const BYTE *buf, ULONG offset) {
-  const UBYTE *ubuf = (const UBYTE *)buf;
-  return ((ULONG)ubuf[offset + 0] << 24) | ((ULONG)ubuf[offset + 1] << 16) |
-         ((ULONG)ubuf[offset + 2] << 8) | (ULONG)ubuf[offset + 3];
+static ULONG get_be32(const UBYTE *buf, ULONG offset) {
+  return ((ULONG)buf[offset + 0] << 24) | ((ULONG)buf[offset + 1] << 16) |
+         ((ULONG)buf[offset + 2] << 8) | (ULONG)buf[offset + 3];
 }
 
-static void set_rdb_checksum(BYTE *buf, ULONG summed_longs) {
+static void set_rdb_checksum(UBYTE *buf, ULONG summed_longs) {
   ULONG i;
   ULONG sum = 0;
 
@@ -804,13 +803,13 @@ static void set_rdb_checksum(BYTE *buf, ULONG summed_longs) {
   put_be32(buf, 8, 0UL - sum);
 }
 
-static void put_bstr(BYTE *dst, ULONG size, const char *name) {
+static void put_bstr(UBYTE *dst, ULONG size, const char *name) {
   ULONG len = strlen(name);
   if (len >= size) {
     len = size - 1;
   }
   memset(dst, 0, size);
-  dst[0] = (BYTE)len;
+  dst[0] = (UBYTE)len;
   memcpy(&dst[1], name, len);
 }
 
@@ -860,7 +859,7 @@ static LONG read_file_to_mem(const char *path, UBYTE **out_data,
   return 0;
 }
 
-static void build_format_rdb_block(BYTE *buf, ULONG total_sectors,
+static void build_format_rdb_block(UBYTE *buf, ULONG total_sectors,
                                    ULONG high_rdsk_block) {
   memset(buf, 0, 512);
   put_be32(buf, 0, FATSO_RDB_ID_RDSK);
@@ -900,9 +899,9 @@ static void build_format_rdb_block(BYTE *buf, ULONG total_sectors,
   set_rdb_checksum(buf, 64);
 }
 
-static void build_format_part_block(BYTE *buf, ULONG part_start,
+static void build_format_part_block(UBYTE *buf, ULONG part_start,
                                     ULONG part_sectors, const char *name) {
-  BYTE *env;
+  UBYTE *env;
 
   memset(buf, 0, 512);
   put_be32(buf, 0, FATSO_RDB_ID_PART);
@@ -934,7 +933,7 @@ static void build_format_part_block(BYTE *buf, ULONG part_start,
   set_rdb_checksum(buf, 128);
 }
 
-static void build_format_fshd_block(BYTE *buf) {
+static void build_format_fshd_block(UBYTE *buf) {
   memset(buf, 0, 512);
   put_be32(buf, 0, FATSO_RDB_ID_FSHD);
   put_be32(buf, 4, 128);
@@ -956,7 +955,7 @@ static void build_format_fshd_block(BYTE *buf) {
   set_rdb_checksum(buf, 128);
 }
 
-static void build_format_lseg_block(BYTE *buf, ULONG next_block,
+static void build_format_lseg_block(UBYTE *buf, ULONG next_block,
                                     const UBYTE *payload, ULONG payload_size) {
   memset(buf, 0, 512);
   put_be32(buf, 0, FATSO_RDB_ID_LSEG);
@@ -969,7 +968,7 @@ static void build_format_lseg_block(BYTE *buf, ULONG next_block,
   set_rdb_checksum(buf, 128);
 }
 
-static void build_format_mbr_entry(BYTE *entry, BYTE type, ULONG start,
+static void build_format_mbr_entry(UBYTE *entry, UBYTE type, ULONG start,
                                    ULONG count) {
   memset(entry, 0, 16);
   entry[1] = 0xfe;
@@ -984,8 +983,8 @@ static void build_format_mbr_entry(BYTE *entry, BYTE type, ULONG start,
 }
 
 static LONG promote_whole_disk_to_hybrid(BYTE fmt) {
-  BYTE block[512];
-  BYTE mbr_type;
+  UBYTE block[512];
+  UBYTE mbr_type;
   const char *rdb_name;
   ULONG total_sectors;
   ULONG part_sectors;
@@ -1882,7 +1881,8 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
     }
 
     fatso_log("wb add_notify name=%s flags=%lx port=%lx task=%lx sig=%ld",
-              nr->nr_Name != NULL ? nr->nr_Name : "(null)", nr->nr_Flags,
+              nr->nr_Name != NULL ? (const char *)nr->nr_Name : "(null)",
+              nr->nr_Flags,
               (ULONG)nr->nr_stuff.nr_Msg.nr_Port,
               (ULONG)nr->nr_stuff.nr_Signal.nr_Task,
               (LONG)nr->nr_stuff.nr_Signal.nr_SignalNum);
@@ -1922,7 +1922,8 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
 
     if (nr != NULL) {
       fatso_log("wb remove_notify name=%s flags=%lx msgcount=%ld",
-                nr->nr_Name != NULL ? nr->nr_Name : "(null)", nr->nr_Flags,
+                nr->nr_Name != NULL ? (const char *)nr->nr_Name : "(null)",
+                nr->nr_Flags,
                 nr->nr_MsgCount);
       for (link = &active_notifies; *link != NULL; link = &(*link)->next) {
         if ((*link)->request == nr) {

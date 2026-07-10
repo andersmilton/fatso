@@ -3,16 +3,18 @@
 # SPDX-License-Identifier: MIT
 # Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
 
-VBCC ?= /opt/vbcc
-NDK32_INC ?= $(VBCC)/NDK/NDK3.2/include_h
-NDK32_ROOT ?= $(patsubst %/include_h,%,$(NDK32_INC))
-NDK32_LIB ?= $(NDK32_ROOT)/lib
-VC ?= $(VBCC)/bin/vc
-VLINK ?= $(VBCC)/bin/vlink
-TARGET ?= +aos68k
-CFLAGS ?= -c99 -warnings-as-errors -O1 -size -Ibuild -I$(NDK32_INC)
-VBCCLIB ?= $(VBCC)/targets/m68k-amigaos/lib
-NDKLIB ?= $(NDK32_LIB)
+CROSS_COMPILE ?= m68k-amigaos-
+CC = $(CROSS_COMPILE)gcc
+CPUFLAGS ?= -m68000
+CRTFLAGS ?= -mcrt=nix20
+LTOFLAGS ?= -flto=auto
+CPPFLAGS ?= -Ibuild
+CFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) -std=c99 -Os
+ASFLAGS ?= $(CPUFLAGS)
+LDFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) -s
+HANDLER_LDFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) -nostartfiles -s \
+	-Wl,-T,tools/fatso-gcc.ld
+NDK32_ROOT ?= /opt/vbcc/NDK/NDK3.2
 LHA ?= /opt/homebrew/bin/lha
 PYTHON ?= python3
 VERSION := $(shell cat VERSION)
@@ -28,6 +30,8 @@ OBJS = \
 	build/ffsystem_amiga.o \
 	build/ff.o \
 	build/ffunicode.o
+
+HANDLER_STARTUP_OBJ = build/handler_startup.o
 
 PROBE_OBJS = \
 	build/probe_dispatch.o \
@@ -59,83 +63,86 @@ build/version.h: VERSION | build
 	} > $@
 
 build/handler.o: src/handler.c src/fatso.h build/version.h | build
-	$(VC) $(TARGET) $(CFLAGS) -c src/handler.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/handler.c -o $@
 
 build/amiga_diskio.o: src/amiga_diskio.c src/fatso.h | build
-	$(VC) $(TARGET) $(CFLAGS) -c src/amiga_diskio.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/amiga_diskio.c -o $@
 
 build/objects.o: src/objects.c src/fatso.h | build
-	$(VC) $(TARGET) $(CFLAGS) -c src/objects.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/objects.c -o $@
 
 build/debuglog.o: src/debuglog.c src/fatso.h | build
-	$(VC) $(TARGET) $(CFLAGS) -c src/debuglog.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/debuglog.c -o $@
 
 build/charset.o: src/charset.c src/fatso.h | build
-	$(VC) $(TARGET) $(CFLAGS) -c src/charset.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/charset.c -o $@
 
 build/ffsystem_amiga.o: src/ffsystem_amiga.c src/fatso.h | build
-	$(VC) $(TARGET) $(CFLAGS) -c src/ffsystem_amiga.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/ffsystem_amiga.c -o $@
 
 build/ff.o: fatfs/ff.c fatfs/ff.h fatfs/ffconf.h fatfs/exfat_upcase.h | build
-	$(VC) $(TARGET) $(CFLAGS) -c fatfs/ff.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c fatfs/ff.c -o $@
 
 build/ffunicode.o: fatfs/ffunicode.c fatfs/ff.h fatfs/ffconf.h | build
-	$(VC) $(TARGET) $(CFLAGS) -c fatfs/ffunicode.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c fatfs/ffunicode.c -o $@
+
+$(HANDLER_STARTUP_OBJ): src/handler_startup.S | build
+	$(CC) $(CPPFLAGS) $(ASFLAGS) -c $< -o $@
 
 # Keep the distributed handler RDB-import friendly too: one stripped hunk with
 # no optional HUNK_SYMBOL records.  Normal LoadSeg() accepts this shape, and the
 # stricter expansion/RDB importer requires it for embedded LSEG payloads.
-build/fatso: $(OBJS)
-	$(VLINK) -bamigahunk -s -Bstatic -Cvbcc -nostdlib -mall $(VBCCLIB)/minstart.o $(OBJS) -L$(VBCCLIB) -L$(NDKLIB) -lvc -o $@
+build/fatso: $(HANDLER_STARTUP_OBJ) $(OBJS) tools/fatso-gcc.ld
+	$(CC) $(HANDLER_LDFLAGS) $(HANDLER_STARTUP_OBJ) $(OBJS) -o $@
 
 
 build/probe_dispatch.o: src/probe_dispatch.c build/version.h | build
-	$(VC) $(TARGET) $(CFLAGS) -c src/probe_dispatch.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/probe_dispatch.c -o $@
 
 build/probe_io.o: src/probe.c | build
-	$(VC) $(TARGET) $(CFLAGS) -Dmain=fatso_probe_io_main -c src/probe.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_io_main -c src/probe.c -o $@
 
 build/probe_fatfs.o: src/fatfs_probe.c src/fatso.h | build
-	$(VC) $(TARGET) $(CFLAGS) -Dmain=fatso_probe_fatfs_main -c src/fatfs_probe.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_fatfs_main -c src/fatfs_probe.c -o $@
 
 build/probe_partscan.o: src/partscan.c src/fatso.h | build
-	$(VC) $(TARGET) $(CFLAGS) -Dmain=fatso_probe_partscan_main -c src/partscan.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_partscan_main -c src/partscan.c -o $@
 
 build/probe_rdbscan.o: src/rdbscan.c src/fatso.h | build
-	$(VC) $(TARGET) $(CFLAGS) -Dmain=fatso_probe_rdbscan_main -c src/rdbscan.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_rdbscan_main -c src/rdbscan.c -o $@
 
 build/probe_dntrace.o: src/dntrace.c | build
-	$(VC) $(TARGET) $(CFLAGS) -Dmain=fatso_probe_dntrace_main -c src/dntrace.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_dntrace_main -c src/dntrace.c -o $@
 
 build/probe_fsrestrace.o: src/fsrestrace.c | build
-	$(VC) $(TARGET) $(CFLAGS) -Dmain=fatso_probe_fsrestrace_main -c src/fsrestrace.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_fsrestrace_main -c src/fsrestrace.c -o $@
 
 build/probe_voltrace.o: src/voltrace.c | build
-	$(VC) $(TARGET) $(CFLAGS) -Dmain=fatso_probe_voltrace_main -c src/voltrace.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_voltrace_main -c src/voltrace.c -o $@
 
 build/probe_dostest.o: src/dostest.c | build
-	$(VC) $(TARGET) $(CFLAGS) -Dmain=fatso_probe_dostest_main -c src/dostest.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_dostest_main -c src/dostest.c -o $@
 
 build/probe_wbtrace.o: src/wbtrace.c | build
-	$(VC) $(TARGET) $(CFLAGS) -Dmain=fatso_probe_wbtrace_main -c src/wbtrace.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_wbtrace_main -c src/wbtrace.c -o $@
 
 build/fatso-probe: $(PROBE_OBJS) build/amiga_diskio.o build/debuglog.o build/charset.o build/ffsystem_amiga.o build/ff.o build/ffunicode.o | build
-	$(VC) $(TARGET) $(CFLAGS) $(PROBE_OBJS) build/amiga_diskio.o build/debuglog.o build/charset.o build/ffsystem_amiga.o build/ff.o build/ffunicode.o -o $@
+	$(CC) $(LDFLAGS) $(PROBE_OBJS) build/amiga_diskio.o build/debuglog.o build/charset.o build/ffsystem_amiga.o build/ff.o build/ffunicode.o -o $@
 
 build/fatso-format: src/format.c src/fatso.h src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c build/version.h | build
-	$(VC) $(TARGET) $(CFLAGS) src/format.c src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/format.c src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c -o $@
 
 build/fatso-addfs: src/addfs.c | build
-	$(VC) $(TARGET) $(CFLAGS) src/addfs.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/addfs.c -o $@
 
 build/fatso-patchdn: src/patchdn.c | build
-	$(VC) $(TARGET) $(CFLAGS) src/patchdn.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/patchdn.c -o $@
 
 build/fatso-mount: src/mount.c src/fatso.h src/amiga_diskio.c build/version.h | build
-	$(VC) $(TARGET) $(CFLAGS) src/mount.c src/amiga_diskio.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount.c src/amiga_diskio.c -o $@
 
 build/fatso-disco: src/disco.c src/fatso.h src/amiga_diskio.c build/version.h | build
-	$(VC) $(TARGET) $(CFLAGS) src/disco.c src/amiga_diskio.c -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/disco.c src/amiga_diskio.c -o $@
 
 release: clean all
 	rm -rf $(DIST_DIR) $(DIST_DIR).info $(DIST_LHA)

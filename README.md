@@ -608,7 +608,7 @@ git clone https://git.uhc.fyi/UHC/fatso.git
 cd fatso
 ```
 
-The Makefile assumes vbcc is installed at `/opt/vbcc` and uses the `+aos68k` config. For a clean rebuild of the handler and Amiga-side tools:
+The Makefile uses the `m68k-amigaos-gcc` cross compiler and the libnix `nix20` runtime. Put the GCC cross tools in `PATH`, then run a clean rebuild of the handler and Amiga-side tools:
 
 ```sh
 make clean all
@@ -622,27 +622,15 @@ There is an explicit unsafe diagnostic target for narrow CLI/emulator experiment
 make unsafe-log
 ```
 
-The Makefile honors `VBCC`, `NDK32_INC`, `NDK32_ROOT`, and `NDK32_LIB` if they are set. It also allows lower-level overrides such as `VC`, `VLINK`, `VBCCLIB`, `NDKLIB`, and `CFLAGS`. `NDK32_ROOT` is used by `make release` for the stock Workbench icons and defaults to the parent of `NDK32_INC`.
-
-On a POSIX build host, for example:
+The default tool prefix is `m68k-amigaos-`. `CROSS_COMPILE`, `CC`, `CPUFLAGS`, `CRTFLAGS`, `LTOFLAGS`, `CPPFLAGS`, `CFLAGS`, and `LDFLAGS` can be overridden from the command line. For example, to use a toolchain outside `PATH`:
 
 ```sh
-export VBCC=/opt/vbcc
-export NDK32_ROOT=/opt/vbcc/NDK/NDK3.2
-export NDK32_INC=/opt/vbcc/NDK/NDK3.2/include_h
-export NDK32_LIB=/opt/vbcc/NDK/NDK3.2/lib
+make CROSS_COMPILE=/opt/amiga/bin/m68k-amigaos- clean all
 ```
 
-On an Amiga/native build setup, the same variables can use Amiga paths, for example:
+`NDK32_ROOT` is only used by `make release` to copy stock Workbench icons; it is not used for compilation. Set it to an AmigaOS 3.2 NDK tree when producing a release archive.
 
-```text
-setenv VBCC Work:Dev/VBCC
-setenv NDK32_ROOT Work:Dev/NDK/NDK3.2
-setenv NDK32_INC Work:Dev/NDK/NDK3.2/include_h
-setenv NDK32_LIB Work:Dev/NDK/NDK3.2/lib
-```
-
-The default build enables vbcc `-warnings-as-errors`, so compiler warnings are treated as build failures. It uses `-O1 -size` because that currently produces smaller handler/tool binaries than `-O2` with vbcc while preserving the RDB-safe single stripped hunk shape for `build/fatso`. The Makefile intentionally does not use vbcc `-ansi` because the Amiga NDK inline prototype headers rely on vbcc-specific extensions such as `__reg()`.
+The default build uses `-std=c99 -Os -flto=auto` for 68000 and links command-line tools against libnix. The handler uses a minimal GCC startup that does not consume the DOS startup packet as a Workbench message. A dedicated linker script merges its code, data, and BSS into one stripped load segment so `build/fatso` remains suitable for both `L:fatso` and RDB `LSEG` embedding.
 
 The FatFs configuration is also size/memory oriented while keeping write, exFAT, LFN, label, protection/date, and formatting support enabled: LFN work buffers are allocated on the handler stack (`FF_USE_LFN=2`), and file data uses the shared FatFs sector window (`FF_FS_TINY=1`) instead of a private 512-byte buffer per open file.
 

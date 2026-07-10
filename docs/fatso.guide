@@ -264,27 +264,25 @@ The source repository is:
 
   https://git.uhc.fyi/UHC/fatso.git
 
-Build on the host with vbcc installed at /opt/vbcc:
+Build on a host with m68k-amigaos-gcc and libnix in PATH:
 
   make clean all
 
-The Makefile honors VBCC, NDK32_INC, NDK32_ROOT, and NDK32_LIB if
-they are set.  NDK32_ROOT is used by make release for the stock
-Workbench icons and defaults to the parent of NDK32_INC.
+The default tool prefix is m68k-amigaos-.  CROSS_COMPILE, CC,
+CPUFLAGS, CRTFLAGS, LTOFLAGS, CPPFLAGS, CFLAGS, and LDFLAGS can be
+overridden from the command line.  For a toolchain outside PATH, for
+example:
 
-On an Amiga/native build setup, use Amiga-style paths, for example:
+  make CROSS_COMPILE=/opt/amiga/bin/m68k-amigaos- clean all
 
-  setenv VBCC Work:Dev/VBCC
-  setenv NDK32_ROOT Work:Dev/NDK/NDK3.2
-  setenv NDK32_INC Work:Dev/NDK/NDK3.2/include_h
-  setenv NDK32_LIB Work:Dev/NDK/NDK3.2/lib
+NDK32_ROOT is only used by make release for stock Workbench icons.
+Set it to an AmigaOS 3.2 NDK tree when creating a release archive.
 
-On a POSIX cross-build host, the same variables usually look more like:
-
-  export VBCC=/opt/vbcc
-  export NDK32_ROOT=/opt/vbcc/NDK/NDK3.2
-  export NDK32_INC=/opt/vbcc/NDK/NDK3.2/include_h
-  export NDK32_LIB=/opt/vbcc/NDK/NDK3.2/lib
+Command-line tools use the libnix nix20 runtime.  The handler uses a
+minimal startup and a dedicated linker script so its DOS startup packet
+is not consumed as a Workbench message and its binary remains one
+stripped load segment for RDB LSEG embedding.  Compilation and linking
+use -flto=auto by default.
 
 The main build outputs are:
 
