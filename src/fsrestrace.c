@@ -21,10 +21,13 @@ static void print_name(const char *label, const char *s) {
   }
 }
 
-int main(void) {
+int main(int argc, char **argv) {
   struct FileSysResource *fsr;
   struct FileSysEntry *fse;
   int count = 0;
+
+  (void)argc;
+  (void)argv;
 
   Forbid();
   fsr = (struct FileSysResource *)OpenResource("FileSystem.resource");
