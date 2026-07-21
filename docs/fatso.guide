@@ -45,8 +45,8 @@ Quick start
 
 Extract the release archive on the Amiga and enter the drawer:
 
-  lha x fatso-0.1-alpha4.lha RAM:
-  CD RAM:fatso-0.1-alpha4
+  lha x fatso-0.1-alpha5.lha RAM:
+  CD RAM:fatso-0.1-alpha5
 
 Install the core handler and tools:
 
@@ -108,7 +108,8 @@ supported.
 
 Project copyright and license
 
-  Copyright (c) 2026 Anders Milton/UHC.
+  Copyright (c) 2026 Anders Milton/UHC, for original fatso work.
+  Copyright in later contributions remains with their respective authors.
 
   fatso-owned source code and documentation are licensed under the
   MIT License.  See the LICENSE file in the source distribution.
@@ -116,8 +117,9 @@ Project copyright and license
 FatFs
 
   fatso uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem
-  handling.  FatFs is Copyright (C) ChaN and is redistributed under
-  the FatFs terms included in the FatFs source files.
+  handling.  FatFs is Copyright (C) ChaN and represents a substantial
+  part of this project.  It is redistributed under the FatFs terms
+  included in the FatFs source files.
 
 The fatso source tree keeps the upstream FatFs copyright notices in
 place.  The MIT License applies to fatso-owned files, not to upstream
@@ -191,12 +193,12 @@ Important project files
 @TOC MAIN
 @PREV Files
 @NEXT BuildSource
-Installing fatso from a release archive
+Installing from a release archive
 
 Extract the release archive, then enter the extracted drawer:
 
-  lha x fatso-0.1-alpha4.lha RAM:
-  CD RAM:fatso-0.1-alpha4
+  lha x fatso-0.1-alpha5.lha RAM:
+  CD RAM:fatso-0.1-alpha5
 
 The easiest core install is the included AmigaDOS script:
 
@@ -248,6 +250,12 @@ For normal Workbench use, set ACTIVATE = 1 in static DOSDrivers if
 you want the device to start at boot and show a volume icon without a
 manual Shell access.
 
+On classic Workbench 3.1, hybrid RDB disks can also show cosmetic
+fallback icons named like MBR12:MSD alongside the real FATSO volume
+icons.  They are DeviceNode presentations, not extra mounted volumes:
+Info and the DOS volume list contain only the real labelled volumes.
+Do not use the fallback icons as separate filesystems.
+
 @ENDNODE
 
 @NODE BuildSource "Building from source"
@@ -281,8 +289,14 @@ Set it to an AmigaOS 3.2 NDK tree when creating a release archive.
 Command-line tools use the libnix nix20 runtime.  The handler uses a
 minimal startup and a dedicated linker script so its DOS startup packet
 is not consumed as a Workbench message and its binary remains one
-stripped load segment for RDB LSEG embedding.  Compilation and linking
-use -flto=auto by default.
+stripped load segment for RDB LSEG embedding.  The handler startup also
+initializes the libnix UtilityBase through utility.library before entering
+C code; GCC's 68000 long-arithmetic helpers require that base.  It does
+not use the normal libnix Workbench/CLI startup path, because that path
+would consume the handler's initial DOS startup packet.  Compilation and
+linking use -flto=auto by default.  Separate RDB handler tasks retain their
+own open-object and FatFs mount state; synchronous device I/O is serialized
+conservatively when handlers share a hardfile backend.
 
 The main build outputs are:
 
@@ -405,6 +419,17 @@ A hybrid disk created by current fatso-format, handler-side Format, or
 the host-side hybrid image generator embeds the canonical fatso handler
 in an RDB FSHD/LSEG chain.  On boot, AmigaOS can import that embedded
 filesystem and mount RDB partitions without running fatso-mount.
+
+The host-side generator normally writes FTSO into both the FSHD and
+partition DosEnvec values.  Its data partitions are automounted but are not
+marked as RDB boot candidates.  For emulator diagnostics only, --dos-type
+can select a temporary distinct value when another FileSystem.resource
+entry already owns FTSO.  For example:
+
+  python3 tools/make_hybrid_mbr_rdb.py --dos-type 0x44424730 --output misc/hybrid_mbr_rdb_dbg0.hdf
+
+0x44424730 is the ASCII value DBG0.  This changes only RDB filesystem
+selection metadata, not FAT/exFAT payload data.
 
 Windows VHD wrapper
 

@@ -35,12 +35,36 @@ struct DosLibrary *DOSBase;
 #define FATSO_MBR_TYPE_FAT32_LBA 0x0c
 #define FATSO_MBR_TYPE_EXFAT_NTFS 0x07
 
+/*
+ * Compile-time Amiberry breakpoint for handler-startup diagnosis.  The
+ * instruction is deliberately an m68k ILLEGAL opcode rather than a library
+ * logging call, so it has no runtime-library dependency.  Build with
+ * `make DEBUG_BREAKPOINT=<n> debug-break-image`, arm Amiberry with `il 10`,
+ * and reset.  Only the selected checkpoint emits an opcode.
+ *
+ * 0 assembly entry             5 ACTION_STARTUP dispatch
+ * 1 main entry                 6 handle_startup entry
+ * 2 DOS library opened         7 before first filesystem mount
+ * 3 task volume installed      8 after first filesystem mount
+ * 4 first DOS packet received  9 saved initial stack pointer
+ *                               10 loaded ExecBase from address 4
+ *                               11 stored ExecBase in SysBase
+ */
+#ifdef FATSO_DEBUG_BREAKPOINT
+#define FATSO_DEBUG_BREAK(n)                                                   \
+  do {                                                                         \
+    if (FATSO_DEBUG_BREAKPOINT == (n)) {                                       \
+      __asm__ volatile(".word 0x4afc");                                        \
+    }                                                                          \
+  } while (0)
+#else
+#define FATSO_DEBUG_BREAK(n) ((void)0)
+#endif
+
 struct FatsoNotify {
   struct NotifyRequest *request;
   struct FatsoNotify *next;
 };
-
-static struct FatsoNotify *active_notifies = NULL;
 
 static void copy_string(char *dst, const char *src, ULONG dst_size) {
   ULONG i;
@@ -90,7 +114,8 @@ static struct DosPacket *message_to_packet(struct Message *msg) {
 static BOOL notify_request_is_active(struct NotifyRequest *nr) {
   struct FatsoNotify *notify;
 
-  for (notify = active_notifies; notify != NULL; notify = notify->next) {
+  for (notify = g_fatso_volume.active_notifies; notify != NULL;
+       notify = notify->next) {
     if (notify->request == nr) {
       return TRUE;
     }
@@ -152,7 +177,8 @@ static void send_notify(struct NotifyRequest *nr) {
 void fatso_notify_change(const char *path) {
   struct FatsoNotify *notify;
 
-  for (notify = active_notifies; notify != NULL; notify = notify->next) {
+  for (notify = g_fatso_volume.active_notifies; notify != NULL;
+       notify = notify->next) {
     fatso_log("wb notify change path=%s request=%s flags=%lx",
               path != NULL ? path : "(null)",
               notify->request != NULL && notify->request->nr_Name != NULL
@@ -167,7 +193,7 @@ static void remove_all_notifies(void) {
   struct FatsoNotify *notify;
   struct FatsoNotify *next;
 
-  for (notify = active_notifies; notify != NULL; notify = next) {
+  for (notify = g_fatso_volume.active_notifies; notify != NULL; notify = next) {
     next = notify->next;
     if (notify->request != NULL) {
       notify->request->nr_Flags &= ~NRF_MAGIC;
@@ -175,7 +201,7 @@ static void remove_all_notifies(void) {
     }
     FreeVec(notify);
   }
-  active_notifies = NULL;
+  g_fatso_volume.active_notifies = NULL;
 }
 
 LONG fatso_map_fresult(FRESULT result) {
@@ -1632,6 +1658,8 @@ static void handle_startup(struct DosPacket *pkt) {
   struct FileSysStartupMsg *startup;
   LONG err;
 
+  FATSO_DEBUG_BREAK(6);
+
   g_fatso_volume.device_node = device_node_from_arg(pkt->dp_Arg1);
   if (g_fatso_volume.device_node == NULL) {
     g_fatso_volume.device_node = device_node_from_arg(pkt->dp_Arg2);
@@ -1667,7 +1695,11 @@ static void handle_startup(struct DosPacket *pkt) {
   }
 
   if (err == 0) {
-    LONG mount_err = fatso_ensure_mounted();
+    LONG mount_err;
+
+    FATSO_DEBUG_BREAK(7);
+    mount_err = fatso_ensure_mounted();
+    FATSO_DEBUG_BREAK(8);
     if (mount_err == 0) {
       try_pending_volume_register();
       ReplyPkt(pkt, DOSTRUE, 0);
@@ -1692,6 +1724,7 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
 
   switch (pkt->dp_Type) {
   case ACTION_STARTUP:
+    FATSO_DEBUG_BREAK(5);
     if (g_fatso_volume.device_name[0] == '\0') {
       handle_startup(pkt);
     } else {
@@ -1882,12 +1915,12 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
 
     fatso_log("wb add_notify name=%s flags=%lx port=%lx task=%lx sig=%ld",
               nr->nr_Name != NULL ? (const char *)nr->nr_Name : "(null)",
-              nr->nr_Flags,
-              (ULONG)nr->nr_stuff.nr_Msg.nr_Port,
+              nr->nr_Flags, (ULONG)nr->nr_stuff.nr_Msg.nr_Port,
               (ULONG)nr->nr_stuff.nr_Signal.nr_Task,
               (LONG)nr->nr_stuff.nr_Signal.nr_SignalNum);
 
-    for (notify = active_notifies; notify != NULL; notify = notify->next) {
+    for (notify = g_fatso_volume.active_notifies; notify != NULL;
+         notify = notify->next) {
       if (notify->request == nr) {
         ReplyPkt(pkt, DOSTRUE, 0);
         break;
@@ -1904,8 +1937,8 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
       break;
     }
     notify->request = nr;
-    notify->next = active_notifies;
-    active_notifies = notify;
+    notify->next = g_fatso_volume.active_notifies;
+    g_fatso_volume.active_notifies = notify;
     nr->nr_Flags |= NRF_MAGIC;
     nr->nr_Handler = g_fatso_volume.handler_port;
     if (nr->nr_Flags & NRF_NOTIFY_INITIAL) {
@@ -1923,9 +1956,9 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
     if (nr != NULL) {
       fatso_log("wb remove_notify name=%s flags=%lx msgcount=%ld",
                 nr->nr_Name != NULL ? (const char *)nr->nr_Name : "(null)",
-                nr->nr_Flags,
-                nr->nr_MsgCount);
-      for (link = &active_notifies; *link != NULL; link = &(*link)->next) {
+                nr->nr_Flags, nr->nr_MsgCount);
+      for (link = &g_fatso_volume.active_notifies; *link != NULL;
+           link = &(*link)->next) {
         if ((*link)->request == nr) {
           struct FatsoNotify *dead = *link;
           *link = dead->next;
@@ -1978,16 +2011,19 @@ int main(void) {
   struct MsgPort *port;
   BOOL done = FALSE;
 
+  FATSO_DEBUG_BREAK(1);
   DOSBase = (struct DosLibrary *)OpenLibrary(DOSNAME, 37);
   if (DOSBase == NULL) {
     return RETURN_FAIL;
   }
 
+  FATSO_DEBUG_BREAK(2);
   if (fatso_install_task_volume() == NULL) {
     CloseLibrary((struct Library *)DOSBase);
     return RETURN_FAIL;
   }
 
+  FATSO_DEBUG_BREAK(3);
   proc = (struct Process *)FindTask(NULL);
   port = &proc->pr_MsgPort;
   g_fatso_volume.handler_port = port;
@@ -1999,6 +2035,7 @@ int main(void) {
     while ((msg = GetMsg(port)) != NULL) {
       struct DosPacket *pkt = message_to_packet(msg);
       if (pkt != NULL) {
+        FATSO_DEBUG_BREAK(4);
         handle_packet(pkt, &done, port);
         if (!done) {
           try_pending_volume_register();

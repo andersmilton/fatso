@@ -8,12 +8,22 @@ CC = $(CROSS_COMPILE)gcc
 CPUFLAGS ?= -m68000
 CRTFLAGS ?= -mcrt=nix20
 LTOFLAGS ?= -flto=auto
+LTO_LINKERFLAGS ?= -fuse-linker-plugin
 CPPFLAGS ?= -Ibuild
 CFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) -std=c99 -Os
 ASFLAGS ?= $(CPUFLAGS)
-LDFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) -s
-HANDLER_LDFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) -nostartfiles -s \
+LDFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) $(LTO_LINKERFLAGS) -s
+HANDLER_LDFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) $(LTO_LINKERFLAGS) -nostartfiles -s \
 	-Wl,-T,tools/fatso-gcc.ld
+REQUIRE_LTO ?= 1
+DEBUG_BREAKPOINT ?= 1
+DEBUG_DOS_TYPE ?= 0x44424730
+
+ifeq ($(REQUIRE_LTO),1)
+ifeq ($(strip $(LTOFLAGS)),)
+$(error LTO disabled via empty LTOFLAGS. Set REQUIRE_LTO=0 if you explicitly want non-LTO builds.)
+endif
+endif
 NDK32_ROOT ?= /opt/vbcc/NDK/NDK3.2
 LHA ?= /opt/homebrew/bin/lha
 PYTHON ?= python3
@@ -57,8 +67,8 @@ build/version.h: VERSION | build
 	  echo '#define FATSO_VERSION_H'; \
 	  echo "#define FATSO_VERSION \"$$ver\""; \
 	  echo '#define FATSO_AMIGA_VERSION "0.1"'; \
-	  echo '#define FATSO_VERSION_DATE "09.07.2026"'; \
-	  echo '#define FATSO_VER_STRING "$$VER: fatso 0.1 (09.07.2026) fatso '"$$ver"'"'; \
+	  echo '#define FATSO_VERSION_DATE "21.07.2026"'; \
+	  echo '#define FATSO_VER_STRING "$$VER: fatso 0.1 (21.07.2026) fatso '"$$ver"'"'; \
 	  echo '#endif'; \
 	} > $@
 
@@ -80,7 +90,7 @@ build/charset.o: src/charset.c src/fatso.h | build
 build/ffsystem_amiga.o: src/ffsystem_amiga.c src/fatso.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/ffsystem_amiga.c -o $@
 
-build/ff.o: fatfs/ff.c fatfs/ff.h fatfs/ffconf.h fatfs/exfat_upcase.h | build
+build/ff.o: fatfs/ff.c fatfs/ff.h fatfs/fatso_ff_state.h fatfs/ffconf.h fatfs/exfat_upcase.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c fatfs/ff.c -o $@
 
 build/ffunicode.o: fatfs/ffunicode.c fatfs/ff.h fatfs/ffconf.h | build
@@ -177,6 +187,19 @@ diag: clean build/fatso build/fatso-probe
 # logging to SYS:fatso.log from inside packet handling can reenter DOS and make
 # Workbench rename/delete paths crash.
 debug: clean build/fatso build/fatso-probe build/fatso-format build/fatso-mount build/fatso-disco
+
+# Amiberry handler-startup diagnosis. The selected checkpoint compiles to one
+# m68k ILLEGAL instruction; use `il 10` in Amiberry before resetting. This is
+# intentionally separate from debug logging so it is safe inside DOS packet
+# handling. Select a checkpoint with DEBUG_BREAKPOINT=0..11 (see handler.c).
+debug-break: CPPFLAGS += -DFATSO_DEBUG_BREAKPOINT=$(DEBUG_BREAKPOINT)
+debug-break: clean build/fatso
+
+debug-break-image: debug-break
+	$(PYTHON) tools/make_hybrid_mbr_rdb.py \
+		--filesystem build/fatso \
+		--dos-type $(DEBUG_DOS_TYPE) \
+		--output misc/hybrid_mbr_rdb-break$(DEBUG_BREAKPOINT).hdf
 
 # Explicitly unsafe diagnostic build.  Use only for narrow CLI/emulator tests,
 # not for Workbench interaction.

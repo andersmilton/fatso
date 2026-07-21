@@ -39,9 +39,6 @@ struct FatsoFile {
   char path[FATSO_MAX_PATH];
 };
 
-static struct FatsoLock *active_locks = NULL;
-static struct FatsoFile *active_files = NULL;
-
 static int ensure_mounted_or_reply(struct DosPacket *pkt) {
   LONG err = fatso_ensure_mounted();
 
@@ -454,12 +451,12 @@ static int path_has_active_users(const char *path) {
   struct FatsoFile *file;
   struct FatsoLock *lock;
 
-  for (file = active_files; file != NULL; file = file->next) {
+  for (file = g_fatso_volume.active_files; file != NULL; file = file->next) {
     if (path_is_same_or_child(path, file->path))
       return 1;
   }
 
-  for (lock = active_locks; lock != NULL; lock = lock->next) {
+  for (lock = g_fatso_volume.active_locks; lock != NULL; lock = lock->next) {
     if (path_is_same_or_child(path, lock->path))
       return 1;
   }
@@ -471,13 +468,13 @@ static int writable_path_has_conflict(const char *path) {
   struct FatsoFile *file;
   struct FatsoLock *lock;
 
-  for (file = active_files; file != NULL; file = file->next) {
+  for (file = g_fatso_volume.active_files; file != NULL; file = file->next) {
     if (path_is_same_or_child(path, file->path) ||
         path_is_same_or_child(file->path, path))
       return 1;
   }
 
-  for (lock = active_locks; lock != NULL; lock = lock->next) {
+  for (lock = g_fatso_volume.active_locks; lock != NULL; lock = lock->next) {
     if (path_is_same_or_child(path, lock->path))
       return 1;
     if (lock->access == EXCLUSIVE_LOCK &&
@@ -603,8 +600,8 @@ static struct FatsoLock *alloc_lock(const char *path, LONG access,
   fl->access = access;
   fl->is_dir = is_dir;
   copy_string(fl->path, path, sizeof(fl->path));
-  fl->next = active_locks;
-  active_locks = fl;
+  fl->next = g_fatso_volume.active_locks;
+  g_fatso_volume.active_locks = fl;
   fatso_log("wb alloc_lock path=%s bptr=%lx key=%ld access=%ld dir=%ld", path,
             MKBADDR(fl), fl->fl.fl_Key, access, (LONG)is_dir);
   return fl;
@@ -613,7 +610,7 @@ static struct FatsoLock *alloc_lock(const char *path, LONG access,
 static void close_active_dir_scans(void) {
   struct FatsoLock *lock;
 
-  for (lock = active_locks; lock != NULL; lock = lock->next) {
+  for (lock = g_fatso_volume.active_locks; lock != NULL; lock = lock->next) {
     if (lock->dir != NULL) {
       close_lock_dir(lock);
       fatso_log("wb close_dir_scan path=%s", lock->path);
@@ -627,7 +624,8 @@ static void free_lock(struct FatsoLock *fl) {
   if (fl == NULL)
     return;
 
-  for (link = &active_locks; *link != NULL; link = &(*link)->next) {
+  for (link = &g_fatso_volume.active_locks; *link != NULL;
+       link = &(*link)->next) {
     if (*link == fl) {
       *link = fl->next;
       break;
@@ -672,7 +670,7 @@ void fatso_rebind_volume_locks(struct DosList *volume_node) {
     volume_node->dol_misc.dol_volume.dol_LockList = 0;
   }
 
-  for (lock = active_locks; lock != NULL; lock = lock->next) {
+  for (lock = g_fatso_volume.active_locks; lock != NULL; lock = lock->next) {
     lock->fl.fl_Volume = volume_bptr;
     lock->fl.fl_Link = 0;
     if (volume_node != NULL) {
@@ -1031,7 +1029,7 @@ static int lock_is_active(struct FatsoLock *want) {
   if (want == NULL) {
     return 0;
   }
-  for (lock = active_locks; lock != NULL; lock = lock->next) {
+  for (lock = g_fatso_volume.active_locks; lock != NULL; lock = lock->next) {
     if (lock == want) {
       return 1;
     }
@@ -1474,8 +1472,8 @@ static void handle_find_file(struct DosPacket *pkt,
   }
 
   fatso_log("wb open ok path=%s fharg=%lx", file->path, MKBADDR(file));
-  file->next = active_files;
-  active_files = file;
+  file->next = g_fatso_volume.active_files;
+  g_fatso_volume.active_files = file;
 
   fh->fh_Type = handler_port;
   fh->fh_Arg1 = MKBADDR(file);
@@ -1572,8 +1570,8 @@ void fatso_handle_fh_from_lock(struct DosPacket *pkt,
 
   file->magic = FATSO_FILE_MAGIC;
   file->can_write = can_write;
-  file->next = active_files;
-  active_files = file;
+  file->next = g_fatso_volume.active_files;
+  g_fatso_volume.active_files = file;
 
   fh->fh_Type = handler_port;
   fh->fh_Arg1 = MKBADDR(file);
@@ -1790,11 +1788,11 @@ int fatso_has_user_objects(void) {
   struct FatsoFile *file;
   struct FatsoLock *lock;
 
-  for (file = active_files; file != NULL; file = file->next) {
+  for (file = g_fatso_volume.active_files; file != NULL; file = file->next) {
     return 1;
   }
 
-  for (lock = active_locks; lock != NULL; lock = lock->next) {
+  for (lock = g_fatso_volume.active_locks; lock != NULL; lock = lock->next) {
     if (MKBADDR(lock) != g_fatso_volume.volume_root_lock) {
       return 1;
     }
@@ -2119,7 +2117,7 @@ void fatso_close_all_objects(void) {
   struct FatsoLock *lock;
   struct FatsoLock *next_lock;
 
-  for (file = active_files; file != NULL; file = next_file) {
+  for (file = g_fatso_volume.active_files; file != NULL; file = next_file) {
     next_file = file->next;
     if (file->can_write) {
       f_sync(&file->file);
@@ -2128,16 +2126,16 @@ void fatso_close_all_objects(void) {
     file->magic = 0;
     FreeVec(file);
   }
-  active_files = NULL;
+  g_fatso_volume.active_files = NULL;
 
-  for (lock = active_locks; lock != NULL; lock = next_lock) {
+  for (lock = g_fatso_volume.active_locks; lock != NULL; lock = next_lock) {
     next_lock = lock->next;
     unlink_volume_lock(lock);
     close_lock_dir(lock);
     lock->magic = 0;
     FreeVec(lock);
   }
-  active_locks = NULL;
+  g_fatso_volume.active_locks = NULL;
 }
 
 void fatso_handle_end(struct DosPacket *pkt) {
@@ -2147,7 +2145,8 @@ void fatso_handle_end(struct DosPacket *pkt) {
   struct FatsoFile **link;
 
   if (file != NULL) {
-    for (link = &active_files; *link != NULL; link = &(*link)->next) {
+    for (link = &g_fatso_volume.active_files; *link != NULL;
+         link = &(*link)->next) {
       if (*link == file) {
         *link = file->next;
         break;

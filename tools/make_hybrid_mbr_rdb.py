@@ -123,7 +123,7 @@ def bstr(name: str, size: int) -> bytes:
     return bytes([len(raw)]) + raw + bytes(size - 1 - len(raw))
 
 
-def make_env(low: int, high: int, bootpri: int) -> bytes:
+def make_env(low: int, high: int, bootpri: int, dos_type: int = DOS_TYPE) -> bytes:
     values = [0] * 20
     values[DE_TABLESIZE] = 16
     values[DE_SIZEBLOCK] = 128
@@ -141,7 +141,7 @@ def make_env(low: int, high: int, bootpri: int) -> bytes:
     values[DE_MAXTRANSFER] = 0x1FE00
     values[DE_MASK] = 0x7FFFFFFE
     values[DE_BOOTPRI] = bootpri
-    values[DE_DOSTYPE] = DOS_TYPE
+    values[DE_DOSTYPE] = dos_type
     values[DE_BAUD] = 0
     values[DE_CONTROL] = 0
     values[DE_BOOTBLOCKS] = 0
@@ -200,7 +200,7 @@ def default_filesystem_path(root: Path) -> Path:
     return root / "build" / "fatso"
 
 
-def make_fshd(first_lseg: int) -> bytes:
+def make_fshd(first_lseg: int, dos_type: int = DOS_TYPE) -> bytes:
     buf = bytearray(SECTOR)
     summed_longs = SECTOR // 4
     put_u32(buf, 0, ID_FSHD)
@@ -208,7 +208,7 @@ def make_fshd(first_lseg: int) -> bytes:
     put_u32(buf, 12, 7)  # HostID
     put_u32(buf, 16, NULL_BLOCK)  # fhb_Next
     put_u32(buf, 20, 0)  # fhb_Flags
-    put_u32(buf, 32, DOS_TYPE)  # fhb_DosType
+    put_u32(buf, 32, dos_type)  # fhb_DosType
     put_u32(buf, 36, 0x00010000)  # fhb_Version 1.0
     put_u32(
         buf, 40, 0x000001B0
@@ -252,17 +252,19 @@ def make_lseg_blocks(payload: bytes) -> dict[int, bytes]:
     return blocks
 
 
-def make_part(part: RdbPartition) -> bytes:
+def make_part(part: RdbPartition, dos_type: int = DOS_TYPE) -> bytes:
     buf = bytearray(SECTOR)
     summed_longs = 128
     put_u32(buf, 0, ID_PART)
     put_u32(buf, 4, summed_longs)
     put_u32(buf, 12, 7)  # HostID
     put_u32(buf, 16, part.next_block)
-    put_u32(buf, 20, 1)  # PBFF_BOOTABLE; low BootPri avoids winning system boot
+    # These are data partitions. Automount them through the RDB, but do not
+    # advertise them as boot candidates to classic Workbench.
+    put_u32(buf, 20, 0)  # pb_Flags
     put_u32(buf, 32, 0)  # pb_DevFlags
     buf[36:68] = bstr(part.name, 32)
-    buf[128:208] = make_env(part.low_cyl, part.high_cyl, part.bootpri)
+    buf[128:208] = make_env(part.low_cyl, part.high_cyl, part.bootpri, dos_type)
     set_checksum(buf, summed_longs)
     assert verify_checksum(buf, summed_longs)
     return bytes(buf)
@@ -280,6 +282,12 @@ def main() -> None:
         type=Path,
         default=None,
         help="handler binary to embed in RDB LSEG blocks",
+    )
+    parser.add_argument(
+        "--dos-type",
+        type=lambda value: int(value, 0),
+        default=DOS_TYPE,
+        help="filesystem DosType for both FSHD and partitions (default: FTSO)",
     )
     parser.add_argument(
         "--pure-rdb",
@@ -326,8 +334,8 @@ def main() -> None:
     rdb_base = None if args.pure_rdb else data[:SECTOR]
     blocks = {0: make_rdb(rdb_base, partition_blocks[-1])}
     for part in partitions:
-        blocks[part.block] = make_part(part)
-    blocks[FSHD_BLOCK] = make_fshd(LSEG_START)
+        blocks[part.block] = make_part(part, args.dos_type)
+    blocks[FSHD_BLOCK] = make_fshd(LSEG_START, args.dos_type)
     blocks.update(lseg_blocks)
 
     for block, sector in blocks.items():
@@ -345,7 +353,7 @@ def main() -> None:
             f"BootPri={part.bootpri} next={part.next_block}"
         )
     print(
-        f"  block {FSHD_BLOCK}: FSHD DosType=0x{DOS_TYPE:08x} first_lseg={LSEG_START}"
+        f"  block {FSHD_BLOCK}: FSHD DosType=0x{args.dos_type:08x} first_lseg={LSEG_START}"
     )
     print(
         f"  blocks {LSEG_START}..{LSEG_START + len(lseg_blocks) - 1}: LSEG chain from {fs_path} ({len(fs_payload)} bytes)"

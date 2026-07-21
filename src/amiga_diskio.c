@@ -9,6 +9,7 @@
 #include <devices/trackdisk.h>
 #include <exec/errors.h>
 #include <exec/memory.h>
+#include <exec/semaphores.h>
 #include <exec/tasks.h>
 #include <proto/exec.h>
 #include <string.h>
@@ -27,6 +28,25 @@ struct FatsoTaskVolume {
 
 static struct FatsoVolume g_fatso_fallback_volume;
 
+/* RDB partitions can have separate handler tasks while sharing the same
+   physical device/unit. Serialize synchronous requests because not every
+   device driver or hardfile backend safely queues requests from both tasks. */
+static struct SignalSemaphore fatso_io_semaphore;
+static BYTE fatso_io_semaphore_ready = FALSE;
+
+static void fatso_do_io(struct IORequest *request) {
+  Forbid();
+  if (!fatso_io_semaphore_ready) {
+    InitSemaphore(&fatso_io_semaphore);
+    fatso_io_semaphore_ready = TRUE;
+  }
+  Permit();
+
+  ObtainSemaphore(&fatso_io_semaphore);
+  DoIO(request);
+  ReleaseSemaphore(&fatso_io_semaphore);
+}
+
 struct FatsoVolume *fatso_current_volume(void) {
   struct Task *task = FindTask(NULL);
   struct FatsoTaskVolume *task_volume;
@@ -40,6 +60,10 @@ struct FatsoVolume *fatso_current_volume(void) {
   }
 
   return &g_fatso_fallback_volume;
+}
+
+struct FatsoFatFsState *fatso_current_fatfs_state(void) {
+  return &fatso_current_volume()->fatfs_state;
 }
 
 struct FatsoVolume *fatso_install_task_volume(void) {
@@ -125,7 +149,7 @@ static void probe_write_protect(struct FatsoVolume *vol) {
   io->io_Length = 0;
   io->io_Offset = 0;
   io->io_Actual = 0;
-  DoIO((struct IORequest *)io);
+  fatso_do_io((struct IORequest *)io);
   if (io->io_Error == 0 && io->io_Actual != 0) {
     vol->read_only = TRUE;
   }
@@ -205,7 +229,7 @@ static LONG query_device_geometry(struct FatsoVolume *vol) {
   io->io_Length = sizeof(dg);
   io->io_Offset = 0;
   io->io_Actual = 0;
-  DoIO((struct IORequest *)io);
+  fatso_do_io((struct IORequest *)io);
   if (io->io_Error != 0 || dg.dg_TotalSectors == 0 || dg.dg_SectorSize == 0) {
     return ERROR_BAD_NUMBER;
   }
@@ -303,7 +327,7 @@ LONG fatso_disk_open(void) {
     io->io_Length = 0;
     io->io_Offset = 0;
     io->io_Actual = 0;
-    DoIO((struct IORequest *)io);
+    fatso_do_io((struct IORequest *)io);
     if (io->io_Error != 0) {
       CloseDevice((struct IORequest *)io);
       DeleteIORequest((struct IORequest *)io);
@@ -365,7 +389,7 @@ LONG fatso_disk_sync(void) {
   io->io_Offset = 0;
   io->io_Actual = 0;
 
-  DoIO((struct IORequest *)io);
+  fatso_do_io((struct IORequest *)io);
   if (io->io_Error == 0) {
     vol->dirty = FALSE;
     vol->write_error = 0;
@@ -379,7 +403,7 @@ LONG fatso_disk_sync(void) {
     io->io_Length = 0;
     io->io_Offset = 0;
     io->io_Actual = 0;
-    DoIO((struct IORequest *)io);
+    fatso_do_io((struct IORequest *)io);
     if (io->io_Error == 0) {
       vol->dirty = FALSE;
       vol->write_error = 0;
@@ -453,7 +477,7 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
 
     TRACE3("io cmd=%ld off=%ld len=%ld", (LONG)command, offset,
            bytes_this_time);
-    DoIO((struct IORequest *)io);
+    fatso_do_io((struct IORequest *)io);
     TRACE2("io done err=%ld actual=%ld", io->io_Error, io->io_Actual);
     if (io->io_Error != 0) {
       if (io->io_Error == TDERR_WriteProt) {

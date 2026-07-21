@@ -6,11 +6,12 @@ fatso presents FAT/exFAT media as normal AmigaDOS volumes, with long filename su
 
 ## About and license
 
-Copyright (c) 2026 Anders Milton/UHC.
+Copyright (c) 2026 Anders Milton/UHC for the original fatso code and documentation.
+Copyright in later contributions remains with their respective authors.
 
 fatso-owned source code and documentation are licensed under the MIT License; see `LICENSE`.
 
-fatso uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling. FatFs is Copyright (C) ChaN and is redistributed under the FatFs terms included in the FatFs source files. The upstream FatFs copyright notices are kept in the FatFs source files; see `THIRD_PARTY_NOTICES` for details.
+fatso uses Elm-Chan FatFs (ChaN) for most on-disk FAT/exFAT handling. FatFs is Copyright (C) ChaN and is redistributed under its own terms in the FatFs source files. The upstream FatFs copyright notices are kept in those source files; see `THIRD_PARTY_NOTICES` for details and the FatFs-attributed source notices in-place.
 
 ## Architecture
 
@@ -29,6 +30,9 @@ fatso is still alpha-quality software: the core FAT/exFAT handler, hybrid RDB au
 
 Implemented and tested on the current emulator/hardfile setup:
 
+- GCC/libnix handler startup that preserves the initial DOS `ACTION_STARTUP` packet while explicitly initializing `UtilityBase`; GCC LTO is enabled by default
+- Per-handler runtime isolation for open files, locks, notifications, and FatFs mount state, so RDB partitions can run in separate handler tasks
+- Serialized synchronous device I/O across handler tasks for conservative safety on shared hardfile backends
 - Handler process loop and `ACTION_STARTUP`
 - FAT12/16/32 mounting through FatFs
 - Small exFAT hardfile mounting through FatFs, tested with a 64 MiB raw exFAT image
@@ -72,6 +76,7 @@ Implemented and tested on the current emulator/hardfile setup:
   - dirty tracking
   - sync fallback using `CMD_UPDATE` / `CMD_FLUSH`
   - conservative mutation conflict checks
+  - controlled concurrent FAT32/exFAT regression coverage on separate RDB partitions
 
 Known remaining gaps:
 
@@ -84,6 +89,7 @@ Known remaining gaps:
 - Broader character set/Unicode policy beyond the current Western Latin-1-ish ↔ CP850 mapping
 - Full Amiga-native metadata semantics such as file comments, all protection bits, owner/group, links, and record locking
 - Boot/install validation for using fatso as a SYS: volume; current hybrid RDB automount support makes this plausible, but it is not yet a supported/released workflow
+- Classic Workbench 3.1 may display cosmetic `<RDB device>:MSD` fallback icons beside the real FATSO volume icons on hybrid RDB disks. The DOS volume list contains only the real mounted volumes; do not access the fallback icons as separate filesystems.
 
 ## Hardfile test images
 
@@ -380,7 +386,17 @@ To isolate hybrid-sector behavior from ordinary RDB behavior, generate a plain R
 python3 tools/make_hybrid_mbr_rdb.py --pure-rdb --output misc/rdb_only.hdf
 ```
 
-`tools/make_hybrid_mbr_rdb.py` embeds `build/fatso` by default. The normal distributed handler is deliberately linked as a single stripped Amiga hunk so the same file can be installed as `L:fatso` or embedded in an RDB `LSEG` chain. This matters because some AmigaOS/expansion.library RDB filesystem import paths reject or mishandle multi-hunk images, and may be less tolerant of optional hunk records such as `HUNK_SYMBOL`, even though `LoadSeg()` can load them normally. The generated `LSEG` chain uses full 512-byte, 128-long checksummed blocks with zero padding at the end of the executable, matching conservative RDB filesystem payload practice. The embedded `FSHD` leaves `fhb_FileSysName` empty, like the known-working PFS3AIO header, so the import path should treat it as a purely LSEG-backed filesystem. When started from an RDB-loaded DeviceNode with a nonzero `dn_SegList`, `fatso` also self-registers that seglist in `FileSystem.resource`, mirroring the PFS3AIO pattern so later matching RDB partitions can reuse the loaded filesystem. Test it with both scanners:
+`tools/make_hybrid_mbr_rdb.py` embeds `build/fatso` by default. The normal distributed handler is deliberately linked as a single stripped Amiga hunk so the same file can be installed as `L:fatso` or embedded in an RDB `LSEG` chain. This matters because some AmigaOS/expansion.library RDB filesystem import paths reject or mishandle multi-hunk images, and may be less tolerant of optional hunk records such as `HUNK_SYMBOL`, even though `LoadSeg()` can load them normally. The generated `LSEG` chain uses full 512-byte, 128-long checksummed blocks with zero padding at the end of the executable, matching conservative RDB filesystem payload practice. The embedded `FSHD` leaves `fhb_FileSysName` empty, like the known-working PFS3AIO header, so the import path should treat it as a purely LSEG-backed filesystem. When started from an RDB-loaded DeviceNode with a nonzero `dn_SegList`, `fatso` also self-registers that seglist in `FileSystem.resource`, mirroring the PFS3AIO pattern so later matching RDB partitions can reuse the loaded filesystem.
+
+The generator defaults to fatso's private `FTSO` DosType (`0x4654534f`) for both the `FSHD` and generated partition environments. For an emulator diagnostic image where an existing filesystem registration already owns `FTSO`, use a temporary unique type such as `DBG0`:
+
+```sh
+python3 tools/make_hybrid_mbr_rdb.py \
+  --dos-type 0x44424730 \
+  --output misc/hybrid_mbr_rdb_dbg0.hdf
+```
+
+This does not change FAT/exFAT on-disk data; it only prevents a matching pre-existing `FileSystem.resource` entry from being selected during the test. Test it with both scanners:
 
 ```text
 fatso-probe mbrscan uaehf.device <unit> 311296
@@ -561,8 +577,8 @@ The Amiga release archive is `dist/fatso-<version>.lha`. It contains `fatso.guid
 On AmigaOS, extract the archive and enter the drawer:
 
 ```text
-lha x fatso-0.1-alpha4.lha RAM:
-CD RAM:fatso-0.1-alpha4
+lha x fatso-0.1-alpha5.lha RAM:
+CD RAM:fatso-0.1-alpha5
 ```
 
 The included AmigaDOS script installs the core handler and tools:
@@ -588,6 +604,14 @@ Copy C/#? C:
 Then copy only the DOSDrivers you actually want to `DEVS:DOSDrivers/` or keep them in `Storage/DOSDrivers/` and mount manually.
 
 ## Versioning and release archive
+
+### 0.1-alpha5
+
+- GCC/libnix migration and custom handler startup, contributed through Stefan's GCC-support PR [#1](https://git.uhc.fyi/UHC/fatso/pulls/1)
+- LTO enabled by default, with explicit `utility.library` initialization for GCC arithmetic helpers
+- Per-handler object and FatFs state isolation plus serialized device I/O for safe concurrent RDB handler tasks
+- Hybrid generator marks FAT/exFAT data partitions non-bootable
+- Documented classic Workbench 3.1's cosmetic hybrid-RDB device icons; they are not duplicate mounted volumes
 
 The package version is kept in `VERSION` and is embedded into the handler/tools at build time. The command-line tools accept `version` or `--version`.
 

@@ -24,6 +24,7 @@
 #define BYTE FF_BYTE
 #define WORD FF_WORD
 #include "../fatfs/ff.h"
+#include "../fatfs/fatso_ff_state.h"
 #include "../fatfs/diskio.h"
 #undef WORD
 #undef BYTE
@@ -49,6 +50,10 @@
 #endif
 #define FATSO_FATFS_DRIVE "0:"
 
+struct FatsoFile;
+struct FatsoLock;
+struct FatsoNotify;
+
 struct FatsoVolume {
     struct MsgPort *io_port;
     struct IOStdReq *io;
@@ -68,6 +73,7 @@ struct FatsoVolume {
     struct DateStamp root_date;
 
     FATFS fatfs;
+    struct FatsoFatFsState fatfs_state;
 
     ULONG unit;
     ULONG flags;
@@ -80,6 +86,9 @@ struct FatsoVolume {
     ULONG read_only;
     ULONG dirty;
     LONG write_error;
+    struct FatsoFile *active_files;
+    struct FatsoLock *active_locks;
+    struct FatsoNotify *active_notifies;
     BYTE status;
     BYTE mounted;
     BYTE inhibited;

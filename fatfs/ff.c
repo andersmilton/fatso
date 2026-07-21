@@ -21,6 +21,7 @@
 
 #include <string.h>
 #include "ff.h"			/* Basic definitions and declarations of API */
+#include "fatso_ff_state.h"	/* FATSO per-handler control state */
 #include "diskio.h"		/* Declarations of MAI */
 #if FF_FS_EXFAT && FF_USE_MKFS
 #include "exfat_upcase.h"
@@ -464,8 +465,8 @@ typedef struct {	/* Open object identifier with status */
 #if FF_VOLUMES < 1 || FF_VOLUMES > 10
 #error Wrong FF_VOLUMES setting
 #endif
-static FATFS *FatFs[FF_VOLUMES];	/* Pointer to the filesystem objects (logical drives) */
-static WORD Fsid;					/* Filesystem mount ID */
+#define FatFs (fatso_current_fatfs_state()->volumes)
+#define Fsid (fatso_current_fatfs_state()->fsid)
 
 #if FF_FS_RPATH
 static BYTE CurrVol;				/* Current drive number set by f_chdrive() */
