@@ -39,6 +39,15 @@
 #define FATSO_FORMAT_DOSTYPE_EXFAT 0x45584641UL /* 'EXFA' */
 #define FATSO_MAX_PATH 512
 
+/* Private DOS actions exchanged only between fatso-mount and a FATSO handler. */
+#ifndef ACTION_USER
+#define ACTION_USER 2000
+#endif
+#define FATSO_ACTION_DETACH_RDB_NODE (ACTION_USER + 1)
+#define FATSO_ACTION_SET_PRESENTATION_NAME (ACTION_USER + 2)
+#define FATSO_DETACH_RDB_TOKEN 0x4654444eUL /* 'FTDN' */
+#define FATSO_PRESENTATION_TOKEN 0x4654504eUL /* 'FTPN' */
+
 /* AmigaOS 2.x DOS packets expose file sizes/positions and many block counts as
    signed LONG values.  Keep large FAT/exFAT media from wrapping these public
    interfaces until explicit large-media policy and 64-bit I/O are added. */
@@ -92,6 +101,7 @@ struct FatsoVolume {
     BYTE status;
     BYTE mounted;
     BYTE inhibited;
+    BYTE device_node_detached;
 };
 
 struct FatsoVolume *fatso_current_volume(void);

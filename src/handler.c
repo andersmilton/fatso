@@ -626,6 +626,53 @@ static LONG auto_select_single_mbr_partition(void) {
   return 0;
 }
 
+static int volume_name_in_use(const char *name) {
+  struct DosList *list;
+  struct DosList *found;
+
+  list = LockDosList(LDF_VOLUMES | LDF_READ);
+  if (list == NULL)
+    return 0;
+  found = FindDosEntry(list, (STRPTR)name, LDF_VOLUMES);
+  UnLockDosList(LDF_VOLUMES | LDF_READ);
+  return found != NULL;
+}
+
+static void decimal_suffix(char *suffix, ULONG value) {
+  char digits[10];
+  ULONG count = 0;
+  ULONG i;
+
+  suffix[0] = '-';
+  do {
+    digits[count++] = (char)('0' + value % 10);
+    value /= 10;
+  } while (value != 0);
+  for (i = 0; i < count; i++)
+    suffix[i + 1] = digits[count - i - 1];
+  suffix[count + 1] = '\0';
+}
+
+static void unique_initial_volume_name(char *name, ULONG name_size) {
+  char base[32];
+  char suffix[16];
+  ULONG index = 2;
+  ULONG length;
+
+  if (name_size == 0)
+    return;
+  strncpy(base, name, sizeof(base) - 1);
+  base[sizeof(base) - 1] = '\0';
+  while (volume_name_in_use(name)) {
+    decimal_suffix(suffix, index++);
+    length = strlen(base);
+    if (length + strlen(suffix) >= name_size)
+      length = name_size - 1 - strlen(suffix);
+    memcpy(name, base, length);
+    strcpy(name + length, suffix);
+  }
+}
+
 LONG fatso_ensure_mounted(void) {
   FRESULT fres;
   LONG err;
@@ -672,6 +719,7 @@ LONG fatso_ensure_mounted(void) {
         label[0] != '\0') {
       char amiga_label[FF_MAX_LFN + 1];
       fatso_fatfs_to_amiga(amiga_label, sizeof(amiga_label), label);
+      unique_initial_volume_name(amiga_label, sizeof(amiga_label));
       fatso_set_volume_name(amiga_label);
     }
   }
@@ -1718,13 +1766,91 @@ static void handle_startup(struct DosPacket *pkt) {
   }
 }
 
+static void handle_set_presentation_name(struct DosPacket *pkt) {
+  const char *name = (const char *)pkt->dp_Arg3;
+  ULONG length;
+  LONG err;
+
+  if (pkt->dp_Arg2 != FATSO_PRESENTATION_TOKEN ||
+      pkt->dp_Arg1 != (LONG)g_fatso_volume.device_node || name == NULL ||
+      ((ULONG)name & 1UL) != 0 || TypeOfMem((APTR)name) == 0 ||
+      !g_fatso_volume.mounted || g_fatso_volume.volume_node == NULL) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_BAD_NUMBER);
+    return;
+  }
+  length = strlen(name);
+  if (length == 0 || length >= 32) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_COMPONENT_NAME);
+    return;
+  }
+
+  /* This changes only the published Volume node. ACTION_RENAME_DISK remains
+     the path that persists a user-requested FAT/exFAT label. */
+  err = fatso_set_volume_name(name);
+  ReplyPkt(pkt, err == 0 ? DOSTRUE : DOSFALSE, err);
+}
+
+static void handle_detach_rdb_node(struct DosPacket *pkt) {
+  struct DeviceNode *dn = g_fatso_volume.device_node;
+  struct FileSysStartupMsg *startup;
+  struct DosEnvec *de;
+  BOOL removed = FALSE;
+
+  /* The token avoids interpreting an unrelated ACTION_USER packet as this
+     private protocol. The expected node is compared as a value only. */
+  if (pkt->dp_Arg2 != FATSO_DETACH_RDB_TOKEN || dn == NULL ||
+      pkt->dp_Arg1 != (LONG)dn) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_BAD_NUMBER);
+    return;
+  }
+  if (g_fatso_volume.device_node_detached) {
+    ReplyPkt(pkt, DOSTRUE, 0);
+    return;
+  }
+  if (!g_fatso_volume.mounted || g_fatso_volume.volume_node == NULL ||
+      g_fatso_volume.device_name[0] == '\0') {
+    ReplyPkt(pkt, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
+    return;
+  }
+
+  if (AttemptLockDosList(LDF_DEVICES | LDF_WRITE) == NULL) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
+    return;
+  }
+
+  /* The node is retained by the RDB/Expansion owner even after removal; do
+     not free or alter it. Verify it is still our live, RDB-imported node
+     while the device list is write-locked before requesting its removal. */
+  if (dn->dn_Task == g_fatso_volume.handler_port && dn->dn_SegList != 0 &&
+      is_valid_bptr(dn->dn_Startup) &&
+      looks_like_startup((struct FileSysStartupMsg *)BADDR(dn->dn_Startup))) {
+    startup = (struct FileSysStartupMsg *)BADDR(dn->dn_Startup);
+    de = (struct DosEnvec *)BADDR(startup->fssm_Environ);
+    if (de->de_DosType == FATSO_RDB_DOSTYPE &&
+        startup->fssm_Unit == g_fatso_volume.unit &&
+        startup->fssm_Flags == g_fatso_volume.flags) {
+      removed = RemDosEntry((struct DosList *)dn);
+    }
+  }
+  UnLockDosList(LDF_DEVICES | LDF_WRITE);
+
+  if (!removed) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
+    return;
+  }
+  g_fatso_volume.device_node_detached = TRUE;
+  ReplyPkt(pkt, DOSTRUE, 0);
+}
+
 static void handle_packet(struct DosPacket *pkt, BOOL *done,
                           struct MsgPort *handler_port) {
   TRACE1("packet type=%ld", pkt->dp_Type);
 
   if (g_fatso_volume.inhibited && pkt->dp_Type != ACTION_INHIBIT &&
       pkt->dp_Type != ACTION_FORMAT && pkt->dp_Type != ACTION_DIE &&
-      pkt->dp_Type != ACTION_STARTUP) {
+      pkt->dp_Type != ACTION_STARTUP &&
+      pkt->dp_Type != FATSO_ACTION_DETACH_RDB_NODE &&
+      pkt->dp_Type != FATSO_ACTION_SET_PRESENTATION_NAME) {
     ReplyPkt(pkt, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
     return;
   }
@@ -1741,6 +1867,14 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
 
   case ACTION_CURRENT_VOLUME:
     handle_current_volume(pkt);
+    break;
+
+  case FATSO_ACTION_DETACH_RDB_NODE:
+    handle_detach_rdb_node(pkt);
+    break;
+
+  case FATSO_ACTION_SET_PRESENTATION_NAME:
+    handle_set_presentation_name(pkt);
     break;
 
   case ACTION_INHIBIT:

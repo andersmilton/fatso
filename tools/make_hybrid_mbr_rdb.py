@@ -90,6 +90,13 @@ PARTITION_SPECS = [
     PartitionSpec("MBREXF", 178177, 309248),
 ]
 
+PLANNER_TEST_PARTITION_SPECS = [
+    PartitionSpec("PLAN12", 2048, 4927),
+    PartitionSpec("PLAN16", 8192, 40959),
+    PartitionSpec("PLAN32", 45057, 176128),
+    PartitionSpec("PLANEX", 178177, 309248),
+]
+
 
 def put_u32(buf: bytearray, offset: int, value: int) -> None:
     buf[offset : offset + 4] = struct.pack(">I", value & 0xFFFFFFFF)
@@ -252,6 +259,67 @@ def make_lseg_blocks(payload: bytes) -> dict[int, bytes]:
     return blocks
 
 
+def set_fat_root_label(data: bytearray, start_sector: int, label: str) -> None:
+    vbr = start_sector * SECTOR
+    bytes_per_sector = struct.unpack_from("<H", data, vbr + 11)[0]
+    sectors_per_cluster = data[vbr + 13]
+    reserved_sectors = struct.unpack_from("<H", data, vbr + 14)[0]
+    fat_count = data[vbr + 16]
+    root_entries = struct.unpack_from("<H", data, vbr + 17)[0]
+    fat_sectors = struct.unpack_from("<H", data, vbr + 22)[0]
+
+    if bytes_per_sector != SECTOR:
+        raise ValueError("planner label test currently requires 512-byte sectors")
+    if root_entries != 0:
+        root_sector = start_sector + reserved_sectors + fat_count * fat_sectors
+        entry_count = root_entries
+    else:
+        fat_sectors = struct.unpack_from("<I", data, vbr + 36)[0]
+        root_cluster = struct.unpack_from("<I", data, vbr + 44)[0]
+        root_sector = (
+            start_sector
+            + reserved_sectors
+            + fat_count * fat_sectors
+            + (root_cluster - 2) * sectors_per_cluster
+        )
+        entry_count = sectors_per_cluster * SECTOR // 32
+
+    raw = label.encode("ascii").ljust(11, b" ")
+    free_entry = None
+    for index in range(entry_count):
+        entry = root_sector * SECTOR + index * 32
+        first = data[entry]
+        if first in (0, 0xE5) and free_entry is None:
+            free_entry = entry
+        if first != 0xE5 and (data[entry + 11] & 0x08) != 0:
+            if label:
+                data[entry : entry + 11] = raw
+            else:
+                data[entry] = 0xE5
+            return
+
+    if not label:
+        return
+    if free_entry is None:
+        raise ValueError(f"root directory is full at sector {start_sector}")
+    data[free_entry : free_entry + 32] = bytes(32)
+    data[free_entry : free_entry + 11] = raw
+    data[free_entry + 11] = 0x08  # AM_VOL
+
+
+
+
+def set_fat_volume_label(
+    data: bytearray, start_sector: int, label_offset: int, label: str
+) -> None:
+    raw = label.encode("ascii")
+    if len(raw) > 11:
+        raise ValueError(f"{label!r} is too long for a FAT volume label")
+    offset = start_sector * SECTOR + label_offset
+    data[offset : offset + 11] = raw.ljust(11, b" ")
+    set_fat_root_label(data, start_sector, label)
+
+
 def make_part(part: RdbPartition, dos_type: int = DOS_TYPE) -> bytes:
     buf = bytearray(SECTOR)
     summed_longs = 128
@@ -294,6 +362,14 @@ def main() -> None:
         action="store_true",
         help="write a plain RDB block 0 instead of preserving the sector-0 MBR",
     )
+    parser.add_argument(
+        "--planner-label-test",
+        action="store_true",
+        help=(
+            "make FAT12 and FAT16 labels duplicate and blank the FAT32 label "
+            "for clean Workbench planner testing"
+        ),
+    )
     args = parser.parse_args()
 
     root = args.root
@@ -308,17 +384,28 @@ def main() -> None:
     if data[510:512] != b"\x55\xaa":
         raise ValueError(f"{src} does not look like it has an MBR signature")
 
+    partition_specs = (
+        PLANNER_TEST_PARTITION_SPECS if args.planner_label_test else PARTITION_SPECS
+    )
+    if args.planner_label_test:
+        # FAT12/16 store the volume label at BPB+43; FAT32 uses BPB+71.
+        # This intentionally gives the first two partitions the same label
+        # (with different case) and leaves the FAT32 label empty.
+        set_fat_volume_label(data, partition_specs[0].low_cyl, 43, "duplabel")
+        set_fat_volume_label(data, partition_specs[1].low_cyl, 43, "DUPLABEL")
+        set_fat_volume_label(data, partition_specs[2].low_cyl, 71, "")
+
     fs_payload = fs_path.read_bytes()
     lseg_blocks = make_lseg_blocks(fs_payload)
     lseg_end = LSEG_START + len(lseg_blocks) - 1
     remaining_part_start = lseg_end + 1
     partition_blocks = [1] + list(
-        range(remaining_part_start, remaining_part_start + len(PARTITION_SPECS) - 1)
+        range(remaining_part_start, remaining_part_start + len(partition_specs) - 1)
     )
     if partition_blocks[-1] >= 2048:
         raise ValueError("RDB metadata would overlap first partition")
     partitions = []
-    for index, spec in enumerate(PARTITION_SPECS):
+    for index, spec in enumerate(partition_specs):
         block = partition_blocks[index]
         next_block = (
             partition_blocks[index + 1]
@@ -365,6 +452,10 @@ def main() -> None:
     else:
         print(
             "MBR partition table/signature and FAT/exFAT payload partitions were left unchanged."
+        )
+    if args.planner_label_test:
+        print(
+            "planner-label-test: FAT12=duplabel, FAT16=DUPLABEL, FAT32=(empty)"
         )
 
 
