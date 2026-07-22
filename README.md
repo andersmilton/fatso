@@ -606,8 +606,8 @@ The Amiga release archive is `dist/fatso-<version>.lha`. It contains `fatso.guid
 On AmigaOS, extract the archive and enter the drawer:
 
 ```text
-lha x fatso-0.1-alpha6.lha RAM:
-CD RAM:fatso-0.1-alpha6
+lha x fatso-0.1-alpha7.lha RAM:
+CD RAM:fatso-0.1-alpha7
 ```
 
 The included AmigaDOS script installs the core handler and tools:
@@ -633,6 +633,13 @@ Copy C/#? C:
 Then copy only the DOSDrivers you actually want to `DEVS:DOSDrivers/` or keep them in `Storage/DOSDrivers/` and mount manually.
 
 ## Versioning and release archive
+
+### 0.1-alpha7
+
+- Added opt-in `fatso-mount icon-cleanup [APPLY] [alias-prefix]` for hybrid-RDB Workbench fallback icons, with lock-backed aliases and handler-owned RDB-node detachment
+- Added case-insensitive label collision handling and non-persistent `NAME-2` presentation fallbacks, including AmigaOS 3.2 startup handling
+- Added a disposable duplicate/blank-label hybrid-RDB test-image mode
+- Validated icon cleanup on AmigaOS 2.0, 3.1, and 3.2
 
 ### 0.1-alpha6
 

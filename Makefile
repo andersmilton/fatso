@@ -67,8 +67,8 @@ build/version.h: VERSION | build
 	  echo '#define FATSO_VERSION_H'; \
 	  echo "#define FATSO_VERSION \"$$ver\""; \
 	  echo '#define FATSO_AMIGA_VERSION "0.1"'; \
-	  echo '#define FATSO_VERSION_DATE "21.07.2026"'; \
-	  echo '#define FATSO_VER_STRING "$$VER: fatso 0.1 (21.07.2026) fatso '"$$ver"'"'; \
+	  echo '#define FATSO_VERSION_DATE "22.07.2026"'; \
+	  echo '#define FATSO_VER_STRING "$VER: fatso 0.1 (22.07.2026) fatso '""$$ver""'"'; \
 	  echo '#endif'; \
 	} > $@
 
