@@ -36,6 +36,24 @@ const char fatso_mount_version_string[] =
 #define SCAN_DEPTH_LIMIT 16
 #define SCAN_UNIT_LIMIT 16
 
+#define CLEAN_MAX_ENTRIES 32
+#define CLEAN_MAX_NAMES 128
+#define CLEAN_NAME_SIZE 64
+
+struct CleanPrefs {
+  char alias_prefix[32];
+};
+
+struct CleanEntry {
+  struct MsgPort *task;
+  struct DeviceNode *device_node;
+  char device_name[CLEAN_NAME_SIZE];
+  char volume_name[CLEAN_NAME_SIZE];
+  char presentation_name[CLEAN_NAME_SIZE];
+  char alias[CLEAN_NAME_SIZE];
+  BOOL has_volume;
+};
+
 struct ExpansionBase *ExpansionBase;
 struct Library *IconBase;
 static const char *g_scan_handler_path = DEFAULT_HANDLER_PATH;
@@ -67,6 +85,7 @@ static void usage(void) {
   printf("usage:\n");
   printf("  fatso-mount [handler-path] [dostype] [device-name|ALL]\n");
   printf("  fatso-mount scan <device> [unit|ALL] [sectors] [flags] [prefix]\n");
+  printf("  fatso-mount icon-cleanup [APPLY] [alias-prefix]\n");
   printf("defaults: fatso-mount L:fatso 0x4654534f ALL\n");
   printf("scan defaults: unit=ALL, sectors=0 (TD_GETGEOMETRY), flags=0, "
          "prefix=FAT\n");
@@ -79,17 +98,26 @@ static ULONG envec_value(struct DosEnvec *de, ULONG offset, ULONG fallback) {
   return table[offset];
 }
 
+static int valid_bptr(BPTR value) {
+  return value > 1024 && (((ULONG)value & 0xc0000000UL) == 0);
+}
+
 static ULONG dn_dostype(struct DeviceNode *dn) {
   struct FileSysStartupMsg *startup;
   struct DosEnvec *de;
 
-  if (dn == NULL || dn->dn_Startup == 0)
+  /* Device nodes are not uniformly filesystem nodes.  TypeOfMem() accepts
+     any address inside an allocation, including odd addresses, so validate
+     the BPTR chain before reading longword fields on a 68000. */
+  if (dn == NULL || ((ULONG)dn & 1UL) != 0 || TypeOfMem(dn) == 0 ||
+      !valid_bptr(dn->dn_Startup))
     return 0;
   startup = (struct FileSysStartupMsg *)BADDR(dn->dn_Startup);
-  if (startup == NULL || TypeOfMem(startup) == 0 || startup->fssm_Environ == 0)
+  if (startup == NULL || ((ULONG)startup & 1UL) != 0 ||
+      TypeOfMem(startup) == 0 || !valid_bptr(startup->fssm_Environ))
     return 0;
   de = (struct DosEnvec *)BADDR(startup->fssm_Environ);
-  if (de == NULL || TypeOfMem(de) == 0)
+  if (de == NULL || ((ULONG)de & 1UL) != 0 || TypeOfMem(de) == 0)
     return 0;
   return envec_value(de, DE_DOSTYPE, 0);
 }
@@ -370,6 +398,371 @@ static const char *device_node_name(struct DeviceNode *dn) {
   memcpy(name, &src[1], len);
   name[len] = '\0';
   return name;
+}
+
+static void dos_list_name(struct DosList *entry, char *name, ULONG name_size) {
+  UBYTE *src;
+  UBYTE len;
+
+  if (name_size == 0)
+    return;
+  name[0] = '\0';
+  if (entry == NULL || entry->dol_Name == 0)
+    return;
+  src = (UBYTE *)BADDR(entry->dol_Name);
+  if (src == NULL || TypeOfMem(src) == 0)
+    return;
+  len = src[0];
+  if (len >= name_size)
+    len = name_size - 1;
+  memcpy(name, &src[1], len);
+  name[len] = '\0';
+}
+
+static int name_equals(const char *left, const char *right) {
+  UBYTE a;
+  UBYTE b;
+
+  do {
+    a = (UBYTE)*left++;
+    b = (UBYTE)*right++;
+    if (a >= 'a' && a <= 'z')
+      a -= 'a' - 'A';
+    if (b >= 'a' && b <= 'z')
+      b -= 'a' - 'A';
+    if (a != b)
+      return 0;
+  } while (a != '\0');
+  return 1;
+}
+
+static ULONG name_count(const char names[][CLEAN_NAME_SIZE], ULONG count,
+                        const char *wanted) {
+  ULONG i;
+  ULONG matches = 0;
+
+  for (i = 0; i < count; i++) {
+    if (name_equals(names[i], wanted))
+      matches++;
+  }
+  return matches;
+}
+
+static void remember_name(char names[][CLEAN_NAME_SIZE], ULONG *count,
+                          const char *name) {
+  if (*count >= CLEAN_MAX_NAMES || name[0] == '\0')
+    return;
+  strncpy(names[*count], name, CLEAN_NAME_SIZE - 1);
+  names[*count][CLEAN_NAME_SIZE - 1] = '\0';
+  (*count)++;
+}
+
+static ULONG target_current_name_count(const struct CleanEntry *entries,
+                                       ULONG entry_count, const char *name) {
+  ULONG i;
+  ULONG matches = 0;
+
+  for (i = 0; i < entry_count; i++) {
+    if (name_equals(entries[i].device_name, name))
+      matches++;
+    if (entries[i].has_volume && name_equals(entries[i].volume_name, name))
+      matches++;
+  }
+  return matches;
+}
+
+static ULONG planned_presentation_count(const struct CleanEntry *entries,
+                                        ULONG entry_count, const char *name) {
+  ULONG i;
+  ULONG matches = 0;
+
+  for (i = 0; i < entry_count; i++) {
+    if (name_equals(entries[i].presentation_name, name))
+      matches++;
+  }
+  return matches;
+}
+
+static ULONG planned_alias_count(const struct CleanEntry *entries,
+                                 ULONG entry_count, const char *name) {
+  ULONG i;
+  ULONG matches = 0;
+
+  for (i = 0; i < entry_count; i++) {
+    if (name_equals(entries[i].alias, name))
+      matches++;
+  }
+  return matches;
+}
+
+static int presentation_name_available(const char all_names[][CLEAN_NAME_SIZE],
+                                       ULONG all_name_count,
+                                       const struct CleanEntry *entries,
+                                       ULONG target_count, ULONG planned_count,
+                                       const char *name) {
+  return name_count(all_names, all_name_count, name) ==
+             target_current_name_count(entries, target_count, name) &&
+         planned_presentation_count(entries, planned_count, name) == 0;
+}
+
+static void name_with_suffix(char *result, const char *base, ULONG suffix) {
+  char suffix_text[16];
+  ULONG base_length;
+
+  if (suffix == 1) {
+    strncpy(result, base, CLEAN_NAME_SIZE - 1);
+    result[CLEAN_NAME_SIZE - 1] = '\0';
+    return;
+  }
+  sprintf(suffix_text, "-%lu", suffix);
+  base_length = strlen(base);
+  if (base_length + strlen(suffix_text) >= CLEAN_NAME_SIZE)
+    base_length = CLEAN_NAME_SIZE - 1 - strlen(suffix_text);
+  memcpy(result, base, base_length);
+  strcpy(result + base_length, suffix_text);
+}
+
+static struct DosList *dos_list_head(void) {
+  struct RootNode *root;
+  struct DosInfo *info;
+
+  if (DOSBase == NULL || DOSBase->dl_Root == NULL)
+    return NULL;
+  root = DOSBase->dl_Root;
+  if (!valid_bptr(root->rn_Info))
+    return NULL;
+  info = (struct DosInfo *)BADDR(root->rn_Info);
+  if (info == NULL || ((ULONG)info & 1UL) != 0 || TypeOfMem(info) == 0 ||
+      !valid_bptr(info->di_DevInfo))
+    return NULL;
+  return (struct DosList *)BADDR(info->di_DevInfo);
+}
+
+static struct DosList *dos_list_next(struct DosList *entry) {
+  if (entry == NULL || !valid_bptr(entry->dol_Next))
+    return NULL;
+  return (struct DosList *)BADDR(entry->dol_Next);
+}
+
+static int clean_collect_entries(struct CleanEntry *entries, ULONG *entry_count,
+                                 char all_names[][CLEAN_NAME_SIZE],
+                                 ULONG *all_name_count) {
+  struct DosList *list;
+  struct DosList *entry;
+  ULONG count = 0;
+  ULONG names = 0;
+
+  memset(entries, 0, sizeof(struct CleanEntry) * CLEAN_MAX_ENTRIES);
+  memset(all_names, 0, sizeof(char[CLEAN_NAME_SIZE]) * CLEAN_MAX_NAMES);
+
+  /* On DOS 2.0, NextDosEntry() is unavailable and LockDosList() returns an
+     opaque cursor. Read the real DOS chain while task switching is forbidden.
+   */
+  Forbid();
+  list = dos_list_head();
+  if (list == NULL) {
+    Permit();
+    return 0;
+  }
+  for (entry = list; entry != NULL; entry = dos_list_next(entry)) {
+    struct DeviceNode *dn;
+    ULONG dostype;
+    char name[CLEAN_NAME_SIZE];
+
+    if (entry->dol_Type != DLT_DEVICE)
+      continue;
+    dos_list_name(entry, name, sizeof(name));
+    remember_name(all_names, &names, name);
+    dn = (struct DeviceNode *)entry;
+    dostype = dn_dostype(dn);
+    if (count >= CLEAN_MAX_ENTRIES || dostype != FATSO_RDB_DOSTYPE ||
+        dn->dn_Task == NULL || dn->dn_SegList == 0)
+      continue;
+    entries[count].task = dn->dn_Task;
+    entries[count].device_node = dn;
+    dos_list_name(entry, entries[count].device_name,
+                  sizeof(entries[count].device_name));
+    count++;
+  }
+  Permit();
+
+  Forbid();
+  list = dos_list_head();
+  if (list == NULL) {
+    Permit();
+    return 0;
+  }
+  for (entry = list; entry != NULL; entry = dos_list_next(entry)) {
+    ULONG i;
+    char name[CLEAN_NAME_SIZE];
+
+    if (entry->dol_Type != DLT_VOLUME && entry->dol_Type != DLT_DIRECTORY &&
+        entry->dol_Type != DLT_LATE && entry->dol_Type != DLT_NONBINDING)
+      continue;
+    dos_list_name(entry, name, sizeof(name));
+    remember_name(all_names, &names, name);
+    if (entry->dol_Type != DLT_VOLUME)
+      continue;
+    for (i = 0; i < count; i++) {
+      if (entry->dol_Task == entries[i].task) {
+        strncpy(entries[i].volume_name, name,
+                sizeof(entries[i].volume_name) - 1);
+        entries[i].volume_name[sizeof(entries[i].volume_name) - 1] = '\0';
+        entries[i].has_volume = TRUE;
+      }
+    }
+  }
+  Permit();
+
+  *entry_count = count;
+  *all_name_count = names;
+  return 1;
+}
+
+static int apply_clean_entry(struct CleanEntry *entry) {
+  char device_path[CLEAN_NAME_SIZE + 2];
+  BPTR root;
+  struct FileLock *lock;
+  LONG result;
+
+  sprintf(device_path, "%s:", entry->device_name);
+  root = Lock(device_path, SHARED_LOCK);
+  if (root == 0) {
+    printf("  %s: could not lock %s IoErr=%ld\n", entry->device_name,
+           device_path, IoErr());
+    return 0;
+  }
+  lock = (struct FileLock *)BADDR(root);
+  if (lock == NULL || ((ULONG)lock & 1UL) != 0 || TypeOfMem(lock) == 0 ||
+      (struct MsgPort *)lock->fl_Task != entry->task) {
+    printf("  %s: device path resolved to a different handler\n",
+           entry->device_name);
+    UnLock(root);
+    return 0;
+  }
+  if (!AssignLock(entry->alias, root)) {
+    printf("  %s: AssignLock %s: failed IoErr=%ld\n", entry->device_name,
+           entry->alias, IoErr());
+    UnLock(root);
+    return 0;
+  }
+
+  result = DoPkt(entry->task, FATSO_ACTION_SET_PRESENTATION_NAME,
+                 (LONG)entry->device_node, FATSO_PRESENTATION_TOKEN,
+                 (LONG)entry->presentation_name, 0, 0);
+  if (result == DOSFALSE) {
+    printf("  %s: presentation update failed IoErr=%ld; alias retained\n",
+           entry->device_name, IoErr());
+    return 0;
+  }
+  result = DoPkt(entry->task, FATSO_ACTION_DETACH_RDB_NODE,
+                 (LONG)entry->device_node, FATSO_DETACH_RDB_TOKEN, 0, 0, 0);
+  if (result == DOSFALSE) {
+    printf("  %s: RDB node detach failed IoErr=%ld; alias retained\n",
+           entry->device_name, IoErr());
+    return 0;
+  }
+  printf("  %s: applied presentation=%s alias=%s:\n", entry->device_name,
+         entry->presentation_name, entry->alias);
+  return 1;
+}
+
+static int run_icon_cleanup(int argc, char **argv) {
+  struct CleanPrefs prefs;
+  struct CleanEntry *entries;
+  char (*all_names)[CLEAN_NAME_SIZE];
+  BOOL apply = FALSE;
+  ULONG entry_count = 0;
+  ULONG all_name_count = 0;
+  ULONG i;
+  ULONG alias_index = 0;
+  ULONG applied = 0;
+
+  memset(&prefs, 0, sizeof(prefs));
+  strcpy(prefs.alias_prefix, DEFAULT_PREFIX);
+  if (argc == 3) {
+    if (strcmp(argv[2], "APPLY") == 0)
+      apply = TRUE;
+    else {
+      strncpy(prefs.alias_prefix, argv[2], sizeof(prefs.alias_prefix) - 1);
+      prefs.alias_prefix[sizeof(prefs.alias_prefix) - 1] = '\0';
+    }
+  } else if (argc == 4 && strcmp(argv[2], "APPLY") == 0) {
+    apply = TRUE;
+    strncpy(prefs.alias_prefix, argv[3], sizeof(prefs.alias_prefix) - 1);
+    prefs.alias_prefix[sizeof(prefs.alias_prefix) - 1] = '\0';
+  } else if (argc != 2) {
+    usage();
+    return RETURN_ERROR;
+  }
+  if (prefs.alias_prefix[0] == '\0' ||
+      strcmp(prefs.alias_prefix, "APPLY") == 0) {
+    printf("Invalid alias prefix '%s'\n", prefs.alias_prefix);
+    return RETURN_ERROR;
+  }
+
+  entries =
+      AllocMem(sizeof(*entries) * CLEAN_MAX_ENTRIES, MEMF_PUBLIC | MEMF_CLEAR);
+  all_names =
+      AllocMem(sizeof(*all_names) * CLEAN_MAX_NAMES, MEMF_PUBLIC | MEMF_CLEAR);
+  if (entries == NULL || all_names == NULL) {
+    if (entries != NULL)
+      FreeMem(entries, sizeof(*entries) * CLEAN_MAX_ENTRIES);
+    if (all_names != NULL)
+      FreeMem(all_names, sizeof(*all_names) * CLEAN_MAX_NAMES);
+    printf("Could not allocate clean Workbench planner buffers\n");
+    return RETURN_FAIL;
+  }
+
+  if (!clean_collect_entries(entries, &entry_count, all_names,
+                             &all_name_count)) {
+    FreeMem(all_names, sizeof(*all_names) * CLEAN_MAX_NAMES);
+    FreeMem(entries, sizeof(*entries) * CLEAN_MAX_ENTRIES);
+    printf("Could not collect DOS entries\n");
+    return RETURN_FAIL;
+  }
+
+  printf("icon-cleanup %s: AliasPrefix=%s\n",
+         apply ? "live apply" : "planning only", prefs.alias_prefix);
+  for (i = 0; i < entry_count; i++) {
+    const char *base;
+    ULONG suffix;
+
+    if (!entries[i].has_volume) {
+      printf("  %s: skipped (no live FATSO volume yet)\n",
+             entries[i].device_name);
+      continue;
+    }
+    base = entries[i].volume_name[0] != '\0' ? entries[i].volume_name
+                                             : entries[i].device_name;
+    for (suffix = 1;; suffix++) {
+      name_with_suffix(entries[i].presentation_name, base, suffix);
+      if (presentation_name_available(all_names, all_name_count, entries,
+                                      entry_count, i,
+                                      entries[i].presentation_name))
+        break;
+    }
+
+    do {
+      sprintf(entries[i].alias, "%s%lu", prefs.alias_prefix, alias_index++);
+    } while (name_count(all_names, all_name_count, entries[i].alias) != 0 ||
+             planned_alias_count(entries, i, entries[i].alias) != 0);
+
+    printf(
+        "  %s: volume=%s presentation=%s alias=%s:\n", entries[i].device_name,
+        entries[i].volume_name[0] != '\0' ? entries[i].volume_name : "(empty)",
+        entries[i].presentation_name, entries[i].alias);
+    if (apply)
+      applied += apply_clean_entry(&entries[i]);
+  }
+  if (apply)
+    printf("Applied clean Workbench mode to %lu of %lu volumes.\n", applied,
+           entry_count);
+  else
+    printf("No nodes or aliases were changed; use APPLY for live mode.\n");
+  FreeMem(all_names, sizeof(*all_names) * CLEAN_MAX_NAMES);
+  FreeMem(entries, sizeof(*entries) * CLEAN_MAX_ENTRIES);
+  return RETURN_OK;
 }
 
 static int partition_already_mounted(struct MbrMountContext *ctx, ULONG start,
@@ -834,6 +1227,8 @@ int main(int argc, char **argv) {
 
   if (argc > 1 && strcmp(argv[1], "scan") == 0)
     return run_scan(argc, argv);
+  if (argc > 1 && strcmp(argv[1], "icon-cleanup") == 0)
+    return run_icon_cleanup(argc, argv);
 
   return run_patch(argc, argv);
 }

@@ -276,6 +276,35 @@ fatso-mount scan uaehf.device 2 0 0 FAT
 
 This registers `L:fatso` in `FileSystem.resource`, scans primary and logical MBR partitions, verifies each candidate VBR as FAT/exFAT, adds device names such as `FAT0:`, `FAT1:`, etc., and asks `expansion.library` to start each added device immediately. This is intentionally similar in spirit to fat95's documented partition-selection approach: fat95 uses `DosType=0x46415401`, `0x46415402`, etc. with `LowCyl=0`/`HighCyl=1` to select FAT partitions from PC partition tables rather than relying on native RDB `FSHD` import.
 
+### Clean Workbench preference planner (experimental)
+
+Classic Workbench may display cosmetic `<RDB device>:MSD` fallback icons for hybrid RDB FATSO partitions. `fatso-mount icon-cleanup` is an opt-in, machine-local cleanup command:
+
+```text
+fatso-mount icon-cleanup
+fatso-mount icon-cleanup FAT
+fatso-mount icon-cleanup APPLY
+fatso-mount icon-cleanup APPLY FAT
+```
+
+Without `APPLY`, the command is **planning-only**. The optional alias prefix defaults to `FAT`, so `fatso-mount icon-cleanup USB` plans `USB0:`, `USB1:`, and so on. `APPLY` is reserved as the explicit mutation gate and cannot be used as an alias prefix.
+
+The command identifies live RDB-imported FATSO nodes, correlates them with their real mounted volumes, and reports intended in-memory presentation names and aliases. Names are compared case-insensitively across existing volume, device, and Assign names: a unique label is retained, an empty label falls back to the RDB device name, and conflicts are resolved deterministically as `NAME-2`, `NAME-3`, and so on.
+
+Live mode creates `AssignLock` aliases, changes only the live volume presentation name, then asks the owning handler to detach its own temporary RDB DeviceNode. It never writes a label merely to resolve a collision; an explicit Workbench/DOS rename still persists through `ACTION_RENAME_DISK`.
+
+Run live mode from `S:User-Startup` **before `LoadWB`**. Classic Workbench retains fallback icons that it has already enumerated, so running it later does not remove already displayed `RDB-device:MSD` icons. The aliases and detached device nodes are machine-local runtime state and must be re-established on each boot.
+
+To create a disposable collision-test image from `misc/mbr_mixed.hdf`:
+
+```sh
+python3 tools/make_hybrid_mbr_rdb.py \
+  --planner-label-test \
+  --output misc/hybrid_mbr_rdb-planner-labels.hdf
+```
+
+This changes only test-image labels: FAT12 becomes `duplabel`, FAT16 becomes `DUPLABEL`, and FAT32 has no label. It also names the test RDB nodes `PLAN12:` through `PLANEX:`, making it obvious that the disposable HDF is attached. With the image's RDB partition order, planning should retain `duplabel`, choose `DUPLABEL-2` for the second duplicate, and use `PLAN32` for the blank label. The report's `volume=` field will also show `PLAN32` in this case, because the handler already uses the RDB device name as its live fallback for a blank label. To test an alias conflict without modifying the image, run `Assign FAT0: RAM:` before `fatso-mount icon-cleanup`; the proposed aliases must not include `FAT0:`.
+
 ### Mixed MBR test image
 
 A disposable mixed-partition image can be generated from the existing formatted raw test images:

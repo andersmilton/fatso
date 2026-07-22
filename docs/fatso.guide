@@ -71,6 +71,38 @@ MBR partitions.  Running the scan command again is safe: partitions
 already mounted with the same device, unit, flags, LowCyl, and
 HighCyl are skipped.
 
+Clean Workbench preference planning (experimental)
+
+Classic Workbench may show cosmetic MBR*:MSD fallback icons for hybrid
+RDB FATSO partitions.  The command is explicit and machine-local:
+
+  fatso-mount icon-cleanup
+  fatso-mount icon-cleanup FAT
+  fatso-mount icon-cleanup APPLY
+  fatso-mount icon-cleanup APPLY FAT
+
+Without APPLY, it is planning-only.  The optional alias prefix defaults to
+FAT; APPLY is reserved as the explicit mutation keyword and cannot be used
+as a prefix.
+
+Live mode creates lock-backed Assign aliases, changes only the live
+presentation names, and asks each handler to hide its own temporary RDB
+DeviceNode.  Run it from S:User-Startup before LoadWB: classic Workbench
+retains fallback icons that it already enumerated.  It compares names case-insensitively
+against existing volumes, devices, and Assigns.  A unique label is retained,
+an empty label uses the RDB device name, and collisions use NAME-2, NAME-3,
+and so on.  A disposable duplicate/empty-label test image can be built with:
+
+  python3 tools/make_hybrid_mbr_rdb.py --planner-label-test \
+    --output misc/hybrid_mbr_rdb-planner-labels.hdf
+
+It changes FAT12 to duplabel, FAT16 to DUPLABEL, and clears the FAT32
+label.  Its RDB nodes are named PLAN12: through PLANEX: to identify the
+disposable image.  Planning should retain duplabel, choose DUPLABEL-2 for the
+second label, and fall back to PLAN32 for the empty label.  The report's
+volume field will also be PLAN32 because the handler uses that RDB name as
+its live blank-label fallback.
+
 For a known unit only:
 
   fatso-mount scan uaehf.device 2 0 0 FAT
