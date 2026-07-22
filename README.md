@@ -577,8 +577,8 @@ The Amiga release archive is `dist/fatso-<version>.lha`. It contains `fatso.guid
 On AmigaOS, extract the archive and enter the drawer:
 
 ```text
-lha x fatso-0.1-alpha5.lha RAM:
-CD RAM:fatso-0.1-alpha5
+lha x fatso-0.1-alpha6.lha RAM:
+CD RAM:fatso-0.1-alpha6
 ```
 
 The included AmigaDOS script installs the core handler and tools:
@@ -604,6 +604,10 @@ Copy C/#? C:
 Then copy only the DOSDrivers you actually want to `DEVS:DOSDrivers/` or keep them in `Storage/DOSDrivers/` and mount manually.
 
 ## Versioning and release archive
+
+### 0.1-alpha6
+
+- Fixed an AmigaOS 2.0/68000 handler-startup address error: odd packet values can no longer be misidentified as direct `DeviceNode` or `FileSysStartupMsg` pointers after `TypeOfMem()` accepts their containing allocation
 
 ### 0.1-alpha5
 

@@ -1483,7 +1483,11 @@ static void register_running_filesystem(struct DeviceNode *dn,
 static BOOL looks_like_startup(struct FileSysStartupMsg *startup) {
   struct DosEnvec *de;
 
-  if (startup == NULL || TypeOfMem(startup) == 0) {
+  /* TypeOfMem() identifies the containing allocation, even for an odd
+     address.  FileSysStartupMsg has longword fields, so reject such values
+     before dereferencing them on a 68000. */
+  if (startup == NULL || ((ULONG)startup & 1UL) != 0 ||
+      TypeOfMem(startup) == 0) {
     return FALSE;
   }
 
@@ -1508,7 +1512,10 @@ static BOOL looks_like_startup(struct FileSysStartupMsg *startup) {
 static struct DeviceNode *device_node_from_ptr(struct DeviceNode *dn) {
   struct FileSysStartupMsg *startup;
 
-  if (dn == NULL || TypeOfMem(dn) == 0 || !is_valid_bptr(dn->dn_Startup)) {
+  /* A valid direct DeviceNode pointer must be word-aligned.  In particular,
+     TypeOfMem() alone accepts odd BPTR-like packet values on Kickstart 2.0. */
+  if (dn == NULL || ((ULONG)dn & 1UL) != 0 || TypeOfMem(dn) == 0 ||
+      !is_valid_bptr(dn->dn_Startup)) {
     return NULL;
   }
 

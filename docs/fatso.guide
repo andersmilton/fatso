@@ -45,8 +45,8 @@ Quick start
 
 Extract the release archive on the Amiga and enter the drawer:
 
-  lha x fatso-0.1-alpha5.lha RAM:
-  CD RAM:fatso-0.1-alpha5
+  lha x fatso-0.1-alpha6.lha RAM:
+  CD RAM:fatso-0.1-alpha6
 
 Install the core handler and tools:
 
@@ -197,8 +197,8 @@ Installing from a release archive
 
 Extract the release archive, then enter the extracted drawer:
 
-  lha x fatso-0.1-alpha5.lha RAM:
-  CD RAM:fatso-0.1-alpha5
+  lha x fatso-0.1-alpha6.lha RAM:
+  CD RAM:fatso-0.1-alpha6
 
 The easiest core install is the included AmigaDOS script:
 
