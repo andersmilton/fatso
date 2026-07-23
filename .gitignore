@@ -11,3 +11,5 @@ dist
 *.uaem
 *.hdf
 *.vhd
+__pycache__/
+/__*
