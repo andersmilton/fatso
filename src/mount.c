@@ -846,28 +846,27 @@ static int partition_already_mounted(struct MbrMountContext *ctx, ULONG start,
   return found;
 }
 
-static LONG setup_scan_volume(const char *device, ULONG unit, ULONG flags,
-                              ULONG sectors) {
-  memset(&g_fatso_volume, 0, sizeof(g_fatso_volume));
-  strncpy(g_fatso_volume.device_name, device,
-          sizeof(g_fatso_volume.device_name) - 1);
-  g_fatso_volume.unit = unit;
-  g_fatso_volume.flags = flags;
-  memset(&g_fatso_volume.de_copy, 0, sizeof(g_fatso_volume.de_copy));
-  g_fatso_volume.de_copy.de_TableSize = DE_BOOTBLOCKS;
-  g_fatso_volume.de_copy.de_SizeBlock = 128;
-  g_fatso_volume.de_copy.de_Surfaces = 1;
-  g_fatso_volume.de_copy.de_SectorPerBlock = 1;
-  g_fatso_volume.de_copy.de_BlocksPerTrack = 1;
-  g_fatso_volume.de_copy.de_LowCyl = 0;
-  g_fatso_volume.de_copy.de_HighCyl = sectors != 0 ? sectors - 1 : 0;
-  g_fatso_volume.de_copy.de_NumBuffers = 30;
-  g_fatso_volume.de_copy.de_BufMemType = MEMF_PUBLIC;
-  g_fatso_volume.de_copy.de_MaxTransfer = 0x1fe00;
-  g_fatso_volume.de_copy.de_Mask = 0x7ffffffe;
-  g_fatso_volume.de_copy.de_DosType = FATSO_DOSTYPE;
-  g_fatso_volume.de = &g_fatso_volume.de_copy;
-  return fatso_disk_open();
+static LONG setup_scan_volume(struct FatsoVolume *vol, const char *device,
+                              ULONG unit, ULONG flags, ULONG sectors) {
+  memset(vol, 0, sizeof(*vol));
+  strncpy(vol->device_name, device, sizeof(vol->device_name) - 1);
+  vol->unit = unit;
+  vol->flags = flags;
+  memset(&vol->de_copy, 0, sizeof(vol->de_copy));
+  vol->de_copy.de_TableSize = DE_BOOTBLOCKS;
+  vol->de_copy.de_SizeBlock = 128;
+  vol->de_copy.de_Surfaces = 1;
+  vol->de_copy.de_SectorPerBlock = 1;
+  vol->de_copy.de_BlocksPerTrack = 1;
+  vol->de_copy.de_LowCyl = 0;
+  vol->de_copy.de_HighCyl = sectors != 0 ? sectors - 1 : 0;
+  vol->de_copy.de_NumBuffers = 30;
+  vol->de_copy.de_BufMemType = MEMF_PUBLIC;
+  vol->de_copy.de_MaxTransfer = 0x1fe00;
+  vol->de_copy.de_Mask = 0x7ffffffe;
+  vol->de_copy.de_DosType = FATSO_DOSTYPE;
+  vol->de = &vol->de_copy;
+  return fatso_disk_open(vol);
 }
 
 static int add_partition_device(struct MbrMountContext *ctx, ULONG start,
@@ -929,7 +928,7 @@ static int add_partition_device(struct MbrMountContext *ctx, ULONG start,
   dn->dn_Priority = 10;
   dn->dn_Startup = MKBADDR(startup);
   /* Do not reuse one FileSystem.resource seglist for multiple live handlers:
-     that shares the handler's data/BSS, including g_fatso_volume.  Let DOS
+     that shares the handler's data/BSS, including its volume context.  Let DOS
      LoadSeg the handler separately for each dynamically added partition. */
   dn->dn_SegList = 0;
   dn->dn_GlobalVec = (BPTR)-1;
@@ -1057,28 +1056,28 @@ static int scan_mbr_devices(struct MbrMountContext *ctx) {
   return ctx->added != 0;
 }
 
-static int scan_one_unit(struct MbrMountContext *ctx, ULONG unit,
-                         ULONG requested_sectors, int explicit_unit) {
+static int scan_one_unit(struct FatsoVolume *vol, struct MbrMountContext *ctx,
+                         ULONG unit, ULONG requested_sectors,
+                         int explicit_unit) {
   LONG err;
 
   ctx->unit = unit;
   ctx->total_sectors = requested_sectors;
-  err =
-      setup_scan_volume(ctx->device, ctx->unit, ctx->flags, ctx->total_sectors);
+  err = setup_scan_volume(vol, ctx->device, ctx->unit, ctx->flags,
+                          ctx->total_sectors);
   printf("scan unit=%lu open err=%ld block_size=%lu block_count=%lu "
          "first_block=%lu\n",
-         ctx->unit, err, g_fatso_volume.block_size, g_fatso_volume.block_count,
-         g_fatso_volume.first_block);
+         ctx->unit, err, vol->block_size, vol->block_count, vol->first_block);
   if (err != 0)
     return explicit_unit ? -1 : 0;
 
-  ctx->total_sectors = g_fatso_volume.block_count;
+  ctx->total_sectors = vol->block_count;
   scan_mbr_devices(ctx);
-  fatso_disk_close();
+  fatso_disk_close(vol);
   return 1;
 }
 
-static int run_scan(int argc, char **argv) {
+static int run_scan(struct FatsoVolume *vol, int argc, char **argv) {
   struct MbrMountContext ctx;
   struct FileSysEntry *fse;
   struct Library *expansion_base;
@@ -1133,7 +1132,8 @@ static int run_scan(int argc, char **argv) {
   ctx.seglist = fse->fse_SegList;
 
   for (ctx.unit = first_unit; ctx.unit <= last_unit; ctx.unit++) {
-    int one = scan_one_unit(&ctx, ctx.unit, requested_sectors, explicit_unit);
+    int one =
+        scan_one_unit(vol, &ctx, ctx.unit, requested_sectors, explicit_unit);
     if (one < 0) {
       CloseLibrary(expansion_base);
       return RETURN_FAIL;
@@ -1197,7 +1197,7 @@ static const char *tooltype_value(struct DiskObject *dobj, const char *name,
   return value != NULL ? (const char *)value : fallback;
 }
 
-static int run_workbench(struct WBStartup *wbs) {
+static int run_workbench(struct FatsoVolume *vol, struct WBStartup *wbs) {
   struct DiskObject *dobj;
   BPTR old_dir;
   const char *mode;
@@ -1239,7 +1239,7 @@ static int run_workbench(struct WBStartup *wbs) {
     scan_argv[4] = (char *)tooltype_value(dobj, "SECTORS", "0");
     scan_argv[5] = (char *)tooltype_value(dobj, "FLAGS", "0");
     scan_argv[6] = (char *)tooltype_value(dobj, "PREFIX", DEFAULT_PREFIX);
-    result = run_scan(7, scan_argv);
+    result = run_scan(vol, 7, scan_argv);
   }
 
   FreeDiskObject(dobj);
@@ -1247,9 +1247,9 @@ static int run_workbench(struct WBStartup *wbs) {
   return result;
 }
 
-int main(int argc, char **argv) {
+static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
   if (argc == 0)
-    return run_workbench((struct WBStartup *)argv);
+    return run_workbench(vol, (struct WBStartup *)argv);
 
   if (argc > 1 &&
       (strcmp(argv[1], "version") == 0 || strcmp(argv[1], "--version") == 0)) {
@@ -1258,9 +1258,22 @@ int main(int argc, char **argv) {
   }
 
   if (argc > 1 && strcmp(argv[1], "scan") == 0)
-    return run_scan(argc, argv);
+    return run_scan(vol, argc, argv);
   if (argc > 1 && strcmp(argv[1], "icon-cleanup") == 0)
     return run_icon_cleanup(argc, argv);
 
   return run_patch(argc, argv);
+}
+
+int main(int argc, char **argv) {
+  struct FatsoVolume *vol;
+  int result;
+
+  vol = fatso_install_task_volume();
+  if (vol == NULL) {
+    return RETURN_FAIL;
+  }
+  result = run_main(vol, argc, argv);
+  fatso_remove_task_volume();
+  return result;
 }

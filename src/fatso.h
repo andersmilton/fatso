@@ -109,23 +109,20 @@ struct FatsoVolume {
 struct FatsoVolume *fatso_current_volume(void);
 struct FatsoVolume *fatso_install_task_volume(void);
 void fatso_remove_task_volume(void);
-#ifndef FATSO_NO_VOLUME_MACRO
-#define g_fatso_volume (*fatso_current_volume())
-#endif
 
 /* amiga_diskio.c */
-LONG fatso_disk_open(void);
-void fatso_disk_close(void);
-LONG fatso_disk_sync(void);
+LONG fatso_disk_open(struct FatsoVolume *vol);
+void fatso_disk_close(struct FatsoVolume *vol);
+LONG fatso_disk_sync(struct FatsoVolume *vol);
 
 /* handler.c */
-LONG fatso_mount(struct FileSysStartupMsg *startup);
-LONG fatso_ensure_mounted(void);
-void fatso_unmount(void);
+LONG fatso_mount(struct FatsoVolume *vol,
+                 struct FileSysStartupMsg *startup);
+LONG fatso_ensure_mounted(struct FatsoVolume *vol);
+void fatso_unmount(struct FatsoVolume *vol);
 LONG fatso_map_fresult(FRESULT result);
-void *fatso_packet_ptr(LONG arg);
-LONG fatso_set_volume_name(const char *name);
-void fatso_notify_change(const char *path);
+LONG fatso_set_volume_name(struct FatsoVolume *vol, const char *name);
+void fatso_notify_change(struct FatsoVolume *vol, const char *path);
 
 #ifdef FATSO_UNSAFE_DOS_LOG
 void fatso_log(const char *fmt, ...);
@@ -146,36 +143,47 @@ int fatso_validate_volume_label(char *converted, ULONG converted_size,
                                 const char *label, BYTE exfat);
 
 /* objects.c */
-void fatso_handle_locate_object(struct DosPacket *pkt);
-void fatso_handle_free_lock(struct DosPacket *pkt);
-void fatso_handle_copy_dir(struct DosPacket *pkt);
-void fatso_handle_parent(struct DosPacket *pkt);
-void fatso_handle_same_lock(struct DosPacket *pkt);
-void fatso_handle_copy_dir_fh(struct DosPacket *pkt);
-void fatso_handle_parent_fh(struct DosPacket *pkt);
-void fatso_handle_examine_object(struct DosPacket *pkt);
-void fatso_handle_examine_next(struct DosPacket *pkt);
-void fatso_handle_examine_fh(struct DosPacket *pkt);
-void fatso_handle_examine_all(struct DosPacket *pkt);
-void fatso_handle_fh_from_lock(struct DosPacket *pkt, struct MsgPort *handler_port);
-void fatso_handle_findinput(struct DosPacket *pkt, struct MsgPort *handler_port);
-void fatso_handle_findoutput(struct DosPacket *pkt, struct MsgPort *handler_port);
-void fatso_handle_findupdate(struct DosPacket *pkt, struct MsgPort *handler_port);
-void fatso_handle_read(struct DosPacket *pkt);
-void fatso_handle_write(struct DosPacket *pkt);
-void fatso_handle_seek(struct DosPacket *pkt);
-void fatso_handle_set_file_size(struct DosPacket *pkt);
-void fatso_handle_create_dir(struct DosPacket *pkt);
-void fatso_handle_delete_object(struct DosPacket *pkt);
-void fatso_handle_rename_object(struct DosPacket *pkt);
-void fatso_handle_set_date(struct DosPacket *pkt);
-void fatso_handle_set_protect(struct DosPacket *pkt);
-void fatso_handle_end(struct DosPacket *pkt);
-LONG fatso_sync_open_files(void);
-int fatso_has_user_objects(void);
-void fatso_close_all_objects(void);
-BPTR fatso_make_root_lock(void);
-void fatso_free_public_lock(BPTR lock);
-void fatso_rebind_volume_locks(struct DosList *volume_node);
+void fatso_handle_locate_object(struct FatsoVolume *vol,
+                                struct DosPacket *pkt);
+void fatso_handle_free_lock(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_copy_dir(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_parent(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_same_lock(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_copy_dir_fh(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_parent_fh(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_examine_object(struct FatsoVolume *vol,
+                                 struct DosPacket *pkt);
+void fatso_handle_examine_next(struct FatsoVolume *vol,
+                               struct DosPacket *pkt);
+void fatso_handle_examine_fh(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_examine_all(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_fh_from_lock(struct FatsoVolume *vol, struct DosPacket *pkt,
+                               struct MsgPort *handler_port);
+void fatso_handle_findinput(struct FatsoVolume *vol, struct DosPacket *pkt,
+                            struct MsgPort *handler_port);
+void fatso_handle_findoutput(struct FatsoVolume *vol, struct DosPacket *pkt,
+                             struct MsgPort *handler_port);
+void fatso_handle_findupdate(struct FatsoVolume *vol, struct DosPacket *pkt,
+                             struct MsgPort *handler_port);
+void fatso_handle_read(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_write(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_seek(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_set_file_size(struct FatsoVolume *vol,
+                                struct DosPacket *pkt);
+void fatso_handle_create_dir(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_delete_object(struct FatsoVolume *vol,
+                                struct DosPacket *pkt);
+void fatso_handle_rename_object(struct FatsoVolume *vol,
+                                struct DosPacket *pkt);
+void fatso_handle_set_date(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_set_protect(struct FatsoVolume *vol, struct DosPacket *pkt);
+void fatso_handle_end(struct FatsoVolume *vol, struct DosPacket *pkt);
+LONG fatso_sync_open_files(struct FatsoVolume *vol);
+int fatso_has_user_objects(struct FatsoVolume *vol);
+void fatso_close_all_objects(struct FatsoVolume *vol);
+BPTR fatso_make_root_lock(struct FatsoVolume *vol);
+void fatso_free_public_lock(struct FatsoVolume *vol, BPTR lock);
+void fatso_rebind_volume_locks(struct FatsoVolume *vol,
+                               struct DosList *volume_node);
 
 #endif /* FATSO_H */

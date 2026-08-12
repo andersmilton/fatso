@@ -132,34 +132,33 @@ static int resolve_mount_name(const char *mount_name, char *device,
   return device[0] != '\0' && *sectors != 0;
 }
 
-static LONG setup_volume(const char *device, ULONG unit, ULONG flags,
-                         ULONG start, ULONG sectors) {
-  memset(&g_fatso_volume, 0, sizeof(g_fatso_volume));
-  strncpy(g_fatso_volume.device_name, device,
-          sizeof(g_fatso_volume.device_name) - 1);
-  g_fatso_volume.unit = unit;
-  g_fatso_volume.flags = flags;
+static LONG setup_volume(struct FatsoVolume *vol, const char *device,
+                         ULONG unit, ULONG flags, ULONG start, ULONG sectors) {
+  memset(vol, 0, sizeof(*vol));
+  strncpy(vol->device_name, device, sizeof(vol->device_name) - 1);
+  vol->unit = unit;
+  vol->flags = flags;
 
-  memset(&g_fatso_volume.de_copy, 0, sizeof(g_fatso_volume.de_copy));
-  g_fatso_volume.de_copy.de_TableSize = DE_BOOTBLOCKS;
-  g_fatso_volume.de_copy.de_SizeBlock = 128;
-  g_fatso_volume.de_copy.de_SecOrg = 0;
-  g_fatso_volume.de_copy.de_Surfaces = 1;
-  g_fatso_volume.de_copy.de_SectorPerBlock = 1;
-  g_fatso_volume.de_copy.de_BlocksPerTrack = 1;
-  g_fatso_volume.de_copy.de_Reserved = 0;
-  g_fatso_volume.de_copy.de_PreAlloc = 0;
-  g_fatso_volume.de_copy.de_Interleave = 0;
-  g_fatso_volume.de_copy.de_LowCyl = start;
-  g_fatso_volume.de_copy.de_HighCyl = start + sectors - 1;
-  g_fatso_volume.de_copy.de_NumBuffers = 30;
-  g_fatso_volume.de_copy.de_BufMemType = MEMF_PUBLIC;
-  g_fatso_volume.de_copy.de_MaxTransfer = 0x1fe00;
-  g_fatso_volume.de_copy.de_Mask = 0x7ffffffe;
-  g_fatso_volume.de_copy.de_DosType = FATSO_DOSTYPE;
-  g_fatso_volume.de = &g_fatso_volume.de_copy;
+  memset(&vol->de_copy, 0, sizeof(vol->de_copy));
+  vol->de_copy.de_TableSize = DE_BOOTBLOCKS;
+  vol->de_copy.de_SizeBlock = 128;
+  vol->de_copy.de_SecOrg = 0;
+  vol->de_copy.de_Surfaces = 1;
+  vol->de_copy.de_SectorPerBlock = 1;
+  vol->de_copy.de_BlocksPerTrack = 1;
+  vol->de_copy.de_Reserved = 0;
+  vol->de_copy.de_PreAlloc = 0;
+  vol->de_copy.de_Interleave = 0;
+  vol->de_copy.de_LowCyl = start;
+  vol->de_copy.de_HighCyl = start + sectors - 1;
+  vol->de_copy.de_NumBuffers = 30;
+  vol->de_copy.de_BufMemType = MEMF_PUBLIC;
+  vol->de_copy.de_MaxTransfer = 0x1fe00;
+  vol->de_copy.de_Mask = 0x7ffffffe;
+  vol->de_copy.de_DosType = FATSO_DOSTYPE;
+  vol->de = &vol->de_copy;
 
-  return fatso_disk_open();
+  return fatso_disk_open(vol);
 }
 
 static void print_sector_summary(const char *label, const BYTE *buf) {
@@ -459,7 +458,7 @@ static void parse_output_options(int first, int argc, char **argv) {
   }
 }
 
-int main(int argc, char **argv) {
+int main(struct FatsoVolume *vol, int argc, char **argv) {
   char resolved_device[256];
   const char *device;
   ULONG unit;
@@ -498,18 +497,17 @@ int main(int argc, char **argv) {
   printf("fatso-probe mbrscan device=%s unit=%lu start=%lu sectors=%lu "
          "flags=%lu\n",
          device, unit, start, sectors, flags);
-  err = setup_volume(device, unit, flags, start, sectors);
+  err = setup_volume(vol, device, unit, flags, start, sectors);
   printf("fatso_disk_open err=%ld block_size=%lu block_count=%lu "
          "first_block=%lu\n",
-         err, g_fatso_volume.block_size, g_fatso_volume.block_count,
-         g_fatso_volume.first_block);
+         err, vol->block_size, vol->block_count, vol->first_block);
   if (err != 0)
     return RETURN_FAIL;
 
   dr = disk_read(0, buf, 0, 1);
   printf("read sector 0 result=%ld\n", (LONG)dr);
   if (dr != RES_OK) {
-    fatso_disk_close();
+    fatso_disk_close(vol);
     return RETURN_FAIL;
   }
 
@@ -526,6 +524,6 @@ int main(int argc, char **argv) {
     scan_mbr(device, unit, flags, sectors, buf);
   }
 
-  fatso_disk_close();
+  fatso_disk_close(vol);
   return RETURN_OK;
 }

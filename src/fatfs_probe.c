@@ -114,35 +114,34 @@ static void run_encoding_probe(void) {
   cleanup_encoding_probe(paths, sizeof(paths) / sizeof(paths[0]), 1);
 }
 
-static void setup_volume(const char *device, ULONG unit, ULONG flags,
-                         ULONG sectors) {
-  memset(&g_fatso_volume, 0, sizeof(g_fatso_volume));
-  strncpy(g_fatso_volume.device_name, device,
-          sizeof(g_fatso_volume.device_name) - 1);
-  g_fatso_volume.unit = unit;
-  g_fatso_volume.flags = flags;
+static void setup_volume(struct FatsoVolume *vol, const char *device,
+                         ULONG unit, ULONG flags, ULONG sectors) {
+  memset(vol, 0, sizeof(*vol));
+  strncpy(vol->device_name, device, sizeof(vol->device_name) - 1);
+  vol->unit = unit;
+  vol->flags = flags;
 
-  memset(&g_fatso_volume.de_copy, 0, sizeof(g_fatso_volume.de_copy));
-  g_fatso_volume.de_copy.de_TableSize = DE_BOOTBLOCKS;
-  g_fatso_volume.de_copy.de_SizeBlock = 128;
-  g_fatso_volume.de_copy.de_SecOrg = 0;
-  g_fatso_volume.de_copy.de_Surfaces = 1;
-  g_fatso_volume.de_copy.de_SectorPerBlock = 1;
-  g_fatso_volume.de_copy.de_BlocksPerTrack = 1;
-  g_fatso_volume.de_copy.de_Reserved = 0;
-  g_fatso_volume.de_copy.de_PreAlloc = 0;
-  g_fatso_volume.de_copy.de_Interleave = 0;
-  g_fatso_volume.de_copy.de_LowCyl = 0;
-  g_fatso_volume.de_copy.de_HighCyl = sectors - 1;
-  g_fatso_volume.de_copy.de_NumBuffers = 30;
-  g_fatso_volume.de_copy.de_BufMemType = MEMF_PUBLIC;
-  g_fatso_volume.de_copy.de_MaxTransfer = 0x1fe00;
-  g_fatso_volume.de_copy.de_Mask = 0x7ffffffe;
-  g_fatso_volume.de_copy.de_DosType = FATSO_DOSTYPE;
-  g_fatso_volume.de = &g_fatso_volume.de_copy;
+  memset(&vol->de_copy, 0, sizeof(vol->de_copy));
+  vol->de_copy.de_TableSize = DE_BOOTBLOCKS;
+  vol->de_copy.de_SizeBlock = 128;
+  vol->de_copy.de_SecOrg = 0;
+  vol->de_copy.de_Surfaces = 1;
+  vol->de_copy.de_SectorPerBlock = 1;
+  vol->de_copy.de_BlocksPerTrack = 1;
+  vol->de_copy.de_Reserved = 0;
+  vol->de_copy.de_PreAlloc = 0;
+  vol->de_copy.de_Interleave = 0;
+  vol->de_copy.de_LowCyl = 0;
+  vol->de_copy.de_HighCyl = sectors - 1;
+  vol->de_copy.de_NumBuffers = 30;
+  vol->de_copy.de_BufMemType = MEMF_PUBLIC;
+  vol->de_copy.de_MaxTransfer = 0x1fe00;
+  vol->de_copy.de_Mask = 0x7ffffffe;
+  vol->de_copy.de_DosType = FATSO_DOSTYPE;
+  vol->de = &vol->de_copy;
 }
 
-int main(int argc, char **argv) {
+int main(struct FatsoVolume *vol, int argc, char **argv) {
   const char *device = "uaehf.device";
   ULONG unit = 3;
   ULONG flags = 0;
@@ -168,14 +167,14 @@ int main(int argc, char **argv) {
   printf("fatso-probe fatfs device=%s unit=%lu sectors=%lu flags=%lu\n", device,
          unit, sectors, flags);
 
-  setup_volume(device, unit, flags, sectors);
+  setup_volume(vol, device, unit, flags, sectors);
 
   printf("fatso_disk_open...\n");
-  err = fatso_disk_open();
+  err = fatso_disk_open(vol);
   printf("fatso_disk_open err=%ld status=0x%02lx block_size=%lu "
          "block_count=%lu first_block=%lu\n",
-         err, (ULONG)g_fatso_volume.status, g_fatso_volume.block_size,
-         g_fatso_volume.block_count, g_fatso_volume.first_block);
+         err, (ULONG)vol->status, vol->block_size, vol->block_count,
+         vol->first_block);
   if (err != 0)
     return RETURN_FAIL;
 
@@ -196,7 +195,8 @@ int main(int argc, char **argv) {
   fr = f_mount(&fs, FATSO_FATFS_DRIVE, 1);
   printf("f_mount result=%ld\n", (LONG)fr);
   if (fr != FR_OK) {
-    fatso_disk_close();
+    f_unmount(FATSO_FATFS_DRIVE);
+    fatso_disk_close(vol);
     return RETURN_FAIL;
   }
 
@@ -216,6 +216,6 @@ int main(int argc, char **argv) {
   }
 
   f_unmount(FATSO_FATFS_DRIVE);
-  fatso_disk_close();
+  fatso_disk_close(vol);
   return RETURN_OK;
 }

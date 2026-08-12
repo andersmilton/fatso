@@ -18,7 +18,8 @@ _start:
 #if defined(FATSO_DEBUG_BREAKPOINT) && FATSO_DEBUG_BREAKPOINT == 0
 	.word	0x4afc
 #endif
-	movel	sp,___fatso_saved_sp
+	movel	a2,sp@-
+	movel	sp,a2
 #if defined(FATSO_DEBUG_BREAKPOINT) && FATSO_DEBUG_BREAKPOINT == 9
 	.word	0x4afc
 #endif
@@ -40,14 +41,20 @@ _start:
 	jsr	-552(a6)		/* OpenLibrary("utility.library", 0) */
 	movel	d0,_UtilityBase
 	jsr	_main
-	movel	___fatso_saved_sp,sp
+	movel	a2,sp
+	movel	sp@+,a2
 	rts
 
 _exit:
 __exit:
 ____exit:
-	movel	___fatso_saved_sp,sp
-	rts
+	/* A non-returning C path may call _exit after GCC has repurposed a2.
+	 * Removing the current task is safer than trusting any saved stack anchor.
+	 */
+	movel	4:W,a6
+	subal	a1,a1
+	jsr	-288(a6)		/* RemTask(NULL); does not return */
+	illegal			/* Defensive trap if Exec unexpectedly returns. */
 
 	.align	2
 utility_library_name:
@@ -55,9 +62,6 @@ utility_library_name:
 
 	.section .bss
 	.align	2
-
-___fatso_saved_sp:
-	.space	4
 
 _SysBase:
 	.space	4

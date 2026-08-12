@@ -70,6 +70,7 @@
 - [x] Implement/test `ACTION_EXAMINE_FH` / `ExamineFH()`.
 - [x] Test `NameFromLock()` and `NameFromFH()` behavior.
 - [x] Add `fatso-probe dostest` automated write/encoding/metadata regression suite.
+- [x] Validate the complete FAT12/FAT16/FAT32/exFAT `dostest` matrix on AmigaOS 2.05, 3.1, and 3.2.2.1.
 - [x] Add persistence test mode:
   - [x] `fatso-probe dostest persist-create`
   - [x] `fatso-probe dostest persist-check`
@@ -106,6 +107,9 @@
 - [x] Validate RDB `FSHD`/`LSEG` automount behavior in FS-UAE/AmigaOS.
 - [x] Move RDB automount tests to private `DosType` `FTSO` to avoid CrossDOS/FileSystem.resource conflicts.
 - [x] Add PFS3AIO-style handler self-registration into `FileSystem.resource` when started from an RDB DeviceNode with `dn_SegList`.
+- [x] Replace implicit global/`tc_UserData` handler state with explicit volume context and a shared-segment task registry at the fixed FatFs callback boundary.
+- [x] Decode documented packet BPTR/BSTR/direct-pointer layouts without generic `TypeOfMem()` representation guessing; validate high-address startup and identity paths on AmigaOS 3.2.2.1.
+- [x] Bind public locks and file handles to their owning volume and reject cross-volume rename with `ERROR_RENAME_ACROSS_DEVICES`.
 - [x] Fix the embedded `FTSO` `FSHD` import/automount path and validate boot-time `FileSystem.resource`, DeviceNode, volume-list, Workbench visibility, and volume-name `List` behavior.
 - [x] Add `fatso-mount` helper to register `L:fatso` in `FileSystem.resource` and patch existing RDB DeviceNodes in one step.
 - [x] Compare fat95's documented/source-visible partition selection strategy; fat95 uses partition-selecting DosTypes/mountlists rather than depending solely on embedded RDB `FSHD` import.

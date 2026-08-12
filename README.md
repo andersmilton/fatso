@@ -32,16 +32,19 @@ Implemented and tested on the current emulator/hardfile setup:
 
 | AmigaOS | Validation |
 | --- | --- |
-| 2.05 | Hybrid RDB automount, Workbench icon behavior, and full `fatso-probe dostest` coverage reported passing |
+| 2.05 | Hybrid RDB automount and Workbench icon behavior; full FAT12/FAT16/FAT32/exFAT `fatso-probe dostest` suites passed |
 | 3.1 | Hybrid RDB automount and identity diagnostics; full FAT12/FAT16/FAT32/exFAT `dostest` suites passed |
-| 3.2.2.1 | Hybrid RDB automount, high-address startup/packet identity diagnostics, and full FAT12/exFAT `dostest` suites passed |
+| 3.2.2.1 | Hybrid RDB automount and high-address startup/packet identity diagnostics; full FAT12/FAT16/FAT32/exFAT `dostest` suites passed |
 
 These results are emulator/hardfile validation, not a claim of equivalent real-hardware coverage. AmigaOS 2.04 remains the minimum intended API level, but the currently recorded 2.x validation is specifically AmigaOS 2.05.
 
 - GCC/libnix handler startup that preserves the initial DOS `ACTION_STARTUP` packet while explicitly initializing `UtilityBase`; GCC LTO is enabled by default
-- Per-handler runtime isolation for open files, locks, notifications, and FatFs mount state, so RDB partitions can run in separate handler tasks
+- Explicit per-handler volume context for open files, locks, notifications, disk I/O, and FatFs mount state, with task-keyed lookup restricted to FatFs's fixed callback boundary
+- Shared-segment task registry that does not use `tc_UserData` and always installs fresh state, preventing a recycled Exec task address from inheriting a stale handler instance
+- Canonical AmigaDOS packet decoding for BPTR locks, BSTR names, and documented direct pointers instead of guessing argument representations with `TypeOfMem()`
+- Per-volume lock/file ownership checks, including `ERROR_RENAME_ACROSS_DEVICES` for cross-handler renames
 - Serialized synchronous device I/O across handler tasks for conservative safety on shared hardfile backends
-- Handler process loop and `ACTION_STARTUP`
+- Handler process loop and `ACTION_STARTUP`, with task-local normal-return stack restoration and a non-returning fatal exit path
 - FAT12/16/32 mounting through FatFs
 - Small exFAT hardfile mounting through FatFs, tested with a 64 MiB raw exFAT image
 - Long filename (LFN) support
@@ -97,7 +100,7 @@ Known remaining gaps:
 - Broader character set/Unicode policy beyond the current Western Latin-1-ish ↔ CP850 mapping
 - Full Amiga-native metadata semantics such as file comments, all protection bits, owner/group, links, and record locking
 - Boot/install validation for using fatso as a SYS: volume; current hybrid RDB automount support makes this plausible, but it is not yet a supported/released workflow
-- Classic Workbench 3.1 treats `InfoData.id_DiskType = MSD\0` specially and creates redundant `<RDB device>:MSD` icons; unknown private `InfoData` types produce the same device presentation. Current builds report `DOS\3` through `InfoData`, matching PFS3's compatibility convention, while the public volume node remains accurately identified as `MSD\0`. This split identity and the regression suite have also been validated on AmigaOS 2.05 and 3.2.2.1.
+- Classic Workbench 3.1 treats `InfoData.id_DiskType = MSD\0` specially and creates redundant `<RDB device>:MSD` icons; unknown private `InfoData` types produce the same device presentation. Current builds report `DOS\3` through `InfoData`, matching PFS3's compatibility convention, while the public volume node remains accurately identified as `MSD\0`. This split identity, volume-pointer consistency, cross-volume rename rejection, and all four filesystem regression suites have been validated on AmigaOS 2.05, 3.1, and 3.2.2.1.
 
 ## Hardfile test images
 

@@ -297,43 +297,42 @@ static int resolve_mount_name(const char *mount_name, char *device,
   return device[0] != '\0';
 }
 
-static LONG setup_volume_range(const char *device, ULONG unit, ULONG flags,
-                               ULONG start_sector, ULONG sectors) {
+static LONG setup_volume_range(struct FatsoVolume *vol, const char *device,
+                               ULONG unit, ULONG flags, ULONG start_sector,
+                               ULONG sectors) {
   if (sectors != 0 && start_sector > 0xffffffffUL - (sectors - 1))
     return ERROR_OBJECT_TOO_LARGE;
 
-  memset(&g_fatso_volume, 0, sizeof(g_fatso_volume));
-  strncpy(g_fatso_volume.device_name, device,
-          sizeof(g_fatso_volume.device_name) - 1);
-  g_fatso_volume.unit = unit;
-  g_fatso_volume.flags = flags;
+  memset(vol, 0, sizeof(*vol));
+  strncpy(vol->device_name, device, sizeof(vol->device_name) - 1);
+  vol->unit = unit;
+  vol->flags = flags;
 
-  memset(&g_fatso_volume.de_copy, 0, sizeof(g_fatso_volume.de_copy));
-  g_fatso_volume.de_copy.de_TableSize = DE_BOOTBLOCKS;
-  g_fatso_volume.de_copy.de_SizeBlock = 128;
-  g_fatso_volume.de_copy.de_SecOrg = 0;
-  g_fatso_volume.de_copy.de_Surfaces = 1;
-  g_fatso_volume.de_copy.de_SectorPerBlock = 1;
-  g_fatso_volume.de_copy.de_BlocksPerTrack = 1;
-  g_fatso_volume.de_copy.de_Reserved = 0;
-  g_fatso_volume.de_copy.de_PreAlloc = 0;
-  g_fatso_volume.de_copy.de_Interleave = 0;
-  g_fatso_volume.de_copy.de_LowCyl = start_sector;
-  g_fatso_volume.de_copy.de_HighCyl =
-      sectors != 0 ? start_sector + sectors - 1 : 0;
-  g_fatso_volume.de_copy.de_NumBuffers = 30;
-  g_fatso_volume.de_copy.de_BufMemType = MEMF_PUBLIC;
-  g_fatso_volume.de_copy.de_MaxTransfer = 0x1fe00;
-  g_fatso_volume.de_copy.de_Mask = 0x7ffffffe;
-  g_fatso_volume.de_copy.de_DosType = FATSO_DOSTYPE;
-  g_fatso_volume.de = &g_fatso_volume.de_copy;
+  memset(&vol->de_copy, 0, sizeof(vol->de_copy));
+  vol->de_copy.de_TableSize = DE_BOOTBLOCKS;
+  vol->de_copy.de_SizeBlock = 128;
+  vol->de_copy.de_SecOrg = 0;
+  vol->de_copy.de_Surfaces = 1;
+  vol->de_copy.de_SectorPerBlock = 1;
+  vol->de_copy.de_BlocksPerTrack = 1;
+  vol->de_copy.de_Reserved = 0;
+  vol->de_copy.de_PreAlloc = 0;
+  vol->de_copy.de_Interleave = 0;
+  vol->de_copy.de_LowCyl = start_sector;
+  vol->de_copy.de_HighCyl = sectors != 0 ? start_sector + sectors - 1 : 0;
+  vol->de_copy.de_NumBuffers = 30;
+  vol->de_copy.de_BufMemType = MEMF_PUBLIC;
+  vol->de_copy.de_MaxTransfer = 0x1fe00;
+  vol->de_copy.de_Mask = 0x7ffffffe;
+  vol->de_copy.de_DosType = FATSO_DOSTYPE;
+  vol->de = &vol->de_copy;
 
-  return fatso_disk_open();
+  return fatso_disk_open(vol);
 }
 
-static LONG setup_volume(const char *device, ULONG unit, ULONG flags,
-                         ULONG sectors) {
-  return setup_volume_range(device, unit, flags, 0, sectors);
+static LONG setup_volume(struct FatsoVolume *vol, const char *device,
+                         ULONG unit, ULONG flags, ULONG sectors) {
+  return setup_volume_range(vol, device, unit, flags, 0, sectors);
 }
 
 static LONG read_file_to_mem(const char *path, UBYTE **out_data,
@@ -545,9 +544,9 @@ static void build_mbr_partition_entry(BYTE *entry, BYTE type, ULONG start,
   put_le32(entry, 12, count);
 }
 
-static LONG write_hybrid_metadata(ULONG total_sectors, ULONG part_start,
-                                  ULONG part_sectors, BYTE mbr_type,
-                                  const char *rdb_name) {
+static LONG write_hybrid_metadata(struct FatsoVolume *vol, ULONG total_sectors,
+                                  ULONG part_start, ULONG part_sectors,
+                                  BYTE mbr_type, const char *rdb_name) {
   BYTE block[512];
   UBYTE *handler_data;
   ULONG handler_size;
@@ -616,7 +615,7 @@ static LONG write_hybrid_metadata(ULONG total_sectors, ULONG part_start,
     return ERROR_SEEK_ERROR;
   }
 
-  return fatso_disk_sync();
+  return fatso_disk_sync(vol);
 }
 
 static void set_mode(struct FormatMode *out, BYTE fmt, const char *want,
@@ -699,7 +698,7 @@ static int mode_to_fmt(const char *mode, struct FormatMode *out) {
   return 0;
 }
 
-int main(int argc, char **argv) {
+static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
   char resolved_device[256];
   const char *device;
   const char *mode;
@@ -855,24 +854,23 @@ int main(int argc, char **argv) {
   printf("WARNING: formatting will destroy all existing data on this %s.\n",
          hybrid ? "disk and create one partition" : "raw volume");
 
-  err = setup_volume_range(device, unit, flags, hybrid ? 0 : mount_start_sector,
-                           sectors);
+  err = setup_volume_range(vol, device, unit, flags,
+                           hybrid ? 0 : mount_start_sector, sectors);
   printf("fatso_disk_open err=%ld block_size=%lu block_count=%lu "
          "first_block=%lu\n",
-         err, g_fatso_volume.block_size, g_fatso_volume.block_count,
-         g_fatso_volume.first_block);
+         err, vol->block_size, vol->block_count, vol->first_block);
   if (err != 0) {
     return RETURN_FAIL;
   }
 
   if (sectors == 0) {
-    sectors = g_fatso_volume.block_count;
+    sectors = vol->block_count;
     target_sectors = sectors;
   }
   if (hybrid && target_start == 0) {
     if (sectors <= HYBRID_PART_START + 1024) {
       printf("Device is too small for hybrid MBR/RDB partition layout.\n");
-      fatso_disk_close();
+      fatso_disk_close(vol);
       return RETURN_ERROR;
     }
     target_start = HYBRID_PART_START;
@@ -880,21 +878,21 @@ int main(int argc, char **argv) {
   }
 
   if (hybrid) {
-    err = write_hybrid_metadata(sectors, target_start, target_sectors,
+    err = write_hybrid_metadata(vol, sectors, target_start, target_sectors,
                                 format_mode.mbr_type, format_mode.rdb_name);
     printf("write hybrid MBR/RDB metadata err=%ld part_start=%lu "
            "part_sectors=%lu\n",
            err, target_start, target_sectors);
-    fatso_disk_close();
+    fatso_disk_close(vol);
     if (err != 0) {
       return RETURN_FAIL;
     }
 
-    err = setup_volume_range(device, unit, flags, target_start, target_sectors);
+    err = setup_volume_range(vol, device, unit, flags, target_start,
+                             target_sectors);
     printf("partition open err=%ld block_size=%lu block_count=%lu "
            "first_block=%lu\n",
-           err, g_fatso_volume.block_size, g_fatso_volume.block_count,
-           g_fatso_volume.first_block);
+           err, vol->block_size, vol->block_count, vol->first_block);
     if (err != 0) {
       return RETURN_FAIL;
     }
@@ -912,14 +910,14 @@ int main(int argc, char **argv) {
   format_work = AllocMem(FORMAT_WORK_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
   if (format_work == NULL) {
     printf("Could not allocate format work buffer.\n");
-    fatso_disk_close();
+    fatso_disk_close(vol);
     return RETURN_FAIL;
   }
   fr = f_mkfs(FATSO_FATFS_DRIVE, &opt, format_work, FORMAT_WORK_SIZE);
   FreeMem(format_work, FORMAT_WORK_SIZE);
   printf("f_mkfs result=%ld\n", (LONG)fr);
   if (fr != FR_OK) {
-    fatso_disk_close();
+    fatso_disk_close(vol);
     return RETURN_FAIL;
   }
 
@@ -927,7 +925,7 @@ int main(int argc, char **argv) {
   fr = f_mount(&format_fs, FATSO_FATFS_DRIVE, 1);
   printf("f_mount result=%ld\n", (LONG)fr);
   if (fr != FR_OK) {
-    fatso_disk_close();
+    fatso_disk_close(vol);
     return RETURN_FAIL;
   }
 
@@ -935,21 +933,22 @@ int main(int argc, char **argv) {
   printf("f_setlabel result=%ld\n", (LONG)fr);
   if (fr != FR_OK) {
     f_unmount(FATSO_FATFS_DRIVE);
-    fatso_disk_close();
+    fatso_disk_close(vol);
     return RETURN_FAIL;
   }
 
-  err = fatso_disk_sync();
+  err = fatso_disk_sync(vol);
   printf("fatso_disk_sync err=%ld\n", err);
 
   f_unmount(FATSO_FATFS_DRIVE);
-  fatso_disk_close();
+  fatso_disk_close(vol);
 
   if (err != 0) {
     return RETURN_FAIL;
   }
 
-  err = setup_volume_range(device, unit, flags, target_start, target_sectors);
+  err = setup_volume_range(vol, device, unit, flags, target_start,
+                           target_sectors);
   if (err != 0) {
     printf("verify open err=%ld\n", err);
     return RETURN_FAIL;
@@ -964,7 +963,7 @@ int main(int argc, char **argv) {
          fr == FR_OK ? (ULONG)format_fs.csize : 0,
          fr == FR_OK ? (ULONG)format_fs.n_fatent : 0);
   f_unmount(FATSO_FATFS_DRIVE);
-  fatso_disk_close();
+  fatso_disk_close(vol);
 
   if (fr != FR_OK) {
     return RETURN_FAIL;
@@ -979,14 +978,14 @@ int main(int argc, char **argv) {
       return RETURN_FAIL;
     }
 
-    err = setup_volume(device, unit, flags, sectors);
+    err = setup_volume(vol, device, unit, flags, sectors);
     if (err != 0) {
       printf("metadata refresh open err=%ld\n", err);
       return RETURN_FAIL;
     }
-    err = write_hybrid_metadata(sectors, target_start, target_sectors,
+    err = write_hybrid_metadata(vol, sectors, target_start, target_sectors,
                                 final_mbr_type, final_rdb_name);
-    fatso_disk_close();
+    fatso_disk_close(vol);
     printf("refresh hybrid MBR/RDB metadata err=%ld type=0x%02lx name=%s\n",
            err, (ULONG)final_mbr_type, final_rdb_name);
     if (err != 0) {
@@ -996,4 +995,17 @@ int main(int argc, char **argv) {
 
   printf("FORMAT OK: %s\n", fs_type_name(detected_fs_type));
   return RETURN_OK;
+}
+
+int main(int argc, char **argv) {
+  struct FatsoVolume *vol;
+  int result;
+
+  vol = fatso_install_task_volume();
+  if (vol == NULL) {
+    return RETURN_FAIL;
+  }
+  result = run_main(vol, argc, argv);
+  fatso_remove_task_volume();
+  return result;
 }

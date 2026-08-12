@@ -14,19 +14,16 @@
 #include <proto/exec.h>
 #include <string.h>
 
-#define FATSO_NO_VOLUME_MACRO
 #include "fatso.h"
 #include "trace.h"
 
-#define FATSO_TASK_VOLUME_MAGIC 0x4654564cUL /* 'FTVL' */
-
 struct FatsoTaskVolume {
-  ULONG magic;
-  APTR previous_user_data;
+  struct FatsoTaskVolume *next;
+  struct Task *task;
   struct FatsoVolume volume;
 };
 
-static struct FatsoVolume g_fatso_fallback_volume;
+static struct FatsoTaskVolume *fatso_task_volumes;
 
 /* RDB partitions can have separate handler tasks while sharing the same
    physical device/unit. Serialize synchronous requests because not every
@@ -47,23 +44,32 @@ static void fatso_do_io(struct IORequest *request) {
   ReleaseSemaphore(&fatso_io_semaphore);
 }
 
+static struct FatsoTaskVolume *find_task_volume(struct Task *task) {
+  struct FatsoTaskVolume *task_volume;
+
+  for (task_volume = fatso_task_volumes; task_volume != NULL;
+       task_volume = task_volume->next) {
+    if (task_volume->task == task) {
+      return task_volume;
+    }
+  }
+  return NULL;
+}
+
 struct FatsoVolume *fatso_current_volume(void) {
   struct Task *task = FindTask(NULL);
   struct FatsoTaskVolume *task_volume;
 
-  if (task != NULL && task->tc_UserData != NULL &&
-      TypeOfMem(task->tc_UserData) != 0) {
-    task_volume = (struct FatsoTaskVolume *)task->tc_UserData;
-    if (task_volume->magic == FATSO_TASK_VOLUME_MAGIC) {
-      return &task_volume->volume;
-    }
-  }
-
-  return &g_fatso_fallback_volume;
+  Forbid();
+  task_volume = find_task_volume(task);
+  Permit();
+  return task_volume != NULL ? &task_volume->volume : NULL;
 }
 
 struct FatsoFatFsState *fatso_current_fatfs_state(void) {
-  return &fatso_current_volume()->fatfs_state;
+  struct FatsoVolume *vol = fatso_current_volume();
+
+  return vol != NULL ? &vol->fatfs_state : NULL;
 }
 
 struct FatsoVolume *fatso_install_task_volume(void) {
@@ -71,44 +77,47 @@ struct FatsoVolume *fatso_install_task_volume(void) {
   struct FatsoTaskVolume *task_volume;
 
   if (task == NULL) {
-    return &g_fatso_fallback_volume;
+    return NULL;
   }
 
-  if (task->tc_UserData != NULL && TypeOfMem(task->tc_UserData) != 0) {
-    task_volume = (struct FatsoTaskVolume *)task->tc_UserData;
-    if (task_volume->magic == FATSO_TASK_VOLUME_MAGIC) {
-      return &task_volume->volume;
-    }
-  }
-
+  /* Always create a fresh head binding. If a task died before normal cleanup
+     and Exec later reuses its Task address, an older leaked entry must never
+     become the state of the new handler/tool instance. */
   task_volume = AllocMem(sizeof(*task_volume), MEMF_PUBLIC | MEMF_CLEAR);
   if (task_volume == NULL) {
     return NULL;
   }
 
-  task_volume->magic = FATSO_TASK_VOLUME_MAGIC;
-  task_volume->previous_user_data = task->tc_UserData;
-  task->tc_UserData = task_volume;
+  task_volume->task = task;
+  Forbid();
+  task_volume->next = fatso_task_volumes;
+  fatso_task_volumes = task_volume;
+  Permit();
   return &task_volume->volume;
 }
 
 void fatso_remove_task_volume(void) {
   struct Task *task = FindTask(NULL);
-  struct FatsoTaskVolume *task_volume;
+  struct FatsoTaskVolume **link;
+  struct FatsoTaskVolume *task_volume = NULL;
 
-  if (task == NULL || task->tc_UserData == NULL ||
-      TypeOfMem(task->tc_UserData) == 0) {
+  if (task == NULL) {
     return;
   }
 
-  task_volume = (struct FatsoTaskVolume *)task->tc_UserData;
-  if (task_volume->magic != FATSO_TASK_VOLUME_MAGIC) {
-    return;
+  Forbid();
+  for (link = &fatso_task_volumes; *link != NULL; link = &(*link)->next) {
+    if ((*link)->task == task) {
+      task_volume = *link;
+      *link = task_volume->next;
+      break;
+    }
   }
+  Permit();
 
-  task->tc_UserData = task_volume->previous_user_data;
-  task_volume->magic = 0;
-  FreeMem(task_volume, sizeof(*task_volume));
+  if (task_volume != NULL) {
+    FreeMem(task_volume, sizeof(*task_volume));
+  }
 }
 
 static int same_device_name(const char *a, const char *b) {
@@ -278,11 +287,14 @@ static LONG validate_geometry(struct FatsoVolume *vol) {
   return 0;
 }
 
-LONG fatso_disk_open(void) {
-  struct FatsoVolume *vol = fatso_current_volume();
+LONG fatso_disk_open(struct FatsoVolume *vol) {
   struct MsgPort *port;
   struct IOStdReq *io;
   LONG err;
+
+  if (vol == NULL) {
+    return ERROR_DEVICE_NOT_MOUNTED;
+  }
 
   TRACE2("disk_open device=%s unit=%ld", vol->device_name, vol->unit);
 
@@ -342,14 +354,14 @@ LONG fatso_disk_open(void) {
   if (vol->block_count == 0 || vol->block_size == 0) {
     err = query_device_geometry(vol);
     if (err != 0) {
-      fatso_disk_close();
+      fatso_disk_close(vol);
       return err;
     }
   }
 
   err = validate_geometry(vol);
   if (err != 0) {
-    fatso_disk_close();
+    fatso_disk_close(vol);
     return err;
   }
 
@@ -358,9 +370,10 @@ LONG fatso_disk_open(void) {
   return 0;
 }
 
-void fatso_disk_close(void) {
-  struct FatsoVolume *vol = fatso_current_volume();
-
+void fatso_disk_close(struct FatsoVolume *vol) {
+  if (vol == NULL) {
+    return;
+  }
   if (vol->io != NULL) {
     CloseDevice((struct IORequest *)vol->io);
     DeleteIORequest((struct IORequest *)vol->io);
@@ -375,9 +388,13 @@ void fatso_disk_close(void) {
   vol->status = STA_NOINIT;
 }
 
-LONG fatso_disk_sync(void) {
-  struct FatsoVolume *vol = fatso_current_volume();
-  struct IOStdReq *io = vol->io;
+LONG fatso_disk_sync(struct FatsoVolume *vol) {
+  struct IOStdReq *io;
+
+  if (vol == NULL) {
+    return ERROR_DEVICE_NOT_MOUNTED;
+  }
+  io = vol->io;
 
   if (io == NULL) {
     return ERROR_DEVICE_NOT_MOUNTED;
@@ -509,7 +526,7 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
 DSTATUS disk_initialize(FF_BYTE pdrv) {
   struct FatsoVolume *vol = fatso_current_volume();
 
-  if (pdrv != 0) {
+  if (pdrv != 0 || vol == NULL) {
     return STA_NOINIT;
   }
 
@@ -519,7 +536,7 @@ DSTATUS disk_initialize(FF_BYTE pdrv) {
 DSTATUS disk_status(FF_BYTE pdrv) {
   struct FatsoVolume *vol = fatso_current_volume();
 
-  if (pdrv != 0) {
+  if (pdrv != 0 || vol == NULL) {
     return STA_NOINIT;
   }
 
@@ -532,6 +549,9 @@ DRESULT disk_read(FF_BYTE pdrv, FF_BYTE *buff, LBA_t sector, UINT count) {
   if (pdrv != 0) {
     return RES_PARERR;
   }
+  if (vol == NULL) {
+    return RES_NOTRDY;
+  }
 
   return transfer(vol, CMD_READ, buff, sector, count);
 }
@@ -543,6 +563,9 @@ DRESULT disk_write(FF_BYTE pdrv, const FF_BYTE *buff, LBA_t sector,
 
   if (pdrv != 0) {
     return RES_PARERR;
+  }
+  if (vol == NULL) {
+    return RES_NOTRDY;
   }
 
   if (vol->read_only) {
@@ -565,14 +588,13 @@ DRESULT disk_ioctl(FF_BYTE pdrv, FF_BYTE cmd, void *buff) {
   if (pdrv != 0) {
     return RES_PARERR;
   }
-
-  if (vol->status & STA_NOINIT) {
+  if (vol == NULL || (vol->status & STA_NOINIT)) {
     return RES_NOTRDY;
   }
 
   switch (cmd) {
   case CTRL_SYNC:
-    return fatso_disk_sync() == 0 ? RES_OK : RES_ERROR;
+    return fatso_disk_sync(vol) == 0 ? RES_OK : RES_ERROR;
 
   case GET_SECTOR_COUNT:
     if (buff == NULL)

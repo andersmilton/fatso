@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "fatso.h"
 #include "version.h"
 
 const char fatso_probe_version_string[] =
@@ -17,9 +18,9 @@ const char fatso_probe_version_string[] =
     ") fatso " FATSO_VERSION;
 
 int fatso_probe_io_main(int argc, char **argv);
-int fatso_probe_fatfs_main(int argc, char **argv);
-int fatso_probe_partscan_main(int argc, char **argv);
-int fatso_probe_rdbscan_main(int argc, char **argv);
+int fatso_probe_fatfs_main(struct FatsoVolume *vol, int argc, char **argv);
+int fatso_probe_partscan_main(struct FatsoVolume *vol, int argc, char **argv);
+int fatso_probe_rdbscan_main(struct FatsoVolume *vol, int argc, char **argv);
 int fatso_probe_dntrace_main(int argc, char **argv);
 int fatso_probe_fsrestrace_main(int argc, char **argv);
 int fatso_probe_voltrace_main(int argc, char **argv);
@@ -55,7 +56,7 @@ static void usage(void) {
   printf("  fatso-probe wbtrace identity MBR32:\n");
 }
 
-static int dispatch(int argc, char **argv) {
+static int dispatch(struct FatsoVolume *vol, int argc, char **argv) {
   const char *cmd;
 
   if (argc < 2) {
@@ -72,14 +73,14 @@ static int dispatch(int argc, char **argv) {
     return fatso_probe_io_main(argc, argv);
   }
   if (strcmp(cmd, "fatfs") == 0 || strcmp(cmd, "fs") == 0) {
-    return fatso_probe_fatfs_main(argc, argv);
+    return fatso_probe_fatfs_main(vol, argc, argv);
   }
   if (strcmp(cmd, "mbrscan") == 0 || strcmp(cmd, "partscan") == 0 ||
       strcmp(cmd, "mbr") == 0 || strcmp(cmd, "part") == 0) {
-    return fatso_probe_partscan_main(argc, argv);
+    return fatso_probe_partscan_main(vol, argc, argv);
   }
   if (strcmp(cmd, "rdbscan") == 0 || strcmp(cmd, "rdb") == 0) {
-    return fatso_probe_rdbscan_main(argc, argv);
+    return fatso_probe_rdbscan_main(vol, argc, argv);
   }
   if (strcmp(cmd, "dntrace") == 0 || strcmp(cmd, "dn") == 0) {
     return fatso_probe_dntrace_main(argc, argv);
@@ -110,4 +111,15 @@ static int dispatch(int argc, char **argv) {
   return RETURN_ERROR;
 }
 
-int main(int argc, char **argv) { return dispatch(argc, argv); }
+int main(int argc, char **argv) {
+  struct FatsoVolume *vol;
+  int result;
+
+  vol = fatso_install_task_volume();
+  if (vol == NULL) {
+    return RETURN_FAIL;
+  }
+  result = dispatch(vol, argc, argv);
+  fatso_remove_task_volume();
+  return result;
+}
