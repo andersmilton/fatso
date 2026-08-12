@@ -820,15 +820,15 @@ Suggested Workbench smoke test
   4. Create a drawer.
   5. Rename the drawer.
   6. Delete the drawer.
-  7. Rename the disk icon and confirm the label persists after remount.
+  7. With the volume window open, rename the disk icon and confirm the
+     window remains open, retitles normally, and the label persists
+     after remount.
+  8. Toggle Show All Files and confirm the window remains open.
 
-Known caveat
-
-Renaming the disk icon while its volume window is open changes and
-persists the FAT/exFAT label, but the open window may close when the
-new volume name takes effect.  FFS keeps the window open and retitles
-it.  This remains a known integration difference rather than a data
-correctness failure.
+In current DOS\3 testing, Workbench volume windows remain open both
+when the disk is renamed and when Show All Files is changed.  The earlier
+window-closing behavior was observed with the old InfoData identity and
+is no longer considered a current known caveat.
 
 @ENDNODE
 

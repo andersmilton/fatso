@@ -791,12 +791,14 @@ After installing the handler and DOSDriver:
 1. Boot with `ACTIVATE = 1` and confirm the volume icon appears without first accessing `FAT0:` from Shell.
 2. Open the disk icon from Workbench.
 3. Create, rename, and delete a drawer/file from Workbench if desired.
-4. Use Workbench `Rename...` on the disk icon and confirm:
+4. With the volume window open, use Workbench `Rename...` on the disk icon and confirm:
    - the icon label updates
+   - the open window remains open and retitles normally
    - the new label persists after reboot/remount
-5. Confirm no placeholder `FAT0:MSD\0` icon appears.
+5. Toggle `Show All Files` for the open volume window and confirm the setting changes without closing the window.
+6. Confirm no placeholder `FAT0:MSD\0` or redundant `<RDB device>:MSD` icon appears.
 
-Known Workbench caveat: renaming the disk icon while its volume window is open changes and persists the FAT/exFAT label, but the open window may close when the new volume name takes effect. FFS keeps the window open and retitles it; this remains a known integration difference rather than a data-correctness failure.
+In current `DOS\3` testing, Workbench volume windows remain open both when the disk is renamed and when `Show All Files` is changed. The earlier window-closing behavior was observed with the old `InfoData` identity and is no longer considered a current known caveat.
 
 ## exFAT status and plan
 

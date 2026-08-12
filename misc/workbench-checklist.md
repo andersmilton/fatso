@@ -111,6 +111,7 @@ Expected:
 - `Rename...` is enabled/clickable.
 - Rename succeeds without freezing.
 - The disk icon label updates immediately.
+- If the volume window was open, it remains open and retitles normally.
 - Shell access through `FAT0:` still works after the visible volume label changes.
 
 Result:
@@ -124,7 +125,31 @@ Notes:
 
 ```
 
-## 5. Volume label persistence
+## 5. Workbench Show All Files
+
+Action:
+
+- Keep the FAT volume window open.
+- Toggle Workbench `Show All Files` for that window.
+
+Expected:
+
+- The setting changes normally.
+- The volume window remains open.
+- Workbench remains responsive and the directory contents refresh correctly.
+
+Result:
+
+- [ ] PASS
+- [ ] FAIL
+
+Notes:
+
+```text
+
+```
+
+## 6. Volume label persistence
 
 Action:
 
@@ -147,7 +172,7 @@ Notes:
 
 ```
 
-## 6. Shell sanity after Workbench operations
+## 7. Shell sanity after Workbench operations
 
 Action:
 
