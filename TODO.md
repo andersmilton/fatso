@@ -175,4 +175,4 @@
 - [x] Prepare `0.1-alpha3` packaging polish: release drawer icon, `Install-fatso` AmigaDOS install script, release-first docs, source-build section with repository URL, and direct Makefile support for `VBCC`/`NDK32_INC`/`NDK32_LIB`.
 - [x] Tag and publish `v0.1-alpha3` Forgejo release with `.lha` asset.
 - [x] Prepare `0.1-alpha4` bug-fix packaging for standard exFAT upcase generation, handler-side `ACTION_FORMAT` hybrid embedding, and Windows fixed-VHD test-image wrapping.
-- [ ] Document supported/unsupported AmigaOS versions and tested emulator/device combinations.
+- [x] Document intended minimum AmigaOS version and tested emulator/hardfile OS matrix (2.05, 3.1, 3.2.2.1); real-device coverage remains tracked separately.

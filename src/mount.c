@@ -448,13 +448,16 @@ static ULONG name_count(const char names[][CLEAN_NAME_SIZE], ULONG count,
   return matches;
 }
 
-static void remember_name(char names[][CLEAN_NAME_SIZE], ULONG *count,
-                          const char *name) {
-  if (*count >= CLEAN_MAX_NAMES || name[0] == '\0')
-    return;
+static int remember_name(char names[][CLEAN_NAME_SIZE], ULONG *count,
+                         const char *name) {
+  if (name[0] == '\0')
+    return 1;
+  if (*count >= CLEAN_MAX_NAMES)
+    return 0;
   strncpy(names[*count], name, CLEAN_NAME_SIZE - 1);
   names[*count][CLEAN_NAME_SIZE - 1] = '\0';
   (*count)++;
+  return 1;
 }
 
 static ULONG target_current_name_count(const struct CleanEntry *entries,
@@ -572,12 +575,23 @@ static int clean_collect_entries(struct CleanEntry *entries, ULONG *entry_count,
     if (entry->dol_Type != DLT_DEVICE)
       continue;
     dos_list_name(entry, name, sizeof(name));
-    remember_name(all_names, &names, name);
+    if (!remember_name(all_names, &names, name)) {
+      Permit();
+      printf("Too many DOS names for icon-cleanup planner (maximum %lu)\n",
+             (ULONG)CLEAN_MAX_NAMES);
+      return 0;
+    }
     dn = (struct DeviceNode *)entry;
     dostype = dn_dostype(dn);
-    if (count >= CLEAN_MAX_ENTRIES || dostype != FATSO_RDB_DOSTYPE ||
-        dn->dn_Task == NULL || dn->dn_SegList == 0)
+    if (dostype != FATSO_RDB_DOSTYPE || dn->dn_Task == NULL ||
+        dn->dn_SegList == 0)
       continue;
+    if (count >= CLEAN_MAX_ENTRIES) {
+      Permit();
+      printf("Too many FATSO devices for icon-cleanup planner (maximum %lu)\n",
+             (ULONG)CLEAN_MAX_ENTRIES);
+      return 0;
+    }
     entries[count].task = dn->dn_Task;
     entries[count].device_node = dn;
     dos_list_name(entry, entries[count].device_name,
@@ -600,7 +614,12 @@ static int clean_collect_entries(struct CleanEntry *entries, ULONG *entry_count,
         entry->dol_Type != DLT_LATE && entry->dol_Type != DLT_NONBINDING)
       continue;
     dos_list_name(entry, name, sizeof(name));
-    remember_name(all_names, &names, name);
+    if (!remember_name(all_names, &names, name)) {
+      Permit();
+      printf("Too many DOS names for icon-cleanup planner (maximum %lu)\n",
+             (ULONG)CLEAN_MAX_NAMES);
+      return 0;
+    }
     if (entry->dol_Type != DLT_VOLUME)
       continue;
     for (i = 0; i < count; i++) {
@@ -651,15 +670,26 @@ static int apply_clean_entry(struct CleanEntry *entry) {
                  (LONG)entry->device_node, FATSO_PRESENTATION_TOKEN,
                  (LONG)entry->presentation_name, 0, 0);
   if (result == DOSFALSE) {
-    printf("  %s: presentation update failed IoErr=%ld; alias retained\n",
-           entry->device_name, IoErr());
+    LONG packet_error = IoErr();
+    LONG alias_removed = AssignLock(entry->alias, 0);
+    printf("  %s: presentation update failed IoErr=%ld; %s\n",
+           entry->device_name, packet_error,
+           alias_removed ? "alias removed" : "alias removal failed");
     return 0;
   }
   result = DoPkt(entry->task, FATSO_ACTION_DETACH_RDB_NODE,
                  (LONG)entry->device_node, FATSO_DETACH_RDB_TOKEN, 0, 0, 0);
   if (result == DOSFALSE) {
-    printf("  %s: RDB node detach failed IoErr=%ld; alias retained\n",
-           entry->device_name, IoErr());
+    LONG packet_error = IoErr();
+    LONG restore_result =
+        DoPkt(entry->task, FATSO_ACTION_SET_PRESENTATION_NAME,
+              (LONG)entry->device_node, FATSO_PRESENTATION_TOKEN,
+              (LONG)entry->volume_name, 0, 0);
+    LONG alias_removed = AssignLock(entry->alias, 0);
+    printf(
+        "  %s: RDB node detach failed IoErr=%ld; %s%s\n", entry->device_name,
+        packet_error, alias_removed ? "alias removed" : "alias removal failed",
+        restore_result == DOSFALSE ? "; presentation restore also failed" : "");
     return 0;
   }
   printf("  %s: applied presentation=%s alias=%s:\n", entry->device_name,
@@ -676,6 +706,7 @@ static int run_icon_cleanup(int argc, char **argv) {
   ULONG all_name_count = 0;
   ULONG i;
   ULONG alias_index = 0;
+  ULONG eligible = 0;
   ULONG applied = 0;
 
   memset(&prefs, 0, sizeof(prefs));
@@ -752,17 +783,18 @@ static int run_icon_cleanup(int argc, char **argv) {
         "  %s: volume=%s presentation=%s alias=%s:\n", entries[i].device_name,
         entries[i].volume_name[0] != '\0' ? entries[i].volume_name : "(empty)",
         entries[i].presentation_name, entries[i].alias);
+    eligible++;
     if (apply)
       applied += apply_clean_entry(&entries[i]);
   }
   if (apply)
-    printf("Applied clean Workbench mode to %lu of %lu volumes.\n", applied,
-           entry_count);
+    printf("Applied clean Workbench mode to %lu of %lu eligible volumes.\n",
+           applied, eligible);
   else
     printf("No nodes or aliases were changed; use APPLY for live mode.\n");
   FreeMem(all_names, sizeof(*all_names) * CLEAN_MAX_NAMES);
   FreeMem(entries, sizeof(*entries) * CLEAN_MAX_ENTRIES);
-  return RETURN_OK;
+  return apply && applied != eligible ? RETURN_WARN : RETURN_OK;
 }
 
 static int partition_already_mounted(struct MbrMountContext *ctx, ULONG start,

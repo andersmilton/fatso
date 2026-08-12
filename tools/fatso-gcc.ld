@@ -15,6 +15,7 @@ SECTIONS
     *(.text)
     *(.text.main)
     *(.text*)
+    KEEP(*(.fatso_ver))
     *(.rodata*)
     *(.data.rel.ro*)
     *(.gnu.linkonce.t.*)

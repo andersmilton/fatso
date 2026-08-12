@@ -9,6 +9,7 @@
 #include <dos/dos.h>
 #include <dos/dosextens.h>
 #include <dos/exall.h>
+#include <dos/filehandler.h>
 #include <exec/types.h>
 #include <proto/dos.h>
 #include <proto/exec.h>
@@ -19,6 +20,12 @@
 #define EXALL_BUF_SIZE 4096
 
 static const char *base_path = "FAT0:";
+
+static void identity_usage(void) {
+  printf("usage:\n");
+  printf("  fatso-probe wbtrace <volume:>\n");
+  printf("  fatso-probe wbtrace identity <device:>\n");
+}
 
 static void join_path(char *dst, const char *base, const char *name) {
   ULONG len;
@@ -55,6 +62,166 @@ static const char *bstr_name(BPTR bstr) {
 static void print_datestamp(const char *label, const struct DateStamp *ds) {
   printf("%s days=%ld mins=%ld ticks=%ld\n", label, ds->ds_Days, ds->ds_Minute,
          ds->ds_Tick);
+}
+
+static void print_volume_identity(const char *label, BPTR volume_bptr) {
+  struct DosList *volume;
+
+  printf("%s bptr=%lx", label, (ULONG)volume_bptr);
+  if (volume_bptr == 0) {
+    printf(" (none)\n");
+    return;
+  }
+  volume = (struct DosList *)BADDR(volume_bptr);
+  printf(" addr=%lx", (ULONG)volume);
+  if (volume == NULL || TypeOfMem(volume) == 0) {
+    printf(" (invalid)\n");
+    return;
+  }
+  printf(" type=%ld name=%s task=%lx lock=%lx locklist=%lx disktype=%08lx\n",
+         volume->dol_Type, bstr_name(volume->dol_Name), (ULONG)volume->dol_Task,
+         (ULONG)volume->dol_Lock,
+         (ULONG)volume->dol_misc.dol_volume.dol_LockList,
+         (ULONG)volume->dol_misc.dol_volume.dol_DiskType);
+  print_datestamp("  volume-date", &volume->dol_misc.dol_volume.dol_VolumeDate);
+}
+
+static void print_identity_info(const char *label, const struct InfoData *info,
+                                LONG packet_result, LONG packet_error) {
+  printf("%s result=%ld IoErr=%ld unit=%ld state=%ld blocks=%ld used=%ld "
+         "bsize=%ld type=%08lx vnode=%lx inuse=%ld\n",
+         label, packet_result, packet_error, info->id_UnitNumber,
+         info->id_DiskState, info->id_NumBlocks, info->id_NumBlocksUsed,
+         info->id_BytesPerBlock, (ULONG)info->id_DiskType,
+         (ULONG)info->id_VolumeNode, info->id_InUse);
+  print_volume_identity("  returned-volume", info->id_VolumeNode);
+}
+
+static int run_identity_trace(const char *device_path) {
+  char device_name[128];
+  ULONG len;
+  struct DosList *list;
+  struct DeviceNode *device;
+  struct MsgPort *task;
+  struct InfoData *disk_info;
+  struct InfoData *lock_info;
+  BPTR current_volume;
+  BPTR root;
+  BPTR root_volume = 0;
+  struct FileLock *root_lock;
+  LONG disk_result;
+  LONG disk_error;
+  LONG lock_result = DOSFALSE;
+  LONG lock_error = 0;
+  LONG current_error;
+  LONG action_disk_type;
+  LONG action_disk_type_error;
+  int identity_matches;
+
+  if (device_path == NULL || device_path[0] == '\0') {
+    identity_usage();
+    return RETURN_ERROR;
+  }
+  strncpy(device_name, device_path, sizeof(device_name) - 1);
+  device_name[sizeof(device_name) - 1] = '\0';
+  len = strlen(device_name);
+  if (len != 0 && device_name[len - 1] == ':')
+    device_name[len - 1] = '\0';
+
+  list = LockDosList(LDF_DEVICES | LDF_READ);
+  if (list == NULL) {
+    printf("identity: LockDosList failed IoErr=%ld\n", IoErr());
+    return RETURN_FAIL;
+  }
+  list = FindDosEntry(list, (STRPTR)device_name, LDF_DEVICES);
+  if (list == NULL) {
+    UnLockDosList(LDF_DEVICES | LDF_READ);
+    printf("identity: device '%s' not found\n", device_name);
+    return RETURN_FAIL;
+  }
+  device = (struct DeviceNode *)list;
+  task = device->dn_Task;
+  printf("identity device=%s: node=%lx task=%lx lock=%lx seglist=%lx "
+         "startup=%lx\n",
+         device_name, (ULONG)device, (ULONG)task, (ULONG)device->dn_Lock,
+         (ULONG)device->dn_SegList, (ULONG)device->dn_Startup);
+  UnLockDosList(LDF_DEVICES | LDF_READ);
+
+  if (task == NULL) {
+    printf("identity: device has no running handler task\n");
+    return RETURN_FAIL;
+  }
+
+  disk_info =
+      (struct InfoData *)AllocVec(sizeof(*disk_info), MEMF_PUBLIC | MEMF_CLEAR);
+  lock_info =
+      (struct InfoData *)AllocVec(sizeof(*lock_info), MEMF_PUBLIC | MEMF_CLEAR);
+  if (disk_info == NULL || lock_info == NULL) {
+    if (disk_info != NULL)
+      FreeVec(disk_info);
+    if (lock_info != NULL)
+      FreeVec(lock_info);
+    printf("identity: could not allocate InfoData buffers\n");
+    return RETURN_FAIL;
+  }
+
+  disk_result =
+      DoPkt(task, ACTION_DISK_INFO, (LONG)MKBADDR(disk_info), 0, 0, 0, 0);
+  disk_error = IoErr();
+  print_identity_info("ACTION_DISK_INFO", disk_info, disk_result, disk_error);
+
+  action_disk_type = DoPkt(task, ACTION_DISK_TYPE, 0, 0, 0, 0, 0);
+  action_disk_type_error = IoErr();
+  printf("ACTION_DISK_TYPE result=%08lx IoErr=%ld\n", (ULONG)action_disk_type,
+         action_disk_type_error);
+
+  current_volume = DoPkt(task, ACTION_CURRENT_VOLUME, 0, 0, 0, 0, 0);
+  current_error = IoErr();
+  printf("ACTION_CURRENT_VOLUME result=%lx IoErr=%ld\n", (ULONG)current_volume,
+         current_error);
+  print_volume_identity("  current-volume", current_volume);
+
+  root = Lock((STRPTR)device_path, ACCESS_READ);
+  if (root == 0) {
+    printf("Lock(%s) failed IoErr=%ld\n", device_path, IoErr());
+  } else {
+    root_lock = (struct FileLock *)BADDR(root);
+    if (root_lock == NULL || TypeOfMem(root_lock) == 0) {
+      printf("root lock=%lx is invalid\n", (ULONG)root);
+    } else {
+      root_volume = root_lock->fl_Volume;
+      printf("root lock=%lx key=%ld access=%ld task=%lx volume=%lx\n",
+             (ULONG)root, root_lock->fl_Key, root_lock->fl_Access,
+             (ULONG)root_lock->fl_Task, (ULONG)root_volume);
+      print_volume_identity("  lock-volume", root_volume);
+
+      lock_result = DoPkt(root_lock->fl_Task, ACTION_INFO, (LONG)root,
+                          (LONG)MKBADDR(lock_info), 0, 0, 0);
+      lock_error = IoErr();
+      print_identity_info("ACTION_INFO", lock_info, lock_result, lock_error);
+    }
+    UnLock(root);
+  }
+
+  printf("IDENTITY compare disk-info=%lx current=%lx root-lock=%lx "
+         "action-info=%lx\n",
+         (ULONG)disk_info->id_VolumeNode, (ULONG)current_volume,
+         (ULONG)root_volume, (ULONG)lock_info->id_VolumeNode);
+  identity_matches = disk_result != DOSFALSE && current_volume != 0 &&
+                     root_volume != 0 && lock_result != DOSFALSE &&
+                     disk_info->id_VolumeNode == current_volume &&
+                     disk_info->id_VolumeNode == root_volume &&
+                     disk_info->id_VolumeNode == lock_info->id_VolumeNode;
+  if (identity_matches) {
+    printf("IDENTITY MATCH: all volume pointers agree\n");
+  } else {
+    printf("IDENTITY MISMATCH: compare this output with a known-good "
+           "filesystem\n");
+  }
+
+  FreeVec(lock_info);
+  FreeVec(disk_info);
+  return identity_matches ? RETURN_OK : RETURN_WARN;
 }
 
 static void print_info(const char *label, const char *path) {
@@ -254,14 +421,13 @@ static void print_exall(const char *label, const char *path) {
            IoErr(), eac->eac_Entries, eac->eac_LastKey);
     ead = (struct ExAllData *)buf;
     while (ead != NULL && total < 20 && eac->eac_Entries > 0) {
-      printf("%s ExAll entry name=%s type=%ld size=%lu prot=%lx days=%lu "
-             "mins=%lu ticks=%lu comment=%s\n",
-             label,
-             ead->ed_Name != NULL ? (const char *)ead->ed_Name : "(null)",
-             ead->ed_Type, ead->ed_Size, ead->ed_Prot, ead->ed_Days,
-             ead->ed_Mins, ead->ed_Ticks,
-             ead->ed_Comment != NULL ? (const char *)ead->ed_Comment
-                                     : "(null)");
+      printf(
+          "%s ExAll entry name=%s type=%ld size=%lu prot=%lx days=%lu "
+          "mins=%lu ticks=%lu comment=%s\n",
+          label, ead->ed_Name != NULL ? (const char *)ead->ed_Name : "(null)",
+          ead->ed_Type, ead->ed_Size, ead->ed_Prot, ead->ed_Days, ead->ed_Mins,
+          ead->ed_Ticks,
+          ead->ed_Comment != NULL ? (const char *)ead->ed_Comment : "(null)");
       total++;
       ead = ead->ed_Next;
     }
@@ -376,9 +542,20 @@ static void run_trace(void) {
 }
 
 int main(int argc, char **argv) {
+  if (argc > 1 && strcmp(argv[1], "identity") == 0) {
+    if (argc != 3) {
+      identity_usage();
+      return RETURN_ERROR;
+    }
+    return run_identity_trace(argv[2]);
+  }
+  if (argc > 2) {
+    identity_usage();
+    return RETURN_ERROR;
+  }
   if (argc > 1) {
     base_path = argv[1];
   }
   run_trace();
-  return 0;
+  return RETURN_OK;
 }

@@ -8,6 +8,7 @@
 
 #include <dos/dos.h>
 #include <dos/filehandler.h>
+#include <errno.h>
 #include <exec/memory.h>
 #include <proto/dos.h>
 #include <proto/exec.h>
@@ -39,6 +40,18 @@ const char fatso_format_version_string[] =
 #define MBR_TYPE_EXFAT_NTFS 0x07
 
 static FATFS format_fs;
+static const char *inhibited_mount_name;
+
+static void release_inhibited_mount(void) {
+  if (inhibited_mount_name != NULL) {
+    const char *mount_name = inhibited_mount_name;
+    inhibited_mount_name = NULL;
+    if (!Inhibit((CONST_STRPTR)mount_name, DOSFALSE)) {
+      printf("WARNING: could not uninhibit mounted device '%s' (IoErr=%ld).\n",
+             mount_name, IoErr());
+    }
+  }
+}
 
 struct FormatMode {
   BYTE fmt;
@@ -169,18 +182,45 @@ static ULONG envec_value(struct DosEnvec *de, ULONG offset, ULONG fallback) {
   return table[offset];
 }
 
+static int mul_overflows_ulong(ULONG a, ULONG b) {
+  return b != 0 && a > 0xffffffffUL / b;
+}
+
+static int parse_ulong_arg(const char *text, const char *field, ULONG *value) {
+  char *end;
+  unsigned long parsed;
+
+  if (text == NULL || text[0] == '\0' || text[0] == '-') {
+    printf("Invalid %s '%s'.\n", field, text != NULL ? text : "");
+    return 0;
+  }
+  errno = 0;
+  parsed = strtoul(text, &end, 0);
+  if (errno == ERANGE || end == text || *end != '\0' || parsed > 0xffffffffUL) {
+    printf("Invalid %s '%s'.\n", field, text);
+    return 0;
+  }
+  *value = (ULONG)parsed;
+  return 1;
+}
+
 static int resolve_mount_name(const char *mount_name, char *device,
                               ULONG device_size, ULONG *unit, ULONG *flags,
-                              ULONG *sectors, ULONG *low_cyl_out) {
+                              ULONG *start_sector_out, ULONG *sectors,
+                              ULONG *low_cyl_out) {
   char name[64];
   struct DosList *dl;
   struct DeviceNode *dn;
   struct FileSysStartupMsg *startup;
   struct DosEnvec *de;
+  ULONG size_block;
+  ULONG sectors_per_block;
   ULONG surfaces;
   ULONG blocks_per_track;
   ULONG low_cyl;
   ULONG high_cyl;
+  ULONG cylinder_size;
+  ULONG cylinders;
 
   strncpy(name, mount_name, sizeof(name) - 1);
   name[sizeof(name) - 1] = '\0';
@@ -219,23 +259,49 @@ static int resolve_mount_name(const char *mount_name, char *device,
   copy_bstr_to_c(device, device_size, startup->fssm_Device);
   *unit = startup->fssm_Unit;
   *flags = startup->fssm_Flags;
+  size_block = envec_value(de, DE_SIZEBLOCK, 128);
+  sectors_per_block = envec_value(de, DE_SECSPERBLK, 1);
   surfaces = envec_value(de, DE_NUMHEADS, 1);
   blocks_per_track = envec_value(de, DE_BLKSPERTRACK, 1);
   low_cyl = envec_value(de, DE_LOWCYL, 0);
   high_cyl = envec_value(de, DE_UPPERCYL, 0);
-  *sectors = high_cyl >= low_cyl
-                 ? (high_cyl - low_cyl + 1) * surfaces * blocks_per_track
-                 : 0;
+  if (size_block != 128 || sectors_per_block != 1 || surfaces == 0 ||
+      blocks_per_track == 0 ||
+      mul_overflows_ulong(surfaces, blocks_per_track)) {
+    UnLockDosList(LDF_DEVICES | LDF_READ);
+    return 0;
+  }
+  cylinder_size = surfaces * blocks_per_track;
+  if (low_cyl == 0 && high_cyl == 0) {
+    *start_sector_out = 0;
+    *sectors = 0;
+  } else {
+    if (high_cyl < low_cyl || mul_overflows_ulong(low_cyl, cylinder_size) ||
+        high_cyl - low_cyl == 0xffffffffUL) {
+      UnLockDosList(LDF_DEVICES | LDF_READ);
+      return 0;
+    }
+    cylinders = high_cyl - low_cyl + 1;
+    if (mul_overflows_ulong(cylinders, cylinder_size)) {
+      UnLockDosList(LDF_DEVICES | LDF_READ);
+      return 0;
+    }
+    *start_sector_out = low_cyl * cylinder_size;
+    *sectors = cylinders * cylinder_size;
+  }
   if (low_cyl_out != NULL) {
     *low_cyl_out = low_cyl;
   }
 
   UnLockDosList(LDF_DEVICES | LDF_READ);
-  return device[0] != '\0' && *sectors != 0;
+  return device[0] != '\0';
 }
 
 static LONG setup_volume_range(const char *device, ULONG unit, ULONG flags,
                                ULONG start_sector, ULONG sectors) {
+  if (sectors != 0 && start_sector > 0xffffffffUL - (sectors - 1))
+    return ERROR_OBJECT_TOO_LARGE;
+
   memset(&g_fatso_volume, 0, sizeof(g_fatso_volume));
   strncpy(g_fatso_volume.device_name, device,
           sizeof(g_fatso_volume.device_name) - 1);
@@ -641,6 +707,7 @@ int main(int argc, char **argv) {
   ULONG unit;
   ULONG sectors;
   ULONG mount_low_cyl = 0;
+  ULONG mount_start_sector = 0;
   ULONG target_start = 0;
   ULONG target_sectors;
   ULONG flags = 0;
@@ -680,20 +747,25 @@ int main(int argc, char **argv) {
     }
 
     if (!resolve_mount_name(argv[1], resolved_device, sizeof(resolved_device),
-                            &unit, &flags, &sectors, &mount_low_cyl)) {
+                            &unit, &flags, &mount_start_sector, &sectors,
+                            &mount_low_cyl)) {
       printf("Could not resolve mounted device '%s'.\n", argv[1]);
       return RETURN_FAIL;
     }
     device = resolved_device;
     mode = argv[2];
     label = argv[3];
+    target_start = mount_start_sector;
     device_form = FALSE;
   } else if (argc >= 7) {
     int i;
+    BYTE flags_seen = FALSE;
 
     device = argv[1];
-    unit = strtoul(argv[2], NULL, 0);
-    sectors = strtoul(argv[3], NULL, 0);
+    if (!parse_ulong_arg(argv[2], "unit", &unit) ||
+        !parse_ulong_arg(argv[3], "sector count", &sectors)) {
+      return RETURN_ERROR;
+    }
     mode = argv[4];
     label = argv[5];
     device_form = TRUE;
@@ -708,7 +780,12 @@ int main(int argc, char **argv) {
       if (is_layout_option(argv[i], &layout)) {
         continue;
       }
-      flags = strtoul(argv[i], NULL, 0);
+      if (flags_seen || !parse_ulong_arg(argv[i], "flags", &flags)) {
+        if (flags_seen)
+          printf("Flags may only be specified once.\n");
+        return RETURN_ERROR;
+      }
+      flags_seen = TRUE;
     }
   } else {
     usage();
@@ -725,6 +802,15 @@ int main(int argc, char **argv) {
     usage();
     return RETURN_ERROR;
   }
+
+  if (!fatso_validate_volume_label(converted_label, sizeof(converted_label),
+                                   label, (format_mode.fmt & FM_EXFAT) != 0) ||
+      strlen(converted_label) + 3 >= sizeof(fatfs_label)) {
+    printf("Invalid label '%s'. Labels are limited to 11 characters.\n", label);
+    return RETURN_ERROR;
+  }
+  strcpy(fatfs_label, FATSO_FATFS_DRIVE);
+  strcat(fatfs_label, converted_label);
 
   if (layout == FORMAT_LAYOUT_HYBRID) {
     if (!device_form && mount_low_cyl != 0) {
@@ -748,6 +834,20 @@ int main(int argc, char **argv) {
     target_sectors = sectors - HYBRID_PART_START;
   }
 
+  if (!device_form) {
+    if (!Inhibit((CONST_STRPTR)argv[1], DOSTRUE)) {
+      printf("Could not inhibit mounted device '%s' (IoErr=%ld).\n", argv[1],
+             IoErr());
+      return RETURN_FAIL;
+    }
+    inhibited_mount_name = argv[1];
+    if (atexit(release_inhibited_mount) != 0) {
+      release_inhibited_mount();
+      printf("Could not register mount cleanup handler.\n");
+      return RETURN_FAIL;
+    }
+  }
+
   printf("fatso-format device=%s unit=%lu sectors=%lu flags=%lu mode=%s "
          "label=%s layout=%s\n",
          device, unit, sectors, flags, mode, label,
@@ -755,7 +855,8 @@ int main(int argc, char **argv) {
   printf("WARNING: formatting will destroy all existing data on this %s.\n",
          hybrid ? "disk and create one partition" : "raw volume");
 
-  err = setup_volume(device, unit, flags, sectors);
+  err = setup_volume_range(device, unit, flags, hybrid ? 0 : mount_start_sector,
+                           sectors);
   printf("fatso_disk_open err=%ld block_size=%lu block_count=%lu "
          "first_block=%lu\n",
          err, g_fatso_volume.block_size, g_fatso_volume.block_count,
@@ -830,15 +931,6 @@ int main(int argc, char **argv) {
     return RETURN_FAIL;
   }
 
-  if (!fatso_amiga_to_fatfs(converted_label, sizeof(converted_label), label) ||
-      strlen(converted_label) + 3 >= sizeof(fatfs_label)) {
-    printf("Invalid label '%s'.\n", label);
-    f_unmount(FATSO_FATFS_DRIVE);
-    fatso_disk_close();
-    return RETURN_FAIL;
-  }
-  strcpy(fatfs_label, FATSO_FATFS_DRIVE);
-  strcat(fatfs_label, converted_label);
   fr = f_setlabel(fatfs_label);
   printf("f_setlabel result=%ld\n", (LONG)fr);
   if (fr != FR_OK) {

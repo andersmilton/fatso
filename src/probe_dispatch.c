@@ -40,7 +40,7 @@ static void usage(void) {
   printf("  fsrestrace  inspect FileSystem.resource\n");
   printf("  voltrace    inspect DOS volume list\n");
   printf("  dostest     run AmigaDOS filesystem regression tests\n");
-  printf("  wbtrace     run Workbench-style lock/rename trace\n");
+  printf("  wbtrace     run Workbench-style trace or device identity probe\n");
   printf("\n");
   printf("examples:\n");
   printf("  fatso-probe io uaehf.device 0 0 512 0\n");
@@ -52,6 +52,7 @@ static void usage(void) {
   printf("  fatso-probe voltrace\n");
   printf("  fatso-probe dostest FAT32:FS_TEST\n");
   printf("  fatso-probe wbtrace FAT32:\n");
+  printf("  fatso-probe wbtrace identity MBR32:\n");
 }
 
 static int dispatch(int argc, char **argv) {

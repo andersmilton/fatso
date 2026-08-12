@@ -438,6 +438,10 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
   if (sector > 0xffffffffUL || count > 0xffffU) {
     return RES_PARERR;
   }
+  if ((ULONG)sector >= vol->block_count ||
+      (ULONG)count > vol->block_count - (ULONG)sector) {
+    return RES_PARERR;
+  }
 
   sectors_left = count;
   current_sector = (ULONG)sector;
@@ -486,6 +490,11 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
         return RES_WRPRT;
       }
       vol->write_error = ERROR_SEEK_ERROR;
+      return RES_ERROR;
+    }
+    if (io->io_Actual != bytes_this_time) {
+      if (command == CMD_WRITE)
+        vol->write_error = ERROR_SEEK_ERROR;
       return RES_ERROR;
     }
 

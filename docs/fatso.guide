@@ -8,6 +8,12 @@ fatso is an AmigaOS 2.04+ AmigaDOS filehandler for FAT12,
 FAT16, FAT32, and exFAT filesystems.  It presents FAT/exFAT media as
 normal AmigaDOS volumes.
 
+Emulator/hardfile validation has been completed on AmigaOS 2.05, 3.1,
+and 3.2.2.1.  The full regression suite passed on 2.05; all four formats
+passed on 3.1; and representative FAT12/exFAT full suites plus high-address
+startup and identity checks passed on 3.2.2.1.  This does not replace the
+still-pending validation on real Amiga block devices.
+
 This guide covers installation, mounting, formatting, partition
 scanning, diagnostics, and common workflows.
 
@@ -45,8 +51,8 @@ Quick start
 
 Extract the release archive on the Amiga and enter the drawer:
 
-  lha x fatso-0.1-alpha7.lha RAM:
-  CD RAM:fatso-0.1-alpha7
+  lha x fatso-0.1-alpha8.lha RAM:
+  CD RAM:fatso-0.1-alpha8
 
 Install the core handler and tools:
 
@@ -229,8 +235,8 @@ Installing from a release archive
 
 Extract the release archive, then enter the extracted drawer:
 
-  lha x fatso-0.1-alpha7.lha RAM:
-  CD RAM:fatso-0.1-alpha7
+  lha x fatso-0.1-alpha8.lha RAM:
+  CD RAM:fatso-0.1-alpha8
 
 The easiest core install is the included AmigaDOS script:
 
@@ -282,11 +288,15 @@ For normal Workbench use, set ACTIVATE = 1 in static DOSDrivers if
 you want the device to start at boot and show a volume icon without a
 manual Shell access.
 
-On classic Workbench 3.1, hybrid RDB disks can also show cosmetic
-fallback icons named like MBR12:MSD alongside the real FATSO volume
-icons.  They are DeviceNode presentations, not extra mounted volumes:
-Info and the DOS volume list contain only the real labelled volumes.
-Do not use the fallback icons as separate filesystems.
+Older fatso builds reported MSD\0 through InfoData, which makes classic
+Workbench 3.1 create cosmetic fallback icons such as MBR12:MSD beside
+the real volume. Unknown private InfoData types also trigger a redundant
+device presentation. Current builds report DOS\3 through InfoData,
+following the established PFS3 compatibility convention, while retaining
+MSD\0 on the public volume node. This behavior has been validated on
+AmigaOS 2.05, 3.1, and 3.2.2.1. The icon-cleanup command remains
+available as a fallback for older handlers or systems where redundant
+icons still occur.
 
 @ENDNODE
 

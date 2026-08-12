@@ -388,28 +388,32 @@ static const char *fi_display_name(const FILINFO *fi) {
 }
 
 static int names_match_amiga(const char *fat_name, const char *amiga_name) {
-  if (fat_name[0] == '\0')
-    return 0;
-
-  if (local_stricmp(fat_name, amiga_name) == 0)
-    return 1;
-
-  /* Some AmigaDOS paths derived from FAT hidden/dot names may appear with
-     the first character removed (e.g. .fseventsd/FSEVEN~1 shown as SEVEN~1).
-     Accept this as a fallback only after direct f_stat() has failed. */
-  if (local_stricmp(fat_name + 1, amiga_name) == 0)
-    return 1;
-
-  return 0;
+  return fat_name[0] != '\0' && local_stricmp(fat_name, amiga_name) == 0;
 }
 
 static int fi_name_matches_amiga(const FILINFO *fi, const char *amiga_name) {
-  if (names_match_amiga(fi_display_name(fi), amiga_name))
+  const char *display_name = fi_display_name(fi);
+
+  if (names_match_amiga(display_name, amiga_name))
     return 1;
 #if FF_USE_LFN
   if (names_match_amiga(fi->altname, amiga_name))
     return 1;
 #endif
+
+  /* Some AmigaDOS paths derived from FAT hidden/dot names may appear with
+     the first character removed (e.g. .fseventsd/FSEVEN~1 shown as SEVEN~1).
+     Permit one-character stripping only when the corresponding LFN/display
+     name proves that this is a leading-dot compatibility case. */
+  if (display_name[0] == '.') {
+    if (local_stricmp(display_name + 1, amiga_name) == 0)
+      return 1;
+#if FF_USE_LFN
+    if (fi->altname[0] != '\0' &&
+        local_stricmp(fi->altname + 1, amiga_name) == 0)
+      return 1;
+#endif
+  }
   return 0;
 }
 
@@ -1911,17 +1915,24 @@ static int make_path_from_packet_name_args(char *path, ULONG path_size,
                                            LONG arg4, LONG *value_out) {
   const char *direct_name;
 
-  if (arg3 != 0 && ((arg1 == 0 && arg2 == 0) || arg4 != 0)) {
-    direct_name = cstr_from_arg(arg3);
+  /* Standard AmigaDOS ACTION_SET_PROTECT layout: Arg2 is the directory lock,
+     Arg3 is a BCPL name relative to that lock, and Arg4 is the protection
+     mask. Decode this before trying direct-pointer compatibility forms: a
+     valid BPTR value can itself point into mapped memory and look like a C
+     string by coincidence. */
+  if (arg3 != 0) {
     *value_out = arg4;
+    if (make_path(path, path_size, (BPTR)arg2, (BPTR)arg3)) {
+      return 1;
+    }
+    direct_name = cstr_from_arg(arg3);
     if (direct_name != NULL) {
       return make_path_from_cstr(path, path_size, direct_name);
     }
-    if (make_path(path, path_size, 0, (BPTR)arg3)) {
-      return 1;
-    }
   }
 
+  /* Compatibility form used by direct packet callers: name in Arg1 and value
+     in Arg2, with the name supplied as either a C string or BCPL string. */
   *value_out = arg2;
   direct_name = cstr_from_arg(arg1);
   if (direct_name != NULL) {
@@ -2109,6 +2120,21 @@ void fatso_handle_rename_object(struct DosPacket *pkt) {
   notify_path_and_parent(new_path);
   fatso_log("wb rename ok old=%s new=%s", old_path, new_path);
   ReplyPkt(pkt, DOSTRUE, 0);
+}
+
+LONG fatso_sync_open_files(void) {
+  struct FatsoFile *file;
+
+  for (file = g_fatso_volume.active_files; file != NULL; file = file->next) {
+    FRESULT res;
+
+    if (!file->can_write)
+      continue;
+    res = f_sync(&file->file);
+    if (res != FR_OK)
+      return fatso_map_fresult(res);
+  }
+  return 0;
 }
 
 void fatso_close_all_objects(void) {

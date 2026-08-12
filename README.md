@@ -30,6 +30,14 @@ fatso is still alpha-quality software: the core FAT/exFAT handler, hybrid RDB au
 
 Implemented and tested on the current emulator/hardfile setup:
 
+| AmigaOS | Validation |
+| --- | --- |
+| 2.05 | Hybrid RDB automount, Workbench icon behavior, and full `fatso-probe dostest` coverage reported passing |
+| 3.1 | Hybrid RDB automount and identity diagnostics; full FAT12/FAT16/FAT32/exFAT `dostest` suites passed |
+| 3.2.2.1 | Hybrid RDB automount, high-address startup/packet identity diagnostics, and full FAT12/exFAT `dostest` suites passed |
+
+These results are emulator/hardfile validation, not a claim of equivalent real-hardware coverage. AmigaOS 2.04 remains the minimum intended API level, but the currently recorded 2.x validation is specifically AmigaOS 2.05.
+
 - GCC/libnix handler startup that preserves the initial DOS `ACTION_STARTUP` packet while explicitly initializing `UtilityBase`; GCC LTO is enabled by default
 - Per-handler runtime isolation for open files, locks, notifications, and FatFs mount state, so RDB partitions can run in separate handler tasks
 - Serialized synchronous device I/O across handler tasks for conservative safety on shared hardfile backends
@@ -70,7 +78,7 @@ Implemented and tested on the current emulator/hardfile setup:
 - Self-contained hybrid MBR/RDB formatting: `fatso-format ... hybrid YES` embeds `L:fatso` into an RDB `FSHD`/`LSEG` chain for boot-time import/automount
 - Hybrid/RDB converter tool (`fatso-disco`) for adding PC MBR entries to compatible existing RDB FAT/exFAT disks
 - Experimental handler-side `ACTION_FORMAT` support for AmigaDOS `Format()` / `Format DRIVE ...`, including whole-disk FAT32/exFAT hybrid promotion with embedded `L:fatso` in the RDB `FSHD`/`LSEG` chain
-- Standard AmigaDOS MS-DOS disk type (`ID_MSDOS_DISK`, `0x4d534400`) for Workbench/CrossDOS compatibility
+- Split disk identity for compatibility: public volume nodes retain standard `ID_MSDOS_DISK` (`MSD\0`), while `InfoData` reports `ID_INTER_FFS_DISK` (`DOS\3`), following PFS3's established third-party compatibility behavior
 - Basic write safety:
   - write-protect latch/probe where supported
   - dirty tracking
@@ -89,7 +97,7 @@ Known remaining gaps:
 - Broader character set/Unicode policy beyond the current Western Latin-1-ish ↔ CP850 mapping
 - Full Amiga-native metadata semantics such as file comments, all protection bits, owner/group, links, and record locking
 - Boot/install validation for using fatso as a SYS: volume; current hybrid RDB automount support makes this plausible, but it is not yet a supported/released workflow
-- Classic Workbench 3.1 may display cosmetic `<RDB device>:MSD` fallback icons beside the real FATSO volume icons on hybrid RDB disks. The DOS volume list contains only the real mounted volumes; do not access the fallback icons as separate filesystems.
+- Classic Workbench 3.1 treats `InfoData.id_DiskType = MSD\0` specially and creates redundant `<RDB device>:MSD` icons; unknown private `InfoData` types produce the same device presentation. Current builds report `DOS\3` through `InfoData`, matching PFS3's compatibility convention, while the public volume node remains accurately identified as `MSD\0`. This split identity and the regression suite have also been validated on AmigaOS 2.05 and 3.2.2.1.
 
 ## Hardfile test images
 
@@ -278,7 +286,7 @@ This registers `L:fatso` in `FileSystem.resource`, scans primary and logical MBR
 
 ### Clean Workbench preference planner (experimental)
 
-Classic Workbench may display cosmetic `<RDB device>:MSD` fallback icons for hybrid RDB FATSO partitions. `fatso-mount icon-cleanup` is an opt-in, machine-local cleanup command:
+Older fatso builds that reported `MSD\0` through `InfoData` can make classic Workbench display cosmetic `<RDB device>:MSD` fallback icons for hybrid RDB partitions. Unknown private `InfoData` types also trigger a redundant device presentation. Current builds report `DOS\3`, following PFS3's established compatibility convention, while retaining `MSD\0` on the real public volume node. `fatso-mount icon-cleanup` remains an opt-in, machine-local fallback for older handlers or systems where redundant icons still occur:
 
 ```text
 fatso-mount icon-cleanup
@@ -291,7 +299,7 @@ Without `APPLY`, the command is **planning-only**. The optional alias prefix def
 
 The command identifies live RDB-imported FATSO nodes, correlates them with their real mounted volumes, and reports intended in-memory presentation names and aliases. Names are compared case-insensitively across existing volume, device, and Assign names: a unique label is retained, an empty label falls back to the RDB device name, and conflicts are resolved deterministically as `NAME-2`, `NAME-3`, and so on.
 
-Live mode creates `AssignLock` aliases, changes only the live volume presentation name, then asks the owning handler to detach its own temporary RDB DeviceNode. It never writes a label merely to resolve a collision; an explicit Workbench/DOS rename still persists through `ACTION_RENAME_DISK`.
+Live mode creates `AssignLock` aliases, changes only the live volume presentation name, then asks the owning handler to detach its own temporary RDB DeviceNode. It never writes a label merely to resolve a collision; an explicit Workbench/DOS rename still persists through `ACTION_RENAME_DISK`. It should not normally be needed with the `DOS\3` `InfoData` compatibility response.
 
 Run live mode from `S:User-Startup` **before `LoadWB`**. Classic Workbench retains fallback icons that it has already enumerated, so running it later does not remove already displayed `RDB-device:MSD` icons. The aliases and detached device nodes are machine-local runtime state and must be re-established on each boot.
 
@@ -432,7 +440,7 @@ fatso-probe mbrscan uaehf.device <unit> 311296
 fatso-probe rdbscan uaehf.device <unit> 311296
 ```
 
-Caveat: the embedded filesystem header and RDB partitions use private `DosType = 0x4654534f` (`FTSO`) so AmigaOS should select the embedded `fatso` `FSHD` instead of an existing CrossDOS/FileSystem.resource entry for `ID_MSDOS_DISK`. The `RDSK` flags are set to the PFS3-style `RDBFF_LAST | RDBFF_LASTLUN | RDBFF_LASTTID` value, the `FSHD` uses a full 128-long checksum and `PatchFlags = 0x1b0` (`StackSize`, `Priority`, `SegList`, and `GlobalVec`), and the RDB `DosEnvec` table size is kept to 16. Once running, the handler still reports `ID_MSDOS_DISK` for Workbench/CrossDOS-compatible disk identity. This layout is intended for disposable emulator images first; validate automount behavior carefully before using it on real media.
+Caveat: the embedded filesystem header and RDB partitions use private `DosType = 0x4654534f` (`FTSO`) so AmigaOS should select the embedded `fatso` `FSHD` instead of an existing CrossDOS/FileSystem.resource entry for `ID_MSDOS_DISK`. The `RDSK` flags are set to the PFS3-style `RDBFF_LAST | RDBFF_LASTLUN | RDBFF_LASTTID` value, the `FSHD` uses a full 128-long checksum and `PatchFlags = 0x1b0` (`StackSize`, `Priority`, `SegList`, and `GlobalVec`), and the RDB `DosEnvec` table size is kept to 16. Once running, the handler retains `ID_MSDOS_DISK` on its public volume node while reporting `ID_INTER_FFS_DISK` (`DOS\3`) through `InfoData` for Workbench compatibility. This layout is intended for disposable emulator images first; validate automount behavior carefully before using it on real media.
 
 If the generated hybrid image still creates RDB `PART` DeviceNodes without importing the embedded `FTSO` filesystem, repeat the same boot test with `misc/rdb_only.hdf`. If the pure-RDB image imports `FTSO` but the hybrid one does not, the blocker is the sector-0 MBR/RDB coexistence rather than the handler or FSHD payload. Capture the boot state before running any helper:
 
@@ -606,8 +614,8 @@ The Amiga release archive is `dist/fatso-<version>.lha`. It contains `fatso.guid
 On AmigaOS, extract the archive and enter the drawer:
 
 ```text
-lha x fatso-0.1-alpha7.lha RAM:
-CD RAM:fatso-0.1-alpha7
+lha x fatso-0.1-alpha8.lha RAM:
+CD RAM:fatso-0.1-alpha8
 ```
 
 The included AmigaDOS script installs the core handler and tools:
@@ -633,6 +641,15 @@ Copy C/#? C:
 Then copy only the DOSDrivers you actually want to `DEVS:DOSDrivers/` or keep them in `Storage/DOSDrivers/` and mount manually.
 
 ## Versioning and release archive
+
+### 0.1-alpha8
+
+- Eliminated redundant hybrid-RDB `MBR*:MSD` Workbench icons by reporting the established `DOS\3` compatibility type through `InfoData`, while preserving accurate `MSD\0` public volume identity and private `FTSO` RDB identity
+- Stabilized volume identity across lazy remounts and added `fatso-probe wbtrace identity` diagnostics to compare all public volume-pointer paths
+- Hardened destructive formatting: mounted devices are inhibited around raw access, partition offsets and geometry are honored, numeric/range inputs are validated strictly, and FAT/exFAT labels are rejected before writes when invalid
+- Enforced partition bounds and complete block transfers, and made `ACTION_FLUSH` sync open writable files before flushing the device
+- Corrected canonical `ACTION_SET_PROTECT` packet decoding and tightened hidden leading-dot name fallback
+- Validated emulator/hardfile behavior on AmigaOS 2.05, 3.1, and 3.2.2.1; real-hardware validation remains pending
 
 ### 0.1-alpha7
 

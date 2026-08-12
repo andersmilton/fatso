@@ -16,7 +16,8 @@
 #include "trace.h"
 #include "version.h"
 
-const char fatso_version_string[] = FATSO_VER_STRING;
+const char fatso_version_string[] __attribute__((used, section(".fatso_ver"))) =
+    FATSO_VER_STRING;
 
 struct DosLibrary *DOSBase;
 
@@ -305,12 +306,17 @@ static LONG register_volume_node(const char *name) {
   g_fatso_volume.volume_node->dol_Lock = 0;
   g_fatso_volume.volume_node->dol_misc.dol_volume.dol_LockList = 0;
   g_fatso_volume.volume_node->dol_misc.dol_volume.dol_DiskType = FATSO_DOSTYPE;
-  DateStamp(&g_fatso_volume.volume_node->dol_misc.dol_volume.dol_VolumeDate);
 
   if (g_fatso_volume.volume_in_list) {
+    /* Keep the identity of an already-public volume stable across a lazy
+       remount. Workbench 3.1 can probe ACTION_DISK_INFO and
+       ACTION_CURRENT_VOLUME separately and treats a changed date/name as a
+       different presentation. */
     g_fatso_volume.volume_register_pending = FALSE;
     return 0;
   }
+
+  DateStamp(&g_fatso_volume.volume_node->dol_misc.dol_volume.dol_VolumeDate);
 
   if (AttemptLockDosList(LDF_VOLUMES | LDF_WRITE) == NULL) {
     fatso_log("volume register failed: dos list busy");
@@ -510,7 +516,8 @@ LONG fatso_mount(struct FileSysStartupMsg *startup) {
     return ERROR_NO_FREE_STORE;
   }
 
-  memcpy(&g_fatso_volume.de_copy, de, sizeof(g_fatso_volume.de_copy));
+  memcpy(&g_fatso_volume.startup_de, de, sizeof(g_fatso_volume.startup_de));
+  g_fatso_volume.de_copy = g_fatso_volume.startup_de;
   g_fatso_volume.de = &g_fatso_volume.de_copy;
   g_fatso_volume.unit = startup->fssm_Unit;
   g_fatso_volume.flags = startup->fssm_Flags;
@@ -635,7 +642,10 @@ static int volume_name_in_use(const char *name) {
     return 0;
   found = FindDosEntry(list, (STRPTR)name, LDF_VOLUMES);
   UnLockDosList(LDF_VOLUMES | LDF_READ);
-  return found != NULL;
+  /* A lazy remount reads the same label again while our existing DLT_VOLUME
+     is still public. Do not turn that into NAME-2 by treating ourselves as a
+     collision. */
+  return found != NULL && found != g_fatso_volume.volume_node;
 }
 
 static void decimal_suffix(char *suffix, ULONG value) {
@@ -766,17 +776,44 @@ static void handle_inhibit(struct DosPacket *pkt) {
   BOOL inhibit = pkt->dp_Arg1 != 0;
 
   if (inhibit) {
+    LONG err;
+
     if (fatso_has_user_objects()) {
       ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
       return;
     }
+    err = 0;
+    if (g_fatso_volume.mounted) {
+      err = fatso_sync_open_files();
+      if (err == 0)
+        err = fatso_disk_sync();
+      if (err == 0) {
+        FRESULT fres = f_unmount(FATSO_FATFS_DRIVE);
+        if (fres != FR_OK)
+          err = fatso_map_fresult(fres);
+        else
+          g_fatso_volume.mounted = FALSE;
+      }
+    }
+    if (err != 0) {
+      ReplyPkt(pkt, DOSFALSE, err);
+      return;
+    }
+    fatso_disk_close();
     g_fatso_volume.inhibited = TRUE;
     ReplyPkt(pkt, DOSTRUE, 0);
     return;
   }
 
+  if (g_fatso_volume.inhibited) {
+    /* External raw access may have replaced the partition table. Restore the
+       immutable startup geometry so disk_open() recomputes the full device
+       range and any MBR auto-selection from the media as it exists now. */
+    g_fatso_volume.de_copy = g_fatso_volume.startup_de;
+    g_fatso_volume.de = &g_fatso_volume.de_copy;
+  }
   g_fatso_volume.inhibited = FALSE;
-  /* After an inhibit period, external code may have changed the media.  Drop
+  /* After an inhibit period, external code may have changed the media. Drop
      FatFs' cached view so the next operation remounts cleanly. */
   if (g_fatso_volume.mounted) {
     f_unmount(FATSO_FATFS_DRIVE);
@@ -813,11 +850,19 @@ static void handle_info(struct DosPacket *pkt) {
   struct InfoData *info = (struct InfoData *)fatso_packet_ptr(info_arg);
   DWORD free_clusters;
   FATFS *fs;
+  LONG err;
 
   if (info == NULL) {
     ReplyPkt(pkt, DOSFALSE, ERROR_BAD_NUMBER);
     return;
   }
+
+  err = fatso_ensure_mounted();
+  if (err != 0) {
+    ReplyPkt(pkt, DOSFALSE, err);
+    return;
+  }
+  try_pending_volume_register();
 
   memset(info, 0, sizeof(*info));
   info->id_UnitNumber = g_fatso_volume.unit;
@@ -834,8 +879,14 @@ static void handle_info(struct DosPacket *pkt) {
     info->id_NumBlocksUsed = clamp_ulong_to_dos_long(used_blocks);
   }
   info->id_BytesPerBlock = (LONG)g_fatso_volume.block_size;
-  info->id_DiskType = FATSO_DOSTYPE;
-  info->id_InUse = DOSTRUE;
+  /* Workbench 3.1 creates redundant DEVICE:MSD icons when a mounted RDB
+     handler reports MSD\0 here, and does the same for unknown private types.
+     DOS\3 is the established third-party compatibility response used by PFS3:
+     the actual public volume identity remains MSD\0. */
+  info->id_DiskType = FATSO_INFO_DOSTYPE;
+  /* Match established handlers such as PFS3: device-level DISK_INFO is a
+     drive/media query, while lock-based INFO reports the volume as in use. */
+  info->id_InUse = pkt->dp_Type == ACTION_INFO ? DOSTRUE : DOSFALSE;
   if (g_fatso_volume.volume_in_list && g_fatso_volume.volume_node != NULL) {
     info->id_VolumeNode = MKBADDR(g_fatso_volume.volume_node);
   }
@@ -1275,12 +1326,6 @@ static void handle_format(struct DosPacket *pkt) {
     ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_COMPONENT_NAME);
     return;
   }
-  if (!fatso_amiga_to_fatfs(converted_label, sizeof(converted_label), label) ||
-      strlen(converted_label) + 3 >= sizeof(fatfs_label)) {
-    ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_COMPONENT_NAME);
-    return;
-  }
-
   err = fatso_ensure_mounted();
   if (err != 0 && err != ERROR_NOT_A_DOS_DISK) {
     ReplyPkt(pkt, DOSFALSE, err);
@@ -1292,6 +1337,12 @@ static void handle_format(struct DosPacket *pkt) {
   }
 
   fmt = format_mode_from_dostype((ULONG)pkt->dp_Arg2, mounted_fs_type());
+  if (!fatso_validate_volume_label(converted_label, sizeof(converted_label),
+                                   label, (fmt & FM_EXFAT) != 0) ||
+      strlen(converted_label) + 3 >= sizeof(fatfs_label)) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_COMPONENT_NAME);
+    return;
+  }
   fatso_log("format label=%s dostype=%lx existing=%s mode=%s", label,
             pkt->dp_Arg2, fs_type_name(mounted_fs_type()),
             format_mode_name(fmt));
@@ -2030,7 +2081,10 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
     break;
 
   case ACTION_DISK_TYPE:
-    ReplyPkt(pkt, FATSO_DOSTYPE, 0);
+    /* Optional legacy packet. PFS3 and other established handlers leave it
+       unsupported; Workbench 3.1 otherwise creates a redundant DEVICE:MSD
+       presentation even when id_VolumeNode is correct. */
+    ReplyPkt(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
     break;
 
   case ACTION_DISK_CHANGE:
@@ -2122,7 +2176,9 @@ static void handle_packet(struct DosPacket *pkt, BOOL *done,
     break;
 
   case ACTION_FLUSH: {
-    LONG err = fatso_disk_sync();
+    LONG err = fatso_sync_open_files();
+    if (err == 0)
+      err = fatso_disk_sync();
     fatso_log("wb flush err=%ld dirty=%ld write_error=%ld", err,
               g_fatso_volume.dirty, g_fatso_volume.write_error);
     ReplyPkt(pkt, err == 0 ? DOSTRUE : DOSFALSE, err);

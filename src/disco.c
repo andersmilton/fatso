@@ -9,6 +9,7 @@
 #include <devices/hardblocks.h>
 #include <dos/dos.h>
 #include <dos/filehandler.h>
+#include <errno.h>
 #include <exec/memory.h>
 #include <proto/dos.h>
 #include <stddef.h>
@@ -58,6 +59,24 @@ static void usage(void) {
   printf(
       "signature to block 0 of a normal RDB disk. It refuses to overwrite\n");
   printf("existing non-matching MBR bytes. Make a backup first.\n");
+}
+
+static int parse_ulong_arg(const char *text, const char *field, ULONG *value) {
+  char *end;
+  unsigned long parsed;
+
+  if (text == NULL || text[0] == '\0' || text[0] == '-') {
+    printf("Invalid %s '%s'.\n", field, text != NULL ? text : "");
+    return 0;
+  }
+  errno = 0;
+  parsed = strtoul(text, &end, 0);
+  if (errno == ERANGE || end == text || *end != '\0' || parsed > 0xffffffffUL) {
+    printf("Invalid %s '%s'.\n", field, text);
+    return 0;
+  }
+  *value = (ULONG)parsed;
+  return 1;
 }
 
 static ULONG be32_at(const BYTE *buf, ULONG offset) {
@@ -407,14 +426,16 @@ int main(int argc, char **argv) {
   }
 
   device = argv[1];
-  unit = strtoul(argv[2], NULL, 0);
-  sectors = strtoul(argv[3], NULL, 0);
+  if (!parse_ulong_arg(argv[2], "unit", &unit) ||
+      !parse_ulong_arg(argv[3], "sector count", &sectors)) {
+    return RETURN_ERROR;
+  }
 
   if (argc > 4) {
     if (strcmp(argv[4], "write") == 0 || strcmp(argv[4], "plan") == 0) {
       write_mode = strcmp(argv[4], "write") == 0;
-    } else {
-      flags = strtoul(argv[4], NULL, 0);
+    } else if (!parse_ulong_arg(argv[4], "flags", &flags)) {
+      return RETURN_ERROR;
     }
   }
   if (argc > 5) {

@@ -6,6 +6,8 @@
  * Uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
  */
 
+#include <string.h>
+
 #include "fatso.h"
 
 /* FatFs is configured with FF_LFN_UNICODE=0 and FF_CODE_PAGE=850, so its
@@ -95,4 +97,27 @@ int fatso_amiga_to_fatfs(char *dst, ULONG dst_size, const char *src) {
   }
 
   return fatso_amiga_to_fatfs_n(dst, dst_size, (const UBYTE *)src, len);
+}
+
+int fatso_validate_volume_label(char *converted, ULONG converted_size,
+                                const char *label, BYTE exfat) {
+  const char *bad = exfat ? "/*:<>|\\\"?\x7f" : "+.,;=[]/*:<>|\\\"?\x7f";
+  const UBYTE *p;
+
+  if (!fatso_amiga_to_fatfs(converted, converted_size, label) ||
+      strlen(converted) > 11) {
+    return 0;
+  }
+  for (p = (const UBYTE *)converted; *p != '\0'; p++) {
+    if (*p < ' ' || strchr(bad, *p) != NULL) {
+      return 0;
+    }
+  }
+
+  /* FAT reserves a leading 0xE5 directory byte as the deleted-entry marker.
+     FatFs uppercases CP850 0xE4 (õ) to 0xE5 as well. */
+  if (!exfat && ((UBYTE)converted[0] == 0xe4 || (UBYTE)converted[0] == 0xe5)) {
+    return 0;
+  }
+  return 1;
 }

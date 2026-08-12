@@ -34,6 +34,7 @@
 #define FATSO_FS_VERSION 0x00010000UL
 #define FATSO_FS_PATCHFLAGS                                                    \
   0x000001b0UL /* StackSize + Priority + SegList + GlobalVec */
+#define FATSO_INFO_DOSTYPE ID_INTER_FFS_DISK /* 'DOS\3' */
 #define FATSO_FORMAT_DOSTYPE_FAT 0x46415420UL   /* 'FAT ' */
 #define FATSO_FORMAT_DOSTYPE_FAT32 0x46413332UL /* 'FA32' */
 #define FATSO_FORMAT_DOSTYPE_EXFAT 0x45584641UL /* 'EXFA' */
@@ -67,6 +68,7 @@ struct FatsoVolume {
     struct MsgPort *io_port;
     struct IOStdReq *io;
     struct DosEnvec *de;
+    struct DosEnvec startup_de;
     struct DosEnvec de_copy;
     struct DosEnvec mfm_de;
     struct MsgPort *handler_port;
@@ -140,6 +142,8 @@ void fatso_fatfs_to_amiga(char *dst, ULONG dst_size, const char *src);
 int fatso_amiga_to_fatfs_n(char *dst, ULONG dst_size, const UBYTE *src,
                            ULONG src_len);
 int fatso_amiga_to_fatfs(char *dst, ULONG dst_size, const char *src);
+int fatso_validate_volume_label(char *converted, ULONG converted_size,
+                                const char *label, BYTE exfat);
 
 /* objects.c */
 void fatso_handle_locate_object(struct DosPacket *pkt);
@@ -167,6 +171,7 @@ void fatso_handle_rename_object(struct DosPacket *pkt);
 void fatso_handle_set_date(struct DosPacket *pkt);
 void fatso_handle_set_protect(struct DosPacket *pkt);
 void fatso_handle_end(struct DosPacket *pkt);
+LONG fatso_sync_open_files(void);
 int fatso_has_user_objects(void);
 void fatso_close_all_objects(void);
 BPTR fatso_make_root_lock(void);
