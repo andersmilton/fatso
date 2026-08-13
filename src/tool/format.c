@@ -503,7 +503,7 @@ static void build_part_block(BYTE *buf, ULONG part_start, ULONG part_sectors,
   put_be32(buf, 4, 128);
   put_be32(buf, 12, 7);
   put_be32(buf, 16, RDB_NULL_BLOCK);
-  put_be32(buf, 20, 1);
+  put_be32(buf, 20, 0); /* Data partition: automount, but not bootable. */
   put_be32(buf, 32, 0);
   put_bstr(buf + 36, 32, name);
 

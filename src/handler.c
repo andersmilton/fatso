@@ -1009,7 +1009,7 @@ static void build_format_part_block(UBYTE *buf, ULONG part_start,
   put_be32(buf, 4, 128);
   put_be32(buf, 12, 7);
   put_be32(buf, 16, FATSO_RDB_NULL_BLOCK);
-  put_be32(buf, 20, 1);
+  put_be32(buf, 20, 0); /* Data partition: automount, but not bootable. */
   put_be32(buf, 32, 0);
   put_bstr(buf + 36, 32, name);
 
