@@ -622,8 +622,8 @@ The Amiga release archive is `dist/fatso-<version>.lha`. It contains `fatso.guid
 On AmigaOS, extract the archive and enter the drawer:
 
 ```text
-lha x fatso-0.1-alpha9.lha RAM:
-CD RAM:fatso-0.1-alpha9
+lha x fatso-0.1-alpha10.lha RAM:
+CD RAM:fatso-0.1-alpha10
 ```
 
 The included AmigaDOS script installs the core handler and tools:
@@ -649,6 +649,15 @@ Copy C/#? C:
 Then copy only the DOSDrivers you actually want to `DEVS:DOSDrivers/` or keep them in `Storage/DOSDrivers/` and mount manually.
 
 ## Versioning and release archive
+
+### 0.1-alpha10
+
+- Reduced per-handler heap use by keeping the long-lived volume context on the configured 16 KiB handler stack; command-line tools still allocate their context because the invoking shell stack is uncontrolled
+- Routed mounted FatFs sector I/O directly through the owning embedded `FATFS` context, avoiding task-registry lookup on normal read/write paths and reducing formatter/probe state allocation
+- Corrected formatter-created hybrid RDB data partitions to be automountable but non-bootable, matching the canonical hybrid image generator
+- Validated conservative whole-disk single-partition MBR selection for FAT32 and exFAT on AmigaOS 3.2.2.1
+- Validated complete FAT32 and exFAT hybrid formatting, MBR/RDB metadata, embedded-handler boot discovery, volume identity, and `fatso-probe dostest` after full Amiberry restarts
+- Documented that Amiberry hybrid/RDB hardfiles require geometry autodetection (`0,0,0`) rather than an explicit synthetic whole-disk geometry
 
 ### 0.1-alpha9
 
