@@ -705,6 +705,21 @@ chunked I/O, MODE_READWRITE, SetFileSize, SetFileDate, SetProtection,
 Flush, NameFromLock, NameFromFH, SameLock, ExamineFH, DupLockFromFH,
 ParentOfFH, OpenFromLock, and negative/error cases.
 
+Focused semantic modes
+
+  fatso-probe dostest sharing FAT0:FS_SHARING
+  fatso-probe dostest names FAT0:FS_NAMES
+  fatso-probe dostest root FAT0:FS_ROOT
+  fatso-probe dostest metadata FAT0:FS_METADATA
+  fatso-probe dostest semantics FAT0:FS_SEMANTICS
+
+The semantics mode combines the other four focused suites.  They cover
+multiple locks and open-object mutation, locked directories and
+children, FAT name characters, component and total-path boundaries,
+forbidden root mutations, protection masks, and FAT timestamp rounding
+and clamping.  OBSERVE lines record behavior whose policy is not yet
+asserted and do not affect the test result.
+
 Persistence mode
 
   fatso-probe dostest FAT0:FS_TEST persist-create
@@ -974,7 +989,9 @@ fatso-probe
   fatso-probe dntrace <device-name:>
   fatso-probe fsrestrace
   fatso-probe voltrace
-  fatso-probe dostest [volume:path] [persist-create|persist-check]
+  fatso-probe dostest [mode] [volume:path]
+      modes: sharing, names, root, metadata, semantics,
+             persist-create, persist-check
   fatso-probe wbtrace [volume:path]
 
 @ENDNODE

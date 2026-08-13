@@ -14,7 +14,7 @@
 #include <string.h>
 
 #define DEFAULT_TEST_DIR "FAT0:FS_TEST"
-#define BUF_SIZE 256
+#define BUF_SIZE 768
 
 static char test_dir[BUF_SIZE] = DEFAULT_TEST_DIR;
 static char persist_dir[BUF_SIZE] = DEFAULT_TEST_DIR "/PERSIST";
@@ -22,6 +22,10 @@ static char persist_dir[BUF_SIZE] = DEFAULT_TEST_DIR "/PERSIST";
 #define PERSIST_DIR persist_dir
 
 static int failures = 0;
+static ULONG direct_packet_storage[64];
+static ULONG direct_file_handle_storage[(sizeof(struct FileHandle) + 3) / 4];
+#define DIRECT_PACKET_BSTR ((UBYTE *)direct_packet_storage)
+#define DIRECT_FILE_HANDLE ((struct FileHandle *)direct_file_handle_storage)
 
 static void print_bytes(const char *s) {
   const unsigned char *p = (const unsigned char *)s;
@@ -36,6 +40,147 @@ static void report(int ok, const char *what) {
   if (!ok) {
     failures++;
   }
+}
+
+static void report_failed_with_error(LONG result, LONG err, LONG expected,
+                                     const char *what) {
+  int ok = result == 0 && err == expected;
+
+  if (!ok) {
+    printf("  Expected failure IoErr=%ld, got result=%ld IoErr=%ld\n", expected,
+           result, err);
+  }
+  report(ok, what);
+}
+
+static void observe_result(const char *what, LONG result, LONG err) {
+  printf("OBSERVE %s result=%ld IoErr=%ld\n", what, result, err);
+}
+
+static BPTR direct_locate_component(BPTR base, const char *name, LONG access,
+                                    LONG *err_out) {
+  struct FileLock *fl = base != 0 ? (struct FileLock *)BADDR(base) : NULL;
+  ULONG len = strlen(name);
+  LONG result;
+
+  if (fl == NULL || fl->fl_Task == NULL || len > 255) {
+    if (err_out != NULL)
+      *err_out = ERROR_INVALID_COMPONENT_NAME;
+    return 0;
+  }
+  DIRECT_PACKET_BSTR[0] = (UBYTE)len;
+  memcpy(&DIRECT_PACKET_BSTR[1], name, len);
+  result = DoPkt(fl->fl_Task, ACTION_LOCATE_OBJECT, (LONG)base,
+                 (LONG)MKBADDR(DIRECT_PACKET_BSTR), access, 0, 0);
+  if (err_out != NULL)
+    *err_out = result == 0 ? IoErr() : 0;
+  return (BPTR)result;
+}
+
+static LONG direct_delete_component(BPTR base, const char *name,
+                                    LONG *err_out) {
+  struct FileLock *fl = base != 0 ? (struct FileLock *)BADDR(base) : NULL;
+  ULONG len = strlen(name);
+  LONG result;
+
+  if (fl == NULL || fl->fl_Task == NULL || len > 255) {
+    if (err_out != NULL)
+      *err_out = ERROR_INVALID_COMPONENT_NAME;
+    return 0;
+  }
+  DIRECT_PACKET_BSTR[0] = (UBYTE)len;
+  memcpy(&DIRECT_PACKET_BSTR[1], name, len);
+  result = DoPkt(fl->fl_Task, ACTION_DELETE_OBJECT, (LONG)base,
+                 (LONG)MKBADDR(DIRECT_PACKET_BSTR), 0, 0, 0);
+  if (err_out != NULL)
+    *err_out = result == 0 ? IoErr() : 0;
+  return result;
+}
+
+static LONG direct_open_component(BPTR base, const char *name, LONG action,
+                                  struct FileHandle *fh, LONG *err_out) {
+  struct FileLock *fl = base != 0 ? (struct FileLock *)BADDR(base) : NULL;
+  ULONG len = strlen(name);
+  LONG result;
+
+  if (fl == NULL || fl->fl_Task == NULL || fh == NULL || len > 255) {
+    if (err_out != NULL)
+      *err_out = ERROR_INVALID_COMPONENT_NAME;
+    return 0;
+  }
+
+  memset(fh, 0, sizeof(*fh));
+  DIRECT_PACKET_BSTR[0] = (UBYTE)len;
+  memcpy(&DIRECT_PACKET_BSTR[1], name, len);
+  result = DoPkt(fl->fl_Task, action, (LONG)MKBADDR(fh), (LONG)base,
+                 (LONG)MKBADDR(DIRECT_PACKET_BSTR), 0, 0);
+  if (err_out != NULL)
+    *err_out = result == 0 ? IoErr() : 0;
+  return result;
+}
+
+static LONG direct_close_file(struct FileHandle *fh, LONG *err_out) {
+  LONG result;
+
+  if (fh == NULL || fh->fh_Type == NULL || fh->fh_Arg1 == 0) {
+    if (err_out != NULL)
+      *err_out = ERROR_BAD_STREAM_NAME;
+    return 0;
+  }
+
+  result = DoPkt(fh->fh_Type, ACTION_END, fh->fh_Arg1, 0, 0, 0, 0);
+  if (err_out != NULL)
+    *err_out = result == 0 ? IoErr() : 0;
+  fh->fh_Type = NULL;
+  fh->fh_Arg1 = 0;
+  return result;
+}
+
+static int direct_component_roundtrip(BPTR base, const char *name,
+                                      const char *payload) {
+  struct FileHandle *fh = DIRECT_FILE_HANDLE;
+  char buf[16];
+  LONG len = (LONG)strlen(payload);
+  LONG result;
+  LONG close_result;
+  LONG err;
+  int ok;
+
+  if (len > (LONG)sizeof(buf))
+    return 0;
+
+  result = direct_open_component(base, name, ACTION_FINDOUTPUT, fh, &err);
+  if (result == 0) {
+    printf("  Direct FINDOUTPUT failed IoErr=%ld\n", err);
+    return 0;
+  }
+  result =
+      DoPkt(fh->fh_Type, ACTION_WRITE, fh->fh_Arg1, (LONG)payload, len, 0, 0);
+  err = result != len ? IoErr() : 0;
+  close_result = direct_close_file(fh, NULL);
+  if (result != len || close_result == 0) {
+    printf("  Direct WRITE/END failed wrote=%ld expected=%ld IoErr=%ld\n",
+           result, len, err);
+    return 0;
+  }
+
+  result = direct_open_component(base, name, ACTION_FINDINPUT, fh, &err);
+  if (result == 0) {
+    printf("  Direct FINDINPUT failed IoErr=%ld\n", err);
+    return 0;
+  }
+  memset(buf, 0, sizeof(buf));
+  result = DoPkt(fh->fh_Type, ACTION_READ, fh->fh_Arg1, (LONG)buf, len, 0, 0);
+  ok = result == len && memcmp(buf, payload, len) == 0;
+  if (ok)
+    ok = DoPkt(fh->fh_Type, ACTION_READ, fh->fh_Arg1, (LONG)buf, 1, 0, 0) == 0;
+  close_result = direct_close_file(fh, NULL);
+  if (!ok || close_result == 0) {
+    printf("  Direct READ/END mismatch got=%ld expected=%ld\n", result, len);
+    return 0;
+  }
+
+  return 1;
 }
 
 static void join_path(char *dst, const char *dir, const char *name) {
@@ -1321,6 +1466,605 @@ static int check_persistence_set(void) {
   return failures == 0;
 }
 
+static void make_repeated_name(char *dst, ULONG len, char c) {
+  ULONG i;
+
+  for (i = 0; i < len; i++) {
+    dst[i] = c;
+  }
+  dst[len] = '\0';
+}
+
+static void test_root_semantics(void) {
+  static char root[BUF_SIZE];
+  static char source[BUF_SIZE];
+  struct DateStamp ds;
+  BPTR lock;
+  BPTR fh;
+  LONG result;
+  LONG err;
+  char *colon;
+
+  strncpy(root, TEST_DIR, sizeof(root) - 1);
+  root[sizeof(root) - 1] = '\0';
+  colon = strchr(root, ':');
+  if (colon == NULL) {
+    report(0, "derive volume root from test path");
+    return;
+  }
+  colon[1] = '\0';
+
+  printf("TEST root operation semantics root=%s\n", root);
+  lock = Lock((STRPTR)root, ACCESS_READ);
+  report(lock != 0, "lock volume root control");
+  if (lock != 0)
+    UnLock(lock);
+
+  result = DeleteFile((STRPTR)root);
+  err = IoErr();
+  observe_result("delete volume root", result, err);
+  report(result == 0, "delete volume root fails");
+
+  join_path(source, TEST_DIR, "root-rename-source.tmp");
+  cleanup_path(source);
+  report(write_file(source, "root rename\n"), "write root rename source");
+  result = Rename((STRPTR)root, (STRPTR)source);
+  err = IoErr();
+  observe_result("rename volume root as source", result, err);
+  report(result == 0, "rename volume root as source fails");
+
+  result = Rename((STRPTR)source, (STRPTR)root);
+  err = IoErr();
+  observe_result("rename ordinary file to volume root", result, err);
+  report(result == 0, "rename ordinary file to volume root fails");
+  report(read_file_equals(source, "root rename\n"),
+         "failed root rename leaves source intact");
+
+  result = SetProtection((STRPTR)root, FIBF_WRITE);
+  err = IoErr();
+  observe_result("set protection on volume root", result, err);
+  report(result == 0, "set protection on volume root fails");
+
+  make_test_datestamp(&ds, 2001, 2, 3, 4, 5, 6);
+  result = SetFileDate((STRPTR)root, &ds);
+  err = IoErr();
+  observe_result("set date on volume root", result, err);
+  report(result == 0, "set date on volume root fails");
+
+  fh = Open((STRPTR)root, MODE_OLDFILE);
+  err = IoErr();
+  if (fh != 0)
+    Close(fh);
+  observe_result("open volume root as file", (LONG)fh, err);
+  report(fh == 0, "open volume root as file fails");
+
+  lock = CreateDir((STRPTR)root);
+  err = IoErr();
+  if (lock != 0)
+    UnLock(lock);
+  observe_result("create volume root directory", (LONG)lock, err);
+  report(lock == 0, "create volume root directory fails");
+
+  cleanup_path(source);
+  lock = Lock((STRPTR)root, ACCESS_READ);
+  report(lock != 0, "volume root survives failed operations");
+  if (lock != 0)
+    UnLock(lock);
+}
+
+static void test_metadata_edges(void) {
+  static char path[BUF_SIZE];
+  struct DateStamp input;
+  struct DateStamp expected;
+  LONG unsupported =
+      FIBF_READ | FIBF_EXECUTE | FIBF_SCRIPT | FIBF_PURE | FIBF_ARCHIVE;
+  LONG result;
+
+  printf("TEST protection masks and date boundaries\n");
+  join_path(path, TEST_DIR, "metadata-edge.tmp");
+  cleanup_path(path);
+  report(write_file(path, "metadata\n"), "write metadata edge source");
+
+  result = SetProtection((STRPTR)path, FIBF_WRITE);
+  report(result != 0, "set write-only protection request");
+  if (result != 0)
+    report(examine_protection_has(path, FIBF_WRITE | FIBF_DELETE, 0),
+           "write-only request maps to FAT read-only pair");
+
+  result = SetProtection((STRPTR)path, FIBF_DELETE);
+  report(result != 0, "set delete-only protection request");
+  if (result != 0)
+    report(examine_protection_has(path, FIBF_WRITE | FIBF_DELETE, 0),
+           "delete-only request maps to FAT read-only pair");
+
+  result = SetProtection((STRPTR)path, unsupported);
+  report(result != 0, "set unsupported-only protection mask");
+  if (result != 0)
+    report(
+        examine_protection_has(path, 0, FIBF_WRITE | FIBF_DELETE | unsupported),
+        "unsupported protection bits are not persisted");
+
+  result = SetProtection((STRPTR)path, FIBF_WRITE | unsupported);
+  report(result != 0, "set write plus unsupported protection mask");
+  if (result != 0)
+    report(examine_protection_has(path, FIBF_WRITE | FIBF_DELETE, unsupported),
+           "mixed mask persists only FAT read-only pair");
+
+  result = SetProtection((STRPTR)path, ~0L);
+  report(result != 0, "set all protection bits");
+  if (result != 0)
+    report(examine_protection_has(path, FIBF_WRITE | FIBF_DELETE, unsupported),
+           "all-bit mask reports only supported protection pair");
+
+  report(SetProtection((STRPTR)path, 0) != 0, "clear metadata edge protection");
+
+  make_test_datestamp(&input, 2000, 1, 2, 3, 4, 47);
+  make_test_datestamp(&expected, 2000, 1, 2, 3, 4, 46);
+  report(SetFileDate((STRPTR)path, &input) != 0,
+         "set odd-second FAT timestamp");
+  report(examine_date_matches(path, &expected),
+         "odd second rounds down to even FAT second");
+
+  make_test_datestamp(&input, 1978, 1, 1, 12, 34, 56);
+  make_test_datestamp(&expected, 1980, 1, 1, 12, 34, 56);
+  report(SetFileDate((STRPTR)path, &input) != 0, "set pre-FAT timestamp");
+  report(examine_date_matches(path, &expected),
+         "pre-FAT date clamps to 1980-01-01");
+
+  make_test_datestamp(&input, 2107, 12, 31, 23, 59, 58);
+  report(SetFileDate((STRPTR)path, &input) != 0, "set maximum FAT timestamp");
+  report(examine_date_matches(path, &input),
+         "maximum FAT timestamp roundtrips");
+
+  make_test_datestamp(&input, 2108, 1, 1, 1, 2, 4);
+  make_test_datestamp(&expected, 2107, 12, 31, 1, 2, 4);
+  report(SetFileDate((STRPTR)path, &input) != 0, "set post-FAT timestamp");
+  report(examine_date_matches(path, &expected),
+         "post-FAT date clamps to 2107-12-31");
+
+  input.ds_Days = -1;
+  input.ds_Minute = -1;
+  input.ds_Tick = -1;
+  make_test_datestamp(&expected, 1980, 1, 1, 0, 0, 0);
+  report(SetFileDate((STRPTR)path, &input) != 0,
+         "set negative DateStamp fields");
+  report(examine_date_matches(path, &expected),
+         "negative DateStamp fields clamp to FAT minimum");
+
+  make_test_datestamp(&input, 2002, 3, 4, 0, 0, 0);
+  input.ds_Minute = 2000;
+  input.ds_Tick = 100 * TICKS_PER_SECOND;
+  make_test_datestamp(&expected, 2002, 3, 4, 23, 59, 58);
+  report(SetFileDate((STRPTR)path, &input) != 0, "set oversized time fields");
+  report(examine_date_matches(path, &expected),
+         "oversized time fields clamp to 23:59:58");
+
+  report(DeleteFile((STRPTR)path) != 0, "delete metadata edge source");
+}
+
+static void test_name_boundaries(void) {
+  static const unsigned char invalid_chars[] = {'*', '?', '"', '<',
+                                                '>', '|', 0x7f};
+  static const char *legal_names[] = {"plus+comma,.tmp", "semi;equals=.tmp",
+                                      "brackets[ok].tmp"};
+  static char name[300];
+  static char path[BUF_SIZE];
+  static char source[BUF_SIZE];
+  static char component254[255];
+  static char component255[256];
+  static char component256[257];
+  static char dir1_name[201];
+  static char dir2_name[201];
+  static char leaf511[128];
+  static char leaf512[128];
+  static char dir1[BUF_SIZE];
+  static char dir2[BUF_SIZE];
+  static char success_path[BUF_SIZE];
+  static char failure_path[BUF_SIZE];
+  const char *tail;
+  ULONG internal_base_len;
+  ULONG leaf_len;
+  ULONG i;
+  BPTR lock;
+  BPTR current_lock;
+  BPTR nested_lock;
+  BPTR old_dir;
+  BPTR parent_dir;
+  BPTR fh;
+  LONG result;
+  LONG err;
+
+  printf("TEST invalid names and path boundaries\n");
+
+  for (i = 0; i < sizeof(invalid_chars); i++) {
+    strcpy(name, "bad-X-name.tmp");
+    name[4] = (char)invalid_chars[i];
+    join_path(path, TEST_DIR, name);
+    cleanup_path(path);
+    fh = Open((STRPTR)path, MODE_NEWFILE);
+    err = IoErr();
+    if (fh != 0) {
+      Close(fh);
+      cleanup_path(path);
+    }
+    report_failed_with_error((LONG)fh, err, ERROR_INVALID_COMPONENT_NAME,
+                             "invalid character file create fails");
+
+    lock = CreateDir((STRPTR)path);
+    err = IoErr();
+    if (lock != 0) {
+      UnLock(lock);
+      cleanup_path(path);
+    }
+    report_failed_with_error((LONG)lock, err, ERROR_INVALID_COMPONENT_NAME,
+                             "invalid character directory create fails");
+
+    join_path(source, TEST_DIR, "invalid-rename-source.tmp");
+    cleanup_path(source);
+    report(write_file(source, "source\n"),
+           "write invalid-character rename source");
+    result = Rename((STRPTR)source, (STRPTR)path);
+    err = IoErr();
+    report_failed_with_error(result, err, ERROR_INVALID_COMPONENT_NAME,
+                             "invalid character rename destination fails");
+    report(read_file_equals(source, "source\n"),
+           "invalid rename leaves source intact");
+    cleanup_path(source);
+  }
+
+  for (i = 0; i < sizeof(legal_names) / sizeof(legal_names[0]); i++) {
+    join_path(path, TEST_DIR, legal_names[i]);
+    cleanup_path(path);
+    report(write_file(path, "legal\n"), "legal LFN punctuation create");
+    report(read_file_equals(path, "legal\n"), "legal LFN punctuation read");
+    report(DeleteFile((STRPTR)path) != 0, "legal LFN punctuation delete");
+  }
+
+  current_lock = Lock(TEST_DIR, ACCESS_READ);
+  report(current_lock != 0, "lock test directory for component boundaries");
+  if (current_lock != 0) {
+    old_dir = CurrentDir(current_lock);
+
+    make_repeated_name(component254, 254, 'a');
+    cleanup_path(component254);
+    report(write_file(component254, "254\n"), "254-byte component create");
+    report(read_file_equals(component254, "254\n"), "254-byte component read");
+    report(DeleteFile((STRPTR)component254) != 0, "254-byte component delete");
+
+    make_repeated_name(component255, 255, 'b');
+    direct_delete_component(current_lock, component255, NULL);
+    report(direct_component_roundtrip(current_lock, component255, "255\n"),
+           "255-byte component create/read via handler boundary");
+    result = DeleteFile((STRPTR)component255);
+    err = IoErr();
+    observe_result("DOS DeleteFile 255-byte component", result, err);
+    if (result == 0)
+      result = direct_delete_component(current_lock, component255, &err);
+    report(result != 0, "255-byte component delete via handler boundary");
+
+    make_repeated_name(component256, 256, 'c');
+    fh = Open((STRPTR)component256, MODE_NEWFILE);
+    err = IoErr();
+    if (fh != 0) {
+      Close(fh);
+      cleanup_path(component256);
+    }
+    report(fh == 0, "256-byte component create fails at DOS/BSTR limit");
+    if (fh != 0) {
+      printf("  256-byte component unexpectedly created IoErr=%ld\n", err);
+    }
+
+    make_repeated_name(component255, 255, 'c');
+    lock = Lock((STRPTR)component255, ACCESS_READ);
+    if (lock != 0)
+      UnLock(lock);
+    report(lock == 0, "256-byte failure creates no 255-byte truncated alias");
+    cleanup_path(component255);
+
+    CurrentDir(old_dir);
+    UnLock(current_lock);
+  }
+
+  tail = strchr(TEST_DIR, ':');
+  tail = tail != NULL ? tail + 1 : TEST_DIR;
+  while (*tail == '/')
+    tail++;
+  internal_base_len = 3 + strlen(tail);
+  make_repeated_name(dir1_name, 200, 'd');
+  make_repeated_name(dir2_name, 200, 'e');
+  join_path(dir1, TEST_DIR, dir1_name);
+  join_path(dir2, dir1, dir2_name);
+  cleanup_path(dir2);
+  cleanup_path(dir1);
+  lock = CreateDir((STRPTR)dir1);
+  if (lock != 0)
+    UnLock(lock);
+  report(lock != 0, "create first long-path directory");
+  current_lock = Lock((STRPTR)dir1, ACCESS_READ);
+  report(current_lock != 0, "lock first long-path directory");
+  if (current_lock != 0) {
+    old_dir = CurrentDir(current_lock);
+    lock = CreateDir((STRPTR)dir2_name);
+    if (lock != 0)
+      UnLock(lock);
+    report(lock != 0, "create second long-path directory relative to first");
+    CurrentDir(old_dir);
+    UnLock(current_lock);
+  }
+
+  leaf_len = 511 - (internal_base_len + 1 + 200 + 1 + 200 + 1);
+  if (leaf_len == 0 || leaf_len >= sizeof(leaf511) - 1) {
+    printf("  Unexpected long-path leaf length %lu\n", leaf_len);
+    report(0, "calculate internal 511-character path");
+  } else {
+    make_repeated_name(leaf511, leaf_len, 'f');
+    make_repeated_name(leaf512, leaf_len + 1, 'g');
+    join_path(success_path, dir2, leaf511);
+    join_path(failure_path, dir2, leaf512);
+    cleanup_path(success_path);
+    cleanup_path(failure_path);
+    current_lock = Lock((STRPTR)dir1, ACCESS_READ);
+    report(current_lock != 0, "relock first long-path directory");
+    if (current_lock != 0) {
+      old_dir = CurrentDir(current_lock);
+      nested_lock = Lock((STRPTR)dir2_name, ACCESS_READ);
+      err = IoErr();
+      observe_result("DOS Lock long parent component", (LONG)nested_lock, err);
+      if (nested_lock == 0)
+        nested_lock =
+            direct_locate_component(current_lock, dir2_name, ACCESS_READ, &err);
+      report(nested_lock != 0, "lock long parent via handler boundary");
+      if (nested_lock != 0) {
+        parent_dir = CurrentDir(nested_lock);
+        report(write_file(leaf511, "511\n"),
+               "internal 511-character path create");
+        report(read_file_equals(leaf511, "511\n"),
+               "internal 511-character path read");
+        fh = Open((STRPTR)leaf512, MODE_NEWFILE);
+        err = IoErr();
+        if (fh != 0) {
+          Close(fh);
+          cleanup_path(leaf512);
+        }
+        report_failed_with_error((LONG)fh, err, ERROR_BAD_STREAM_NAME,
+                                 "internal 512-character path create fails");
+        result = DeleteFile((STRPTR)leaf511);
+        err = IoErr();
+        if (result == 0)
+          result = direct_delete_component(nested_lock, leaf511, &err);
+        report(result != 0, "delete internal 511-character path");
+        CurrentDir(parent_dir);
+        UnLock(nested_lock);
+      }
+      CurrentDir(old_dir);
+      result = direct_delete_component(current_lock, dir2_name, &err);
+      report(result != 0, "delete second long-path directory");
+      UnLock(current_lock);
+    }
+  }
+  cleanup_path(dir2);
+  cleanup_path(dir1);
+}
+
+static void test_sharing_semantics(void) {
+  static char path[BUF_SIZE];
+  static char renamed[BUF_SIZE];
+  static char dir_path[BUF_SIZE];
+  static char dir_renamed[BUF_SIZE];
+  static char child_path[BUF_SIZE];
+  static char prefix_path[BUF_SIZE];
+  static char prefix_long_path[BUF_SIZE];
+  BPTR lock1;
+  BPTR lock2;
+  BPTR child_lock;
+  BPTR fh;
+  BPTR second;
+  LONG result;
+  LONG err;
+
+  printf("TEST sharing and active-object mutation semantics\n");
+
+  join_path(path, TEST_DIR, "locked-file.tmp");
+  join_path(renamed, TEST_DIR, "locked-file-renamed.tmp");
+  cleanup_path(path);
+  cleanup_path(renamed);
+  report(write_file(path, "locked\n"), "write multiple-lock source");
+  lock1 = Lock((STRPTR)path, ACCESS_READ);
+  lock2 = Lock((STRPTR)path, ACCESS_READ);
+  report(lock1 != 0 && lock2 != 0, "acquire two shared file locks");
+  if (lock1 != 0 && lock2 != 0) {
+    result = DeleteFile((STRPTR)path);
+    err = IoErr();
+    report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
+                             "delete fails with two file locks");
+    result = Rename((STRPTR)path, (STRPTR)renamed);
+    err = IoErr();
+    report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
+                             "rename fails with two file locks");
+    UnLock(lock1);
+    lock1 = 0;
+    result = DeleteFile((STRPTR)path);
+    err = IoErr();
+    report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
+                             "delete still fails with one file lock");
+    UnLock(lock2);
+    lock2 = 0;
+    report(Rename((STRPTR)path, (STRPTR)renamed) != 0,
+           "rename succeeds after releasing file locks");
+    report(DeleteFile((STRPTR)renamed) != 0,
+           "delete renamed multiple-lock source");
+  } else {
+    if (lock1 != 0)
+      UnLock(lock1);
+    if (lock2 != 0)
+      UnLock(lock2);
+    cleanup_path(path);
+  }
+
+  join_path(path, TEST_DIR, "open-read.tmp");
+  join_path(renamed, TEST_DIR, "open-read-renamed.tmp");
+  cleanup_path(path);
+  cleanup_path(renamed);
+  report(write_file(path, "read-open\n"), "write read-open source");
+  fh = Open((STRPTR)path, MODE_OLDFILE);
+  report(fh != 0, "open source for read");
+  if (fh != 0) {
+    result = DeleteFile((STRPTR)path);
+    err = IoErr();
+    report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
+                             "delete read-open file fails");
+    result = Rename((STRPTR)path, (STRPTR)renamed);
+    err = IoErr();
+    report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
+                             "rename read-open file fails");
+    Close(fh);
+    report(read_file_equals(path, "read-open\n"),
+           "read-open source remains intact");
+    report(Rename((STRPTR)path, (STRPTR)renamed) != 0,
+           "rename succeeds after closing read handle");
+    report(DeleteFile((STRPTR)renamed) != 0, "delete renamed read-open source");
+  }
+
+  join_path(path, TEST_DIR, "open-update.tmp");
+  join_path(renamed, TEST_DIR, "open-update-renamed.tmp");
+  cleanup_path(path);
+  cleanup_path(renamed);
+  report(write_file(path, "update-open\n"), "write update-open source");
+  fh = Open((STRPTR)path, MODE_READWRITE);
+  report(fh != 0, "open source for update");
+  if (fh != 0) {
+    result = DeleteFile((STRPTR)path);
+    err = IoErr();
+    report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
+                             "delete update-open file fails");
+    result = Rename((STRPTR)path, (STRPTR)renamed);
+    err = IoErr();
+    report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
+                             "rename update-open file fails");
+    report(Seek(fh, 0, OFFSET_END) >= 0 && Write(fh, "+", 1) == 1,
+           "update handle remains writable after failed mutations");
+    Close(fh);
+    report(read_file_equals(path, "update-open\n+"),
+           "update-open content remains at original path");
+    report(Rename((STRPTR)path, (STRPTR)renamed) != 0,
+           "rename succeeds after closing update handle");
+    report(DeleteFile((STRPTR)renamed) != 0,
+           "delete renamed update-open source");
+  }
+
+  join_path(dir_path, TEST_DIR, "locked-dir");
+  join_path(dir_renamed, TEST_DIR, "locked-dir-renamed");
+  cleanup_path(dir_path);
+  cleanup_path(dir_renamed);
+  lock1 = CreateDir((STRPTR)dir_path);
+  if (lock1 != 0)
+    UnLock(lock1);
+  report(lock1 != 0, "create lock-mutation directory");
+  lock1 = Lock((STRPTR)dir_path, ACCESS_READ);
+  lock2 = Lock((STRPTR)dir_path, ACCESS_READ);
+  report(lock1 != 0 && lock2 != 0, "acquire two shared directory locks");
+  if (lock1 != 0 && lock2 != 0) {
+    result = DeleteFile((STRPTR)dir_path);
+    err = IoErr();
+    report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
+                             "delete locked directory fails");
+    result = Rename((STRPTR)dir_path, (STRPTR)dir_renamed);
+    err = IoErr();
+    report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
+                             "rename locked directory fails");
+    UnLock(lock1);
+    UnLock(lock2);
+    report(Rename((STRPTR)dir_path, (STRPTR)dir_renamed) != 0,
+           "rename directory after releasing locks");
+    report(DeleteFile((STRPTR)dir_renamed) != 0,
+           "delete directory after releasing locks");
+  } else {
+    if (lock1 != 0)
+      UnLock(lock1);
+    if (lock2 != 0)
+      UnLock(lock2);
+    cleanup_path(dir_path);
+  }
+
+  join_path(dir_path, TEST_DIR, "locked-child-dir");
+  join_path(dir_renamed, TEST_DIR, "locked-child-dir-renamed");
+  join_path(child_path, dir_path, "child.tmp");
+  cleanup_path(child_path);
+  cleanup_path(dir_path);
+  cleanup_path(dir_renamed);
+  lock1 = CreateDir((STRPTR)dir_path);
+  if (lock1 != 0)
+    UnLock(lock1);
+  report(lock1 != 0 && write_file(child_path, "child\n"),
+         "create directory with child for descendant-lock test");
+  child_lock = Lock((STRPTR)child_path, ACCESS_READ);
+  report(child_lock != 0, "lock directory child");
+  if (child_lock != 0) {
+    result = Rename((STRPTR)dir_path, (STRPTR)dir_renamed);
+    err = IoErr();
+    report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
+                             "rename parent with locked child fails");
+    UnLock(child_lock);
+    report(Rename((STRPTR)dir_path, (STRPTR)dir_renamed) != 0,
+           "rename parent after releasing child lock");
+    join_path(child_path, dir_renamed, "child.tmp");
+    cleanup_path(child_path);
+    report(DeleteFile((STRPTR)dir_renamed) != 0,
+           "delete renamed descendant-lock directory");
+  }
+
+  join_path(prefix_path, TEST_DIR, "prefix");
+  join_path(prefix_long_path, TEST_DIR, "prefix-long");
+  cleanup_path(prefix_path);
+  cleanup_path(prefix_long_path);
+  report(write_file(prefix_path, "short\n") &&
+             write_file(prefix_long_path, "long\n"),
+         "create component-boundary conflict controls");
+  fh = Open((STRPTR)prefix_long_path, MODE_OLDFILE);
+  report(fh != 0, "open longer prefix control");
+  if (fh != 0) {
+    report(DeleteFile((STRPTR)prefix_path) != 0,
+           "open textual prefix does not block separate component");
+    Close(fh);
+  }
+  cleanup_path(prefix_path);
+  cleanup_path(prefix_long_path);
+
+  join_path(path, TEST_DIR, "observe-sharing.tmp");
+  cleanup_path(path);
+  if (write_file(path, "observe\n")) {
+    fh = Open((STRPTR)path, MODE_OLDFILE);
+    if (fh != 0) {
+      second = Open((STRPTR)path, MODE_OLDFILE);
+      err = IoErr();
+      observe_result("read handle followed by read handle", second, err);
+      if (second != 0)
+        Close(second);
+      second = Open((STRPTR)path, MODE_READWRITE);
+      err = IoErr();
+      observe_result("read handle followed by update handle", second, err);
+      if (second != 0)
+        Close(second);
+      Close(fh);
+    }
+    fh = Open((STRPTR)path, MODE_READWRITE);
+    if (fh != 0) {
+      second = Open((STRPTR)path, MODE_OLDFILE);
+      err = IoErr();
+      observe_result("update handle followed by read handle", second, err);
+      if (second != 0)
+        Close(second);
+      second = Open((STRPTR)path, MODE_READWRITE);
+      err = IoErr();
+      observe_result("update handle followed by update handle", second, err);
+      if (second != 0)
+        Close(second);
+      Close(fh);
+    }
+  }
+  cleanup_path(path);
+}
+
 static void run_default_tests(void) {
   static const char cafe[] = "caf\xe9.txt";
   static const char aao[] = "\xe5\xe4\xf6.txt";
@@ -1351,14 +2095,31 @@ static void run_default_tests(void) {
   test_flush();
 }
 
+static int is_dostest_mode(const char *arg) {
+  return strcmp(arg, "persist-create") == 0 ||
+         strcmp(arg, "persist-check") == 0 || strcmp(arg, "sharing") == 0 ||
+         strcmp(arg, "names") == 0 || strcmp(arg, "root") == 0 ||
+         strcmp(arg, "metadata") == 0 || strcmp(arg, "semantics") == 0;
+}
+
+static void run_semantics_mode(const char *mode) {
+  if (strcmp(mode, "sharing") == 0 || strcmp(mode, "semantics") == 0)
+    test_sharing_semantics();
+  if (strcmp(mode, "names") == 0 || strcmp(mode, "semantics") == 0)
+    test_name_boundaries();
+  if (strcmp(mode, "root") == 0 || strcmp(mode, "semantics") == 0)
+    test_root_semantics();
+  if (strcmp(mode, "metadata") == 0 || strcmp(mode, "semantics") == 0)
+    test_metadata_edges();
+}
+
 int main(int argc, char **argv) {
   const char *mode = NULL;
   const char *target = NULL;
   int i;
 
   for (i = 1; i < argc; i++) {
-    if (strcmp(argv[i], "persist-create") == 0 ||
-        strcmp(argv[i], "persist-check") == 0) {
+    if (is_dostest_mode(argv[i])) {
       mode = argv[i];
     } else {
       target = argv[i];
@@ -1392,7 +2153,11 @@ int main(int argc, char **argv) {
     return RETURN_FAIL;
   }
 
-  run_default_tests();
+  if (mode == NULL) {
+    run_default_tests();
+  } else {
+    run_semantics_mode(mode);
+  }
 
   if (failures == 0) {
     DeleteFile(TEST_DIR);

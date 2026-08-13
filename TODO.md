@@ -138,18 +138,18 @@
 ### Lock/mutation semantics hardening
 
 - [x] Add basic conservative mutation conflict checks.
-- [ ] Review rename/delete behavior with multiple open locks in more detail.
-- [ ] Add tests for deleting/renaming open directories.
-- [ ] Add tests for deleting/renaming files open for read vs update.
-- [ ] Decide whether more AmigaDOS-specific sharing semantics are needed beyond the current conservative policy.
+- [x] Review rename/delete behavior with multiple open locks in more detail.
+- [x] Add tests for deleting/renaming open directories.
+- [x] Add tests for deleting/renaming files open for read vs update.
+- [ ] Decide whether more AmigaDOS-specific sharing semantics are needed beyond the current conservative policy; the read/update open matrix is now recorded as non-asserting `OBSERVE` output.
 
 ### Error semantics and edge cases
 
-- [ ] Add tests for invalid FAT/AmigaDOS name characters.
-- [ ] Add tests for path component length boundaries.
-- [ ] Add tests for root directory operations that should fail.
-- [ ] Add tests for `SetProtection()` edge masks and unsupported bits.
-- [ ] Add tests for date range clamping/rounding.
+- [x] Add tests for invalid FAT/AmigaDOS name characters.
+- [x] Add tests for path component length boundaries.
+- [x] Add tests for root directory operations that should fail.
+- [x] Add tests for `SetProtection()` edge masks and unsupported bits.
+- [x] Add tests for date range clamping/rounding.
 
 ## exFAT / large media roadmap
 

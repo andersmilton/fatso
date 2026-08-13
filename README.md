@@ -766,7 +766,20 @@ fatso-probe wbtrace     ; Workbench-style lock/rename trace
 fatso-probe voltrace    ; inspect DOS volume list
 ```
 
-`fatso-probe dostest` is an AmigaDOS regression test subcommand built into `build/fatso-probe`.
+`fatso-probe dostest` is an AmigaDOS regression test subcommand built into `build/fatso-probe`. It accepts the following modes (the mode and target may be given in either order):
+
+```text
+fatso-probe dostest [volume:path]
+fatso-probe dostest sharing [volume:path]
+fatso-probe dostest names [volume:path]
+fatso-probe dostest root [volume:path]
+fatso-probe dostest metadata [volume:path]
+fatso-probe dostest semantics [volume:path]
+fatso-probe dostest persist-create [volume:path]
+fatso-probe dostest persist-check [volume:path]
+```
+
+`semantics` combines the `sharing`, `names`, `root`, and `metadata` suites. Lines beginning with `OBSERVE` record platform behavior whose policy is not yet asserted; they do not affect the pass/fail result.
 
 Typical emulator workflow:
 
@@ -808,6 +821,8 @@ The default test suite covers:
   - non-empty directory deletion rejection
   - rename-over-existing rejection
   - too-long path rejection
+
+The focused semantic suites add coverage for multiple locks and open-object mutation, locked directories and descendants, invalid and legal FAT long-name characters, 254/255/256-byte component boundaries, the internal 511/512-character path boundary, forbidden root mutations, protection-mask mapping, and FAT timestamp rounding and clamping.
 
 Persistence test mode:
 
