@@ -40,7 +40,8 @@ These results are emulator/hardfile validation, not a claim of equivalent real-h
 
 - GCC/libnix handler startup that preserves the initial DOS `ACTION_STARTUP` packet while explicitly initializing `UtilityBase`; GCC LTO is enabled by default
 - Explicit per-handler volume context for open files, locks, notifications, disk I/O, and FatFs mount state, with task-keyed lookup restricted to FatFs's fixed callback boundary
-- Shared-segment task registry that does not use `tc_UserData` and always installs fresh state, preventing a recycled Exec task address from inheriting a stale handler instance
+- The long-lived handler context occupies its explicitly configured 16 KiB process stack; command-line tools allocate theirs because the invoking shell's stack size is not controlled by Fatso
+- Shared-segment task registry containing only a small task-to-context binding; it does not use `tc_UserData` and always installs a fresh head entry, preventing a recycled Exec task address from inheriting a stale handler instance
 - Canonical AmigaDOS packet decoding for BPTR locks, BSTR names, and documented direct pointers instead of guessing argument representations with `TypeOfMem()`
 - Per-volume lock/file ownership checks, including `ERROR_RENAME_ACROSS_DEVICES` for cross-handler renames
 - Serialized synchronous device I/O across handler tasks for conservative safety on shared hardfile backends

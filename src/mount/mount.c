@@ -1269,11 +1269,16 @@ int main(int argc, char **argv) {
   struct FatsoVolume *vol;
   int result;
 
-  vol = fatso_install_task_volume();
+  vol = AllocMem(sizeof(*vol), MEMF_PUBLIC | MEMF_CLEAR);
   if (vol == NULL) {
     return RETURN_FAIL;
   }
+  if (!fatso_bind_task_volume(vol)) {
+    FreeMem(vol, sizeof(*vol));
+    return RETURN_FAIL;
+  }
   result = run_main(vol, argc, argv);
-  fatso_remove_task_volume();
+  fatso_unbind_task_volume();
+  FreeMem(vol, sizeof(*vol));
   return result;
 }

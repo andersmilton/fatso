@@ -2144,10 +2144,12 @@ static void handle_packet(struct FatsoVolume *vol, struct DosPacket *pkt,
   }
 }
 
-int main(void) {
+/* Keep the context-taking handler loop as a separate LTO unit. Inlining it into
+   main() specializes most packet handling around the stack object's address and
+   grows the 68000 handler by roughly the full size of FatsoVolume. */
+static int __attribute__((noinline)) run_handler(struct FatsoVolume *vol) {
   struct Process *proc;
   struct MsgPort *port;
-  struct FatsoVolume *vol;
   BOOL done = FALSE;
 
   FATSO_DEBUG_BREAK(1);
@@ -2157,8 +2159,7 @@ int main(void) {
   }
 
   FATSO_DEBUG_BREAK(2);
-  vol = fatso_install_task_volume();
-  if (vol == NULL) {
+  if (!fatso_bind_task_volume(vol)) {
     CloseLibrary((struct Library *)DOSBase);
     return RETURN_FAIL;
   }
@@ -2186,7 +2187,14 @@ int main(void) {
     }
   }
 
-  fatso_remove_task_volume();
+  fatso_unbind_task_volume();
   CloseLibrary((struct Library *)DOSBase);
   return RETURN_OK;
+}
+
+int main(void) {
+  struct FatsoVolume volume;
+
+  memset(&volume, 0, sizeof(volume));
+  return run_handler(&volume);
 }

@@ -106,9 +106,8 @@ struct FatsoVolume {
     BYTE device_node_detached;
 };
 
-struct FatsoVolume *fatso_current_volume(void);
-struct FatsoVolume *fatso_install_task_volume(void);
-void fatso_remove_task_volume(void);
+int fatso_bind_task_volume(struct FatsoVolume *vol);
+void fatso_unbind_task_volume(void);
 
 /* amiga_diskio.c */
 LONG fatso_disk_open(struct FatsoVolume *vol);

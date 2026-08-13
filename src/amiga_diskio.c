@@ -17,13 +17,13 @@
 #include "fatso.h"
 #include "trace.h"
 
-struct FatsoTaskVolume {
-  struct FatsoTaskVolume *next;
+struct FatsoTaskBinding {
+  struct FatsoTaskBinding *next;
   struct Task *task;
-  struct FatsoVolume volume;
+  struct FatsoVolume *volume;
 };
 
-static struct FatsoTaskVolume *fatso_task_volumes;
+static struct FatsoTaskBinding *fatso_task_bindings;
 
 /* RDB partitions can have separate handler tasks while sharing the same
    physical device/unit. Serialize synchronous requests because not every
@@ -44,79 +44,80 @@ static void fatso_do_io(struct IORequest *request) {
   ReleaseSemaphore(&fatso_io_semaphore);
 }
 
-static struct FatsoTaskVolume *find_task_volume(struct Task *task) {
-  struct FatsoTaskVolume *task_volume;
+static struct FatsoTaskBinding *find_task_binding(struct Task *task) {
+  struct FatsoTaskBinding *binding;
 
-  for (task_volume = fatso_task_volumes; task_volume != NULL;
-       task_volume = task_volume->next) {
-    if (task_volume->task == task) {
-      return task_volume;
+  for (binding = fatso_task_bindings; binding != NULL;
+       binding = binding->next) {
+    if (binding->task == task) {
+      return binding;
     }
   }
   return NULL;
 }
 
-struct FatsoVolume *fatso_current_volume(void) {
+static struct FatsoVolume *find_current_task_volume(void) {
   struct Task *task = FindTask(NULL);
-  struct FatsoTaskVolume *task_volume;
+  struct FatsoTaskBinding *binding;
 
   Forbid();
-  task_volume = find_task_volume(task);
+  binding = find_task_binding(task);
   Permit();
-  return task_volume != NULL ? &task_volume->volume : NULL;
+  return binding != NULL ? binding->volume : NULL;
 }
 
 struct FatsoFatFsState *fatso_current_fatfs_state(void) {
-  struct FatsoVolume *vol = fatso_current_volume();
+  struct FatsoVolume *vol = find_current_task_volume();
 
   return vol != NULL ? &vol->fatfs_state : NULL;
 }
 
-struct FatsoVolume *fatso_install_task_volume(void) {
+int fatso_bind_task_volume(struct FatsoVolume *vol) {
   struct Task *task = FindTask(NULL);
-  struct FatsoTaskVolume *task_volume;
+  struct FatsoTaskBinding *binding;
 
-  if (task == NULL) {
-    return NULL;
+  if (task == NULL || vol == NULL) {
+    return 0;
   }
 
   /* Always create a fresh head binding. If a task died before normal cleanup
      and Exec later reuses its Task address, an older leaked entry must never
      become the state of the new handler/tool instance. */
-  task_volume = AllocMem(sizeof(*task_volume), MEMF_PUBLIC | MEMF_CLEAR);
-  if (task_volume == NULL) {
-    return NULL;
+  binding = AllocMem(sizeof(*binding), MEMF_PUBLIC | MEMF_CLEAR);
+  if (binding == NULL) {
+    return 0;
   }
 
-  task_volume->task = task;
+  binding->task = task;
+  binding->volume = vol;
   Forbid();
-  task_volume->next = fatso_task_volumes;
-  fatso_task_volumes = task_volume;
+  binding->next = fatso_task_bindings;
+  fatso_task_bindings = binding;
   Permit();
-  return &task_volume->volume;
+  return 1;
 }
 
-void fatso_remove_task_volume(void) {
+void fatso_unbind_task_volume(void) {
   struct Task *task = FindTask(NULL);
-  struct FatsoTaskVolume **link;
-  struct FatsoTaskVolume *task_volume = NULL;
+  struct FatsoTaskBinding **link;
+  struct FatsoTaskBinding *binding = NULL;
 
   if (task == NULL) {
     return;
   }
 
   Forbid();
-  for (link = &fatso_task_volumes; *link != NULL; link = &(*link)->next) {
+  for (link = &fatso_task_bindings; *link != NULL; link = &(*link)->next) {
     if ((*link)->task == task) {
-      task_volume = *link;
-      *link = task_volume->next;
+      binding = *link;
+      *link = binding->next;
       break;
     }
   }
   Permit();
 
-  if (task_volume != NULL) {
-    FreeMem(task_volume, sizeof(*task_volume));
+  if (binding != NULL) {
+    FreeMem(binding, sizeof(*binding));
   }
 }
 
@@ -524,7 +525,7 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
 }
 
 DSTATUS disk_initialize(FF_BYTE pdrv) {
-  struct FatsoVolume *vol = fatso_current_volume();
+  struct FatsoVolume *vol = find_current_task_volume();
 
   if (pdrv != 0 || vol == NULL) {
     return STA_NOINIT;
@@ -534,7 +535,7 @@ DSTATUS disk_initialize(FF_BYTE pdrv) {
 }
 
 DSTATUS disk_status(FF_BYTE pdrv) {
-  struct FatsoVolume *vol = fatso_current_volume();
+  struct FatsoVolume *vol = find_current_task_volume();
 
   if (pdrv != 0 || vol == NULL) {
     return STA_NOINIT;
@@ -544,7 +545,7 @@ DSTATUS disk_status(FF_BYTE pdrv) {
 }
 
 DRESULT disk_read(FF_BYTE pdrv, FF_BYTE *buff, LBA_t sector, UINT count) {
-  struct FatsoVolume *vol = fatso_current_volume();
+  struct FatsoVolume *vol = find_current_task_volume();
 
   if (pdrv != 0) {
     return RES_PARERR;
@@ -559,7 +560,7 @@ DRESULT disk_read(FF_BYTE pdrv, FF_BYTE *buff, LBA_t sector, UINT count) {
 #if FF_FS_READONLY == 0
 DRESULT disk_write(FF_BYTE pdrv, const FF_BYTE *buff, LBA_t sector,
                    UINT count) {
-  struct FatsoVolume *vol = fatso_current_volume();
+  struct FatsoVolume *vol = find_current_task_volume();
 
   if (pdrv != 0) {
     return RES_PARERR;
@@ -583,7 +584,7 @@ DRESULT disk_write(FF_BYTE pdrv, const FF_BYTE *buff, LBA_t sector,
 #endif
 
 DRESULT disk_ioctl(FF_BYTE pdrv, FF_BYTE cmd, void *buff) {
-  struct FatsoVolume *vol = fatso_current_volume();
+  struct FatsoVolume *vol = find_current_task_volume();
 
   if (pdrv != 0) {
     return RES_PARERR;
