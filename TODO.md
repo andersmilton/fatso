@@ -96,7 +96,7 @@
 - [x] Validate whole-disk DOSDriver auto-mount of single-partition MBR exFAT media on AmigaOS 3.2.2.1 (`LowCyl=0`, partition at LBA 2048, identity and `dostest` passed).
 - [x] Add practical multi-partition MBR mounting strategy via `fatso-mount scan` and `fatso-probe mbrscan ... dosdrivers`.
 - [x] Add standalone formatter support for creating single-partition hybrid MBR/RDB FAT32/exFAT disposable images.
-- [ ] Complete final FAT32 hybrid validation: formatter, `mbrscan`, `rdbscan`, live partition mount, whole-disk DOSDriver selection, volume-name `List`, identity, and `dostest` passed; native RDB boot-time discovery still needs a full emulator-process restart after formatting.
+- [x] Complete final FAT32 hybrid validation on AmigaOS 3.2.2.1: formatter, `mbrscan`, `rdbscan`, live partition mount, whole-disk DOSDriver selection, native RDB boot-time discovery from the embedded `FSHD`/`LSEG`, volume-name `List`, identity, and `dostest` passed.
 - [x] Complete final exFAT hybrid validation on AmigaOS 3.2.2.1: formatter, `mbrscan`, `rdbscan`, live partition mount, whole-disk DOSDriver selection, native RDB boot-time discovery from the embedded `FSHD`/`LSEG`, volume-name `List`, identity, and `dostest` passed.
 - [x] Add read-only RDB-family block scanner and mixed-image hybrid planning report.
 - [x] Validate `fatso-probe rdbscan` on MBR-only mixed, hybrid, and plain RDB control images in the emulator workflow.
