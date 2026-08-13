@@ -153,6 +153,7 @@
 
 ## exFAT / large media roadmap
 
+- [x] Pin security-patched FatFs as a pristine submodule and apply Fatso's task-state/exFAT-format adaptations only to a generated build copy.
 - [x] Enable FatFs exFAT (`FF_FS_EXFAT = 1`) for small-volume experiments.
 - [x] Create and document a 64 MiB raw exFAT hardfile test recipe.
 - [x] Validate small exFAT hardfile with `fatso-probe fatfs`, manual CLI smoke test, Workbench smoke test, and `fatso-probe dostest EXFAT:FS_TEST`/equivalent mounted target.
@@ -168,6 +169,7 @@
 
 ## Documentation / release
 
+- [x] Organize probe, mount-management, media-tool, and FatFs adapter sources into focused subdirectories.
 - [x] Update README with current implemented feature set.
 - [x] Document `fatso-probe dostest` usage and coverage.
 - [x] Add manual Workbench checklist.

@@ -1,0 +1,3 @@
+[submodule "third_party/fatfs"]
+	path = third_party/fatfs
+	url = https://git.uhc.fyi/kludge/fatfs.git

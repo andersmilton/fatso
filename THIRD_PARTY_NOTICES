@@ -6,8 +6,10 @@ Elm-Chan FatFs
 
 fatso includes Elm-Chan FatFs for FAT/exFAT on-disk filesystem handling.
 FatFs is Copyright (C) ChaN and is redistributed under the FatFs license
-terms included in the FatFs source files under fatfs/.
+terms included in the FatFs submodule under third_party/fatfs/.
 
-The upstream FatFs copyright and license notices are preserved in the FatFs
-source files. The MIT License in this repository applies to fatso-owned code
+The upstream FatFs copyright and license notices are preserved in the pristine
+submodule sources. Fatso-owned configuration, adapter headers, and the small
+build-time integration patch live under config/fatfs/, src/fatfs/, and
+patches/fatfs/. The MIT License in this repository applies to fatso-owned code
 and documentation, not to upstream FatFs files.

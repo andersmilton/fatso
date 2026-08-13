@@ -1,0 +1,23 @@
+--- a/ff.c
++++ b/ff.c
+@@ -23,0 +24 @@
++#include "fatso_ff_state.h"	/* FATSO per-handler control state */
+@@ -24,0 +26,3 @@
++#if FF_FS_EXFAT && FF_USE_MKFS
++#include "fatso_exfat_upcase.h"
++#endif
+@@ -467,2 +471,2 @@
+-static FATFS *FatFs[FF_VOLUMES];	/* Pointer to the filesystem objects (logical drives) */
+-static WORD Fsid;					/* Filesystem mount ID */
++#define FatFs (fatso_current_fatfs_state()->volumes)
++#define Fsid (fatso_current_fatfs_state()->fsid)
+@@ -6225 +6229 @@
+-				ch = (WCHAR)ff_wtoupper(si);	/* Get an up-case char */
++				ch = (WCHAR)fatso_exfat_upcase(si);	/* Get an up-case char */
+@@ -6229,2 +6233,2 @@
+-				for (j = 1; (WCHAR)(si + j) && (WCHAR)(si + j) == ff_wtoupper((WCHAR)(si + j)); j++) ;	/* Get run length of no-case block */
+-				if (j >= 128) {
++				for (j = 1; (WCHAR)(si + j) && (WCHAR)(si + j) == fatso_exfat_upcase((WCHAR)(si + j)); j++) ;	/* Get run length of no-case block */
++				if (j >= 128 && fatso_exfat_upcase_compress_identity(si)) {
+@@ -6252,0 +6257 @@
++		if (sum != FATSO_EXFAT_UPCASE_SUM || szb_case != FATSO_EXFAT_UPCASE_SIZE) LEAVE_MKFS(FR_INT_ERR);

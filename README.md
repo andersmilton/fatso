@@ -688,8 +688,14 @@ End users should normally install from a release archive. The source tree is use
 The source repository is:
 
 ```sh
-git clone https://git.uhc.fyi/UHC/fatso.git
+git clone --recurse-submodules https://git.uhc.fyi/UHC/fatso.git
 cd fatso
+```
+
+FatFs is pinned as a Git submodule. If the repository was cloned without `--recurse-submodules`, initialize it before building:
+
+```sh
+git submodule update --init --recursive
 ```
 
 The Makefile uses the `m68k-amigaos-gcc` cross compiler and the libnix `nix20` runtime. Put the GCC cross tools in `PATH`, then run a clean rebuild of the handler and Amiga-side tools:
@@ -716,7 +722,9 @@ make CROSS_COMPILE=/opt/amiga/bin/m68k-amigaos- clean all
 
 The default build uses `-std=c99 -Os -flto=auto` for 68000 and links command-line tools against libnix. The handler uses a minimal GCC startup that does not consume the DOS startup packet as a Workbench message. A dedicated linker script merges its code, data, and BSS into one stripped load segment so `build/fatso` remains suitable for both `L:fatso` and RDB `LSEG` embedding.
 
-The FatFs configuration is also size/memory oriented while keeping write, exFAT, LFN, label, protection/date, and formatting support enabled: LFN work buffers are allocated on the handler stack (`FF_USE_LFN=2`), and file data uses the shared FatFs sector window (`FF_FS_TINY=1`) instead of a private 512-byte buffer per open file.
+The pristine FatFs sources live under `third_party/fatfs`. Fatso-owned configuration and integration files live under `config/fatfs`, `src/fatfs`, and `patches/fatfs`; the build copies upstream `ff.c` into `build/generated/fatfs` and applies a small checked patch there. The patch provides task-local mount state for shared RDB handler segments and the standard Windows/macOS-compatible exFAT upcase table without modifying the submodule.
+
+The FatFs configuration is size/memory oriented while keeping write, exFAT, LFN, label, protection/date, and formatting support enabled: LFN work buffers are allocated on the handler stack (`FF_USE_LFN=2`), and file data uses the shared FatFs sector window (`FF_FS_TINY=1`) instead of a private 512-byte buffer per open file.
 
 ## Amiga-side diagnostics and regression tests
 

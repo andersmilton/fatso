@@ -23,9 +23,9 @@
    FatFs' BYTE/WORD under private names. */
 #define BYTE FF_BYTE
 #define WORD FF_WORD
-#include "../fatfs/ff.h"
-#include "../fatfs/fatso_ff_state.h"
-#include "../fatfs/diskio.h"
+#include "ff.h"
+#include "fatso_ff_state.h"
+#include "diskio.h"
 #undef WORD
 #undef BYTE
 

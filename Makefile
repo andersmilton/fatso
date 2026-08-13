@@ -9,7 +9,7 @@ CPUFLAGS ?= -m68000
 CRTFLAGS ?= -mcrt=nix20
 LTOFLAGS ?= -flto=auto
 LTO_LINKERFLAGS ?= -fuse-linker-plugin
-CPPFLAGS ?= -Ibuild
+CPPFLAGS ?=
 CFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) -std=c99 -Os
 ASFLAGS ?= $(CPUFLAGS)
 LDFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) $(LTO_LINKERFLAGS) -s
@@ -30,6 +30,30 @@ PYTHON ?= python3
 VERSION := $(shell cat VERSION)
 DIST_DIR := dist/fatso-$(VERSION)
 DIST_LHA := dist/fatso-$(VERSION).lha
+
+FATFS_DIR := third_party/fatfs
+FATFS_SRC := $(FATFS_DIR)/source
+FATFS_REV := c3362867806263a476c0719cc5b23cc75ae3981b
+FATFS_GEN := build/generated/fatfs
+FATFS_PATCH := patches/fatfs/ff.c.patch
+FATFS_CONFIG := config/fatfs/fatso_ffconf.h
+FATFS_STATE_H := src/fatfs/fatso_ff_state.h
+FATFS_UPCASE_H := src/fatfs/fatso_exfat_upcase.h
+FATFS_CPPFLAGS := -I$(FATFS_SRC) -Isrc/fatfs -include $(FATFS_CONFIG)
+FATFS_HEADERS := $(FATFS_SRC)/ff.h $(FATFS_SRC)/diskio.h \
+	$(FATFS_SRC)/ffconf.h $(FATFS_CONFIG) $(FATFS_STATE_H)
+FATSO_HEADER_DEPS := src/fatso.h $(FATFS_HEADERS)
+
+override CPPFLAGS += -Ibuild -Isrc $(FATFS_CPPFLAGS)
+
+FATFS_REQUIRED_GOALS := $(if $(MAKECMDGOALS),$(filter-out clean,$(MAKECMDGOALS)),all)
+ifneq ($(strip $(FATFS_REQUIRED_GOALS)),)
+ifeq ($(wildcard $(FATFS_SRC)/ff.c),)
+$(error FatFs submodule is missing. Run: git submodule update --init --recursive third_party/fatfs)
+endif
+endif
+
+.DELETE_ON_ERROR:
 
 OBJS = \
 	build/handler.o \
@@ -55,10 +79,27 @@ PROBE_OBJS = \
 	build/probe_dostest.o \
 	build/probe_wbtrace.o
 
-all: build/fatso build/fatso-probe build/fatso-format build/fatso-mount build/fatso-disco
+.PHONY: all check-fatfs-submodule clean release diag debug debug-break \
+	debug-break-image unsafe-log
 
-build:
+all: check-fatfs-submodule build/fatso build/fatso-probe build/fatso-format build/fatso-mount build/fatso-disco
+
+check-fatfs-submodule:
+	@test "`git -C $(FATFS_DIR) rev-parse HEAD 2>/dev/null`" = "$(FATFS_REV)" || { \
+		echo "FatFs submodule is not at $(FATFS_REV)." >&2; \
+		echo "Run: git submodule update --init --recursive third_party/fatfs" >&2; \
+		exit 1; \
+	}
+	@test -z "`git -C $(FATFS_DIR) status --porcelain --untracked-files=all -- source`" || { \
+		echo "FatFs submodule has local source modifications; refusing to build." >&2; \
+		exit 1; \
+	}
+
+build: | check-fatfs-submodule
 	mkdir -p build
+
+$(FATFS_GEN):
+	mkdir -p $@
 
 build/version.h: VERSION | build
 	@ver=`cat VERSION`; \
@@ -72,29 +113,37 @@ build/version.h: VERSION | build
 	  echo '#endif'; \
 	} > $@
 
-build/handler.o: src/handler.c src/fatso.h build/version.h | build
+build/handler.o: src/handler.c $(FATSO_HEADER_DEPS) src/trace.h build/version.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/handler.c -o $@
 
-build/amiga_diskio.o: src/amiga_diskio.c src/fatso.h | build
+build/amiga_diskio.o: src/amiga_diskio.c $(FATSO_HEADER_DEPS) src/trace.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/amiga_diskio.c -o $@
 
-build/objects.o: src/objects.c src/fatso.h | build
+build/objects.o: src/objects.c $(FATSO_HEADER_DEPS) src/trace.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/objects.c -o $@
 
-build/debuglog.o: src/debuglog.c src/fatso.h | build
+build/debuglog.o: src/debuglog.c $(FATSO_HEADER_DEPS) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/debuglog.c -o $@
 
-build/charset.o: src/charset.c src/fatso.h | build
+build/charset.o: src/charset.c $(FATSO_HEADER_DEPS) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/charset.c -o $@
 
-build/ffsystem_amiga.o: src/ffsystem_amiga.c src/fatso.h | build
+build/ffsystem_amiga.o: src/ffsystem_amiga.c $(FATSO_HEADER_DEPS) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/ffsystem_amiga.c -o $@
 
-build/ff.o: fatfs/ff.c fatfs/ff.h fatfs/fatso_ff_state.h fatfs/ffconf.h fatfs/exfat_upcase.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c fatfs/ff.c -o $@
+$(FATFS_GEN)/ff.c: $(FATFS_SRC)/ff.c $(FATFS_PATCH) $(FATFS_CONFIG) \
+		$(FATFS_STATE_H) $(FATFS_UPCASE_H) | check-fatfs-submodule $(FATFS_GEN)
+	cp $(FATFS_SRC)/ff.c $@
+	$(PYTHON) -c 'from pathlib import Path; p = Path("$@"); p.write_bytes(p.read_bytes().replace(b"\r\n", b"\n"))'
+	git apply --check --unidiff-zero --directory=$(FATFS_GEN) $(FATFS_PATCH)
+	git apply --unidiff-zero --directory=$(FATFS_GEN) $(FATFS_PATCH)
 
-build/ffunicode.o: fatfs/ffunicode.c fatfs/ff.h fatfs/ffconf.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c fatfs/ffunicode.c -o $@
+build/ff.o: $(FATFS_GEN)/ff.c $(FATFS_HEADERS) $(FATFS_UPCASE_H) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $(FATFS_GEN)/ff.c -o $@
+
+build/ffunicode.o: $(FATFS_SRC)/ffunicode.c $(FATFS_SRC)/ff.h \
+		$(FATFS_SRC)/ffconf.h $(FATFS_CONFIG) | check-fatfs-submodule build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $(FATFS_SRC)/ffunicode.c -o $@
 
 $(HANDLER_STARTUP_OBJ): src/handler_startup.S | build
 	$(CC) $(CPPFLAGS) $(ASFLAGS) -c $< -o $@
@@ -106,53 +155,57 @@ build/fatso: $(HANDLER_STARTUP_OBJ) $(OBJS) tools/fatso-gcc.ld
 	$(CC) $(HANDLER_LDFLAGS) $(HANDLER_STARTUP_OBJ) $(OBJS) -o $@
 
 
-build/probe_dispatch.o: src/probe_dispatch.c build/version.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/probe_dispatch.c -o $@
+build/probe_dispatch.o: src/probe/probe_dispatch.c $(FATSO_HEADER_DEPS) build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/probe/probe_dispatch.c -o $@
 
-build/probe_io.o: src/probe.c | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_io_main -c src/probe.c -o $@
+build/probe_io.o: src/probe/probe.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_io_main -c src/probe/probe.c -o $@
 
-build/probe_fatfs.o: src/fatfs_probe.c src/fatso.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_fatfs_main -c src/fatfs_probe.c -o $@
+build/probe_fatfs.o: src/probe/fatfs_probe.c $(FATSO_HEADER_DEPS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_fatfs_main -c src/probe/fatfs_probe.c -o $@
 
-build/probe_partscan.o: src/partscan.c src/fatso.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_partscan_main -c src/partscan.c -o $@
+build/probe_partscan.o: src/probe/partscan.c $(FATSO_HEADER_DEPS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_partscan_main -c src/probe/partscan.c -o $@
 
-build/probe_rdbscan.o: src/rdbscan.c src/fatso.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_rdbscan_main -c src/rdbscan.c -o $@
+build/probe_rdbscan.o: src/probe/rdbscan.c $(FATSO_HEADER_DEPS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_rdbscan_main -c src/probe/rdbscan.c -o $@
 
-build/probe_dntrace.o: src/dntrace.c | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_dntrace_main -c src/dntrace.c -o $@
+build/probe_dntrace.o: src/probe/dntrace.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_dntrace_main -c src/probe/dntrace.c -o $@
 
-build/probe_fsrestrace.o: src/fsrestrace.c | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_fsrestrace_main -c src/fsrestrace.c -o $@
+build/probe_fsrestrace.o: src/probe/fsrestrace.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_fsrestrace_main -c src/probe/fsrestrace.c -o $@
 
-build/probe_voltrace.o: src/voltrace.c | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_voltrace_main -c src/voltrace.c -o $@
+build/probe_voltrace.o: src/probe/voltrace.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_voltrace_main -c src/probe/voltrace.c -o $@
 
-build/probe_dostest.o: src/dostest.c | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_dostest_main -c src/dostest.c -o $@
+build/probe_dostest.o: src/probe/dostest.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_dostest_main -c src/probe/dostest.c -o $@
 
-build/probe_wbtrace.o: src/wbtrace.c | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_wbtrace_main -c src/wbtrace.c -o $@
+build/probe_wbtrace.o: src/probe/wbtrace.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_wbtrace_main -c src/probe/wbtrace.c -o $@
 
 build/fatso-probe: $(PROBE_OBJS) build/amiga_diskio.o build/debuglog.o build/charset.o build/ffsystem_amiga.o build/ff.o build/ffunicode.o | build
 	$(CC) $(LDFLAGS) $(PROBE_OBJS) build/amiga_diskio.o build/debuglog.o build/charset.o build/ffsystem_amiga.o build/ff.o build/ffunicode.o -o $@
 
-build/fatso-format: src/format.c src/fatso.h src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c build/version.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/format.c src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c fatfs/ff.c fatfs/ffunicode.c -o $@
+build/fatso-format: src/tool/format.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c \
+		src/debuglog.c src/charset.c src/ffsystem_amiga.c build/ff.o \
+		build/ffunicode.o build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/tool/format.c \
+		src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c \
+		build/ff.o build/ffunicode.o -o $@
 
-build/fatso-addfs: src/addfs.c | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/addfs.c -o $@
+build/fatso-addfs: src/mount/addfs.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount/addfs.c -o $@
 
-build/fatso-patchdn: src/patchdn.c | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/patchdn.c -o $@
+build/fatso-patchdn: src/mount/patchdn.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount/patchdn.c -o $@
 
-build/fatso-mount: src/mount.c src/fatso.h src/amiga_diskio.c build/version.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount.c src/amiga_diskio.c -o $@
+build/fatso-mount: src/mount/mount.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount/mount.c src/amiga_diskio.c -o $@
 
-build/fatso-disco: src/disco.c src/fatso.h src/amiga_diskio.c build/version.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/disco.c src/amiga_diskio.c -o $@
+build/fatso-disco: src/tool/disco.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/tool/disco.c src/amiga_diskio.c -o $@
 
 release: clean all
 	rm -rf $(DIST_DIR) $(DIST_DIR).info $(DIST_LHA)
