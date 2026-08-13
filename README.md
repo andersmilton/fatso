@@ -91,11 +91,12 @@ These results are emulator/hardfile validation, not a claim of equivalent real-h
   - AmigaDOS-style active-object mutation semantics: deletion remains blocked by live locks/handles, while rename rebases active file/lock identity, including descendants
   - PFS3AIO-style single-writer sharing: read/read, read/update, and update/read are allowed; update/update is rejected
   - controlled concurrent FAT32/exFAT regression coverage on separate RDB partitions
+  - explicit removable-media volume epochs: `ACTION_DISK_CHANGE` retires the removed medium's DOS volume node while stale locks/files remain safely releasable, publishes a fresh node for the replacement medium, and prevents stale objects from accessing or conflicting with the new media
 
 Known remaining gaps:
 
 - Full validation on real Amiga block devices, removable media, and write-protected media
-- Full removable-media hot-swap/re-identification: the current fail-stop path polls `TD_CHANGENUM`/`TD_CHANGESTATE`, uses `ETD_*` generation guards when available, fails closed for devices identified as removable without atomic write/update guards, latches `ERROR_NO_DISK`/`ERROR_DISK_NOT_VALIDATED`, and blocks stale objects, but replacement media still requires stale objects to close followed by inhibit/uninhibit
+- Real-hardware validation of removable-media hot-swap/re-identification. The emulator path now polls `TD_CHANGENUM`/`TD_CHANGESTATE`, uses `ETD_*` generation guards when available, fails closed for devices identified as removable without atomic write/update guards, and separates each inserted medium into a new DOS volume epoch. An Amiberry `trackdisk.device` A→empty→B swap has validated stale I/O rejection, distinct volume nodes, stale close/unlock safety, and retired-node cleanup; physical drives/controllers still need testing.
 - Real-device validation of the conservative always-bounced `Mask`/`BufMemType` transfer path; emulator read/write coverage is in place, but unusual non-contiguous masks may fail cleanly if Exec cannot return a suitable range
 - Optional 64-bit block-device commands (`TD_READ64`/`TD_WRITE64`, NSD/SCSI direct)
 - exFAT hardening beyond the current small-volume 32-bit-limited FatFs enablement; newly formatted exFAT volumes use the standard Windows/macOS upcase table for better host automount compatibility
@@ -772,9 +773,12 @@ fatso-probe rdbscan     ; RDB/PART/FSHD/LSEG scanner
 fatso-probe dntrace     ; inspect a DOS DeviceNode
 fatso-probe fsrestrace  ; inspect FileSystem.resource
 fatso-probe dostest     ; AmigaDOS filesystem regression tests
+fatso-probe epoch       ; hold stale objects across a controlled media swap
 fatso-probe wbtrace     ; Workbench-style lock/rename trace
 fatso-probe voltrace    ; inspect DOS volume list
 ```
+
+For removable-media testing, `fatso-probe epoch FAT0: <eject-marker> <insert-marker>` opens a file and lock on the current medium, then waits for host-created marker files around an A→empty→B swap. It checks stale I/O rejection, repeated `ACTION_DISK_CHANGE`, distinct DOS volume nodes, stale lock rejection, replacement-media writes across stale close/unlock, and removal of the retired node after its final reference. The default markers are `Share:fatso/build/epoch-eject.go` and `Share:fatso/build/epoch-insert.go`; the waits yield and time out after roughly two minutes. `fatso-probe epoch reidentify FAT0:` sends a one-shot `ACTION_DISK_CHANGE` packet.
 
 `fatso-probe dostest` is an AmigaDOS regression test subcommand built into `build/fatso-probe`. It accepts the following modes (the mode and target may be given in either order):
 

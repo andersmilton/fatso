@@ -226,19 +226,23 @@ LONG fatso_map_fresult(FRESULT result) {
   }
 }
 
-static void unregister_volume_node(struct FatsoVolume *vol) {
-  BYTE removed = FALSE;
+static int unregister_volume_node(struct FatsoVolume *vol) {
   BYTE busy = FALSE;
 
   if (!vol->volume_in_list || vol->volume_node == NULL) {
     vol->volume_in_list = FALSE;
-    return;
+    if (vol->volume_root_lock != 0) {
+      fatso_free_public_lock(vol, vol->volume_root_lock);
+      vol->volume_root_lock = 0;
+      if (vol->volume_node != NULL)
+        vol->volume_node->dol_Lock = 0;
+    }
+    return TRUE;
   }
 
   if (AttemptLockDosList(LDF_VOLUMES | LDF_WRITE) != NULL) {
     if (RemDosEntry(vol->volume_node)) {
       vol->volume_in_list = FALSE;
-      removed = TRUE;
     }
     UnLockDosList(LDF_VOLUMES | LDF_WRITE);
   } else {
@@ -256,6 +260,7 @@ static void unregister_volume_node(struct FatsoVolume *vol) {
   if (busy) {
     fatso_log("volume unregister skipped: dos list busy");
   }
+  return !vol->volume_in_list;
 }
 
 static LONG register_volume_node(struct FatsoVolume *vol, const char *name) {
@@ -318,8 +323,97 @@ static LONG register_volume_node(struct FatsoVolume *vol, const char *name) {
   return 0;
 }
 
-static void free_volume_node(struct FatsoVolume *vol) {
-  unregister_volume_node(vol);
+static int remove_volume_entry(struct DosList *node) {
+  int removed = 0;
+
+  if (node == NULL)
+    return 1;
+  if (AttemptLockDosList(LDF_VOLUMES | LDF_WRITE) == NULL)
+    return 0;
+  removed = RemDosEntry(node) != 0;
+  UnLockDosList(LDF_VOLUMES | LDF_WRITE);
+  return removed;
+}
+
+void fatso_try_retired_volume_cleanup(struct FatsoVolume *vol) {
+  struct FatsoRetiredVolume **link = &vol->retired_volumes;
+
+  while (*link != NULL) {
+    struct FatsoRetiredVolume *retired = *link;
+
+    if (retired->object_count != 0) {
+      link = &retired->next;
+      continue;
+    }
+    if (retired->volume_in_list && !remove_volume_entry(retired->volume_node)) {
+      link = &retired->next;
+      continue;
+    }
+    *link = retired->next;
+    if (retired->volume_node != NULL)
+      FreeDosEntry(retired->volume_node);
+    FreeMem(retired, sizeof(*retired));
+  }
+}
+
+void fatso_release_object_epoch(struct FatsoVolume *vol,
+                                struct DosList *volume_node, ULONG generation) {
+  struct FatsoRetiredVolume *retired;
+
+  if (volume_node == vol->volume_node && generation == vol->media_generation)
+    return;
+  for (retired = vol->retired_volumes; retired != NULL;
+       retired = retired->next) {
+    if (retired->volume_node == volume_node &&
+        retired->generation == generation) {
+      if (retired->object_count != 0)
+        retired->object_count--;
+      break;
+    }
+  }
+  fatso_try_retired_volume_cleanup(vol);
+}
+
+static LONG retire_current_volume(struct FatsoVolume *vol) {
+  struct FatsoRetiredVolume *retired;
+  ULONG object_count;
+
+  if (vol->volume_node == NULL)
+    return 0;
+  object_count = fatso_count_current_epoch_objects(vol);
+  retired = AllocMem(sizeof(*retired), MEMF_PUBLIC | MEMF_CLEAR);
+  if (retired == NULL)
+    return ERROR_NO_FREE_STORE;
+  if (vol->mounted) {
+    f_unmount(FATSO_FATFS_DRIVE);
+    vol->mounted = FALSE;
+  }
+  if (vol->volume_root_lock != 0) {
+    fatso_free_public_lock(vol, vol->volume_root_lock);
+    vol->volume_root_lock = 0;
+  }
+
+  fatso_abandon_current_epoch_objects(vol);
+  retired->volume_node = vol->volume_node;
+  retired->generation = vol->media_generation;
+  retired->object_count = object_count;
+  retired->volume_in_list = vol->volume_in_list;
+  retired->volume_node->dol_Task = NULL;
+  retired->next = vol->retired_volumes;
+  vol->retired_volumes = retired;
+
+  vol->volume_node = NULL;
+  vol->volume_name = NULL;
+  vol->volume_name_capacity = 0;
+  vol->volume_in_list = FALSE;
+  vol->volume_register_pending = FALSE;
+  fatso_try_retired_volume_cleanup(vol);
+  return 0;
+}
+
+static int free_volume_node(struct FatsoVolume *vol) {
+  if (!unregister_volume_node(vol))
+    return FALSE;
 
   if (vol->volume_node != NULL) {
     FreeDosEntry(vol->volume_node);
@@ -330,6 +424,8 @@ static void free_volume_node(struct FatsoVolume *vol) {
   vol->volume_root_lock = 0;
   vol->volume_in_list = FALSE;
   vol->volume_register_pending = FALSE;
+  fatso_try_retired_volume_cleanup(vol);
+  return TRUE;
 }
 
 static LONG set_volume_node_bstr_name(struct DosList *node, const char *name,
@@ -475,7 +571,8 @@ LONG fatso_mount(struct FatsoVolume *vol, struct FileSysStartupMsg *startup) {
   ULONG table_size;
   ULONG copy_longs;
 
-  free_volume_node(vol);
+  if (!free_volume_node(vol))
+    return ERROR_OBJECT_IN_USE;
   memset(vol, 0, sizeof(*vol));
   vol->handler_port = handler_port;
   vol->device_node = device_node;
@@ -700,8 +797,19 @@ LONG fatso_ensure_mounted(struct FatsoVolume *vol) {
     TRACE0("disk opened");
   }
 
+  if (vol->volume_node == NULL) {
+    err = make_volume_node(vol);
+    if (err != 0)
+      return err;
+  }
+
   if (vol->mounted) {
-    return 0;
+    err = register_volume_node(vol, NULL);
+    if (err == ERROR_OBJECT_IN_USE) {
+      vol->volume_register_pending = TRUE;
+      return 0;
+    }
+    return err;
   }
 
   err = auto_select_single_mbr_partition(vol);
@@ -737,6 +845,8 @@ LONG fatso_ensure_mounted(struct FatsoVolume *vol) {
     return 0;
   }
   if (err != 0) {
+    f_unmount(FATSO_FATFS_DRIVE);
+    vol->mounted = FALSE;
     return err;
   }
   return 0;
@@ -758,14 +868,19 @@ static void try_pending_volume_register(struct FatsoVolume *vol) {
   vol->volume_register_pending = FALSE;
 }
 
-void fatso_unmount(struct FatsoVolume *vol) {
+LONG fatso_unmount(struct FatsoVolume *vol) {
+  fatso_try_retired_volume_cleanup(vol);
+  if (fatso_has_user_objects(vol) || vol->retired_volumes != NULL)
+    return ERROR_OBJECT_IN_USE;
+  if (!free_volume_node(vol))
+    return ERROR_OBJECT_IN_USE;
   fatso_close_all_objects(vol);
   if (vol->mounted) {
     f_unmount(FATSO_FATFS_DRIVE);
     vol->mounted = FALSE;
   }
   fatso_disk_close(vol);
-  free_volume_node(vol);
+  return 0;
 }
 
 static void handle_inhibit(struct FatsoVolume *vol, struct DosPacket *pkt) {
@@ -818,6 +933,46 @@ static void handle_inhibit(struct FatsoVolume *vol, struct DosPacket *pkt) {
     vol->mounted = FALSE;
   }
   ReplyPkt(pkt, DOSTRUE, 0);
+}
+
+static LONG reidentify_media(struct FatsoVolume *vol) {
+  LONG err;
+
+  if (vol->io != NULL)
+    fatso_disk_check_media(vol);
+  if (vol->media_error == 0)
+    return fatso_ensure_mounted(vol);
+
+  /* Once the old epoch is retired, an unpublished placeholder node may remain
+     while the drive is empty. Retry mounting it rather than retiring another
+     generation for every explicit re-identification request. */
+  if (vol->volume_node == NULL ||
+      (!vol->mounted && !vol->volume_in_list && vol->volume_root_lock == 0)) {
+    if (vol->volume_node == NULL) {
+      err = make_volume_node(vol);
+      if (err != 0)
+        return err;
+    }
+    return fatso_ensure_mounted(vol);
+  }
+
+  err = retire_current_volume(vol);
+  if (err != 0)
+    return err;
+
+  fatso_disk_close(vol);
+  vol->de_copy = vol->startup_de;
+  vol->de = &vol->de_copy;
+  memset(&vol->fatfs, 0, sizeof(vol->fatfs));
+  memset(&vol->fatfs_state, 0, sizeof(vol->fatfs_state));
+  vol->media_generation++;
+  if (vol->media_generation == 0)
+    vol->media_generation = 1;
+
+  err = make_volume_node(vol);
+  if (err != 0)
+    return err;
+  return fatso_ensure_mounted(vol);
 }
 
 static void handle_current_volume(struct FatsoVolume *vol,
@@ -2056,14 +2211,14 @@ static void handle_packet(struct FatsoVolume *vol, struct DosPacket *pkt,
     ReplyPkt(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
     break;
 
-  case ACTION_DISK_CHANGE:
-    /* Packet 33 requests handler-specific media re-identification; it is not a
-       change-status query. Keep it unsupported until Fatso can publish a new
-       volume epoch while stale locks from the removed medium still exist. */
-    fatso_log("wb disk_change unsupported arg1=%ld arg2=%ld arg3=%ld arg4=%ld",
-              pkt->dp_Arg1, pkt->dp_Arg2, pkt->dp_Arg3, pkt->dp_Arg4);
-    ReplyPkt(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
+  case ACTION_DISK_CHANGE: {
+    LONG err = reidentify_media(vol);
+
+    fatso_log("wb disk_change arg1=%ld arg2=%ld arg3=%ld arg4=%ld err=%ld",
+              pkt->dp_Arg1, pkt->dp_Arg2, pkt->dp_Arg3, pkt->dp_Arg4, err);
+    ReplyPkt(pkt, err == 0 ? DOSTRUE : DOSFALSE, err);
     break;
+  }
 
   case ACTION_ADD_NOTIFY: {
     struct NotifyRequest *nr = (struct NotifyRequest *)pkt->dp_Arg1;
@@ -2149,13 +2304,19 @@ static void handle_packet(struct FatsoVolume *vol, struct DosPacket *pkt,
     break;
   }
 
-  case ACTION_DIE:
+  case ACTION_DIE: {
+    LONG err = fatso_unmount(vol);
+
+    if (err != 0) {
+      ReplyPkt(pkt, DOSFALSE, err);
+      break;
+    }
     remove_all_notifies(vol);
-    fatso_unmount(vol);
     ReplyPkt(pkt, DOSTRUE, 0);
     fatso_log_close();
     *done = TRUE;
     break;
+  }
 
   default:
     fatso_log("wb unknown packet type=%ld arg1=%ld arg2=%ld arg3=%ld arg4=%ld "
@@ -2203,6 +2364,7 @@ static int __attribute__((noinline)) run_handler(struct FatsoVolume *vol) {
         handle_packet(vol, pkt, &done, port);
         if (!done) {
           try_pending_volume_register(vol);
+          fatso_try_retired_volume_cleanup(vol);
         }
       } else {
         handle_replied_notify_message(vol, msg);

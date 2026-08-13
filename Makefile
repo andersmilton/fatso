@@ -82,6 +82,7 @@ PROBE_OBJS = \
 	build/probe_fsrestrace.o \
 	build/probe_voltrace.o \
 	build/probe_dostest.o \
+	build/probe_epoch.o \
 	build/probe_wbtrace.o
 
 .PHONY: all check-fatfs-submodule check-overflow clean release diag debug \
@@ -189,6 +190,9 @@ build/probe_voltrace.o: src/probe/voltrace.c | build
 
 build/probe_dostest.o: src/probe/dostest.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_dostest_main -c src/probe/dostest.c -o $@
+
+build/probe_epoch.o: src/probe/epoch.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_epoch_main -c src/probe/epoch.c -o $@
 
 build/probe_wbtrace.o: src/probe/wbtrace.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_wbtrace_main -c src/probe/wbtrace.c -o $@

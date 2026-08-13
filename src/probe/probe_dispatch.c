@@ -27,6 +27,7 @@ int fatso_probe_dntrace_main(int argc, char **argv);
 int fatso_probe_fsrestrace_main(int argc, char **argv);
 int fatso_probe_voltrace_main(int argc, char **argv);
 int fatso_probe_dostest_main(int argc, char **argv);
+int fatso_probe_epoch_main(int argc, char **argv);
 int fatso_probe_wbtrace_main(int argc, char **argv);
 
 static void usage(void) {
@@ -43,6 +44,7 @@ static void usage(void) {
   printf("  fsrestrace  inspect FileSystem.resource\n");
   printf("  voltrace    inspect DOS volume list\n");
   printf("  dostest     run AmigaDOS filesystem regression tests\n");
+  printf("  epoch       hold objects across a host-controlled floppy swap\n");
   printf("  wbtrace     run Workbench-style trace or device identity probe\n");
   printf("\n");
   printf("examples:\n");
@@ -54,6 +56,7 @@ static void usage(void) {
   printf("  fatso-probe fsrestrace\n");
   printf("  fatso-probe voltrace\n");
   printf("  fatso-probe dostest FAT32:FS_TEST\n");
+  printf("  fatso-probe epoch FAT0: eject.go insert.go\n");
   printf("  fatso-probe wbtrace FAT32:\n");
   printf("  fatso-probe wbtrace identity MBR32:\n");
 }
@@ -95,6 +98,9 @@ static int dispatch(struct FatsoVolume *vol, int argc, char **argv) {
   }
   if (strcmp(cmd, "dostest") == 0 || strcmp(cmd, "test") == 0) {
     return fatso_probe_dostest_main(argc, argv);
+  }
+  if (strcmp(cmd, "epoch") == 0 || strcmp(cmd, "mediaepoch") == 0) {
+    return fatso_probe_epoch_main(argc, argv);
   }
   if (strcmp(cmd, "wbtrace") == 0 || strcmp(cmd, "wb") == 0) {
     return fatso_probe_wbtrace_main(argc, argv);

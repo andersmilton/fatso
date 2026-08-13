@@ -64,6 +64,14 @@ struct FatsoFile;
 struct FatsoLock;
 struct FatsoNotify;
 
+struct FatsoRetiredVolume {
+    struct FatsoRetiredVolume *next;
+    struct DosList *volume_node;
+    ULONG generation;
+    ULONG object_count;
+    BYTE volume_in_list;
+};
+
 struct FatsoVolume {
     struct MsgPort *io_port;
     struct IOStdReq *io;
@@ -104,6 +112,8 @@ struct FatsoVolume {
     ULONG dirty;
     LONG write_error;
     LONG media_error;
+    ULONG media_generation;
+    struct FatsoRetiredVolume *retired_volumes;
     struct FatsoFile *active_files;
     struct FatsoLock *active_locks;
     struct FatsoNotify *active_notifies;
@@ -134,10 +144,14 @@ LONG fatso_current_media_error(void);
 LONG fatso_mount(struct FatsoVolume *vol,
                  struct FileSysStartupMsg *startup);
 LONG fatso_ensure_mounted(struct FatsoVolume *vol);
-void fatso_unmount(struct FatsoVolume *vol);
+LONG fatso_unmount(struct FatsoVolume *vol);
 LONG fatso_map_fresult(FRESULT result);
 LONG fatso_set_volume_name(struct FatsoVolume *vol, const char *name);
 void fatso_notify_change(struct FatsoVolume *vol, const char *path);
+void fatso_release_object_epoch(struct FatsoVolume *vol,
+                                struct DosList *volume_node,
+                                ULONG generation);
+void fatso_try_retired_volume_cleanup(struct FatsoVolume *vol);
 
 #ifdef FATSO_UNSAFE_DOS_LOG
 void fatso_log(const char *fmt, ...);
@@ -200,5 +214,7 @@ BPTR fatso_make_root_lock(struct FatsoVolume *vol);
 void fatso_free_public_lock(struct FatsoVolume *vol, BPTR lock);
 void fatso_rebind_volume_locks(struct FatsoVolume *vol,
                                struct DosList *volume_node);
+void fatso_abandon_current_epoch_objects(struct FatsoVolume *vol);
+ULONG fatso_count_current_epoch_objects(struct FatsoVolume *vol);
 
 #endif /* FATSO_H */

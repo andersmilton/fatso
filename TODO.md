@@ -124,7 +124,8 @@
   - [ ] disk changed while mounted
   - [ ] stale locks/filehandles after media change
 - [x] Add fail-stop media generation tracking with `TD_CHANGENUM`/`TD_CHANGESTATE`, `ETD_READ`/`ETD_WRITE`/`ETD_UPDATE` when available, precise no-disk/not-validated errors, and stale-object operation blocking.
-- [ ] Add full replacement-media re-identification/new-volume epochs; current safe recovery requires stale objects to close followed by inhibit/uninhibit.
+- [x] Add explicit replacement-media volume epochs: retire the removed medium's DOS volume node while stale objects reference it, publish a fresh node for each inserted medium, reject stale media operations, permit stale close/unlock without touching the replacement, and clean up the retired node after its final reference.
+- [x] Validate an A→empty→B epoch swap with Amiberry `trackdisk.device`, including repeated re-identification, distinct DOS volume nodes, replacement writes across stale close/unlock, and final retired-node removal.
 - [ ] Improve asynchronous disk-change notification and user-visible Workbench behavior.
 - [x] Add guarded `fatso-probe dostest diskfull` regression coverage for short-write `ERROR_DISK_FULL` reporting, committed data, cleanup, free-space recovery, and subsequent writes on a disposable small FAT12 image.
 - [x] Validate read and mutation behavior on a write-protected hybrid image, including `Info()` state, open/create/delete/rename/metadata/format rejection, requester suppression, writable cleanup, and post-remount regression coverage.
@@ -168,7 +169,7 @@
 - [x] Add native synthetic overflow regression coverage for the production DosEnvec geometry and classic transfer planner, including full-cylinder `+1` wrap, 32-bit add/multiply boundaries, first-block/media range overflow, the last legal classic byte offset, the first illegal sector, and `MaxTransfer` edge cases.
 - [x] Add raw FAT12/FAT16/FAT32/exFAT test images and preconfigured DOSDriver entries.
 - [x] Derive initial fallback volume name from the DOSDriver node name instead of hardcoded `FAT0`.
-- [x] Consolidate diagnostic/test tools as `fatso-probe` subcommands (`io`, `fatfs`, `mbrscan`, `rdbscan`, `dntrace`, `fsrestrace`, `dostest`, `wbtrace`).
+- [x] Consolidate diagnostic/test tools as `fatso-probe` subcommands (`io`, `fatfs`, `mbrscan`, `rdbscan`, `dntrace`, `fsrestrace`, `voltrace`, `dostest`, `epoch`, `wbtrace`).
 - [x] Add deterministic, privilege-free scripted test-image regeneration through a host build of Fatso's patched FatFs core, including raw FAT12/FAT16/FAT32/exFAT images, mixed MBR and hybrid MBR/RDB composition, structural/payload/LSEG validation, SHA-256 manifests, and byte-for-byte reproducibility checks.
 - [ ] Revisit character encoding policy for exFAT/LFN Unicode names.
 
