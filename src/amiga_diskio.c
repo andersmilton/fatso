@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "fatso.h"
+#include "io_limits.h"
 #include "trace.h"
 
 struct FatsoTaskBinding {
@@ -167,21 +168,15 @@ static void probe_write_protect(struct FatsoVolume *vol) {
 #endif
 }
 
-static int mul_overflows_ulong(ULONG a, ULONG b) {
-  return b != 0 && a > 0xffffffffUL / b;
-}
-
-static int add_overflows_ulong(ULONG a, ULONG b) {
-  return a > 0xffffffffUL - b;
-}
-
-static void init_geometry_from_envec(struct FatsoVolume *vol) {
+static enum FatsoGeometryResult
+init_geometry_from_envec(struct FatsoVolume *vol) {
   ULONG size_block_longs;
   ULONG surfaces;
   ULONG blocks_per_track;
   ULONG low_cyl;
   ULONG high_cyl;
-  ULONG cylinders;
+  struct FatsoGeometryValues geometry;
+  enum FatsoGeometryResult result;
 
   size_block_longs = envec_value(vol->de, DE_SIZEBLOCK, 128);
   surfaces = envec_value(vol->de, DE_NUMHEADS, 1);
@@ -189,40 +184,16 @@ static void init_geometry_from_envec(struct FatsoVolume *vol) {
   low_cyl = envec_value(vol->de, DE_LOWCYL, 0);
   high_cyl = envec_value(vol->de, DE_UPPERCYL, 0);
 
-  if (mul_overflows_ulong(size_block_longs, sizeof(ULONG))) {
-    vol->block_size = 0;
-  } else {
-    vol->block_size = size_block_longs * sizeof(ULONG);
-  }
-  if (vol->block_size == 0) {
-    vol->block_size = 512;
-  }
-
-  vol->first_block = 0;
-  vol->block_count = 0;
-  if (low_cyl == 0 && high_cyl == 0) {
-    vol->max_transfer = envec_value(vol->de, DE_MAXTRANSFER, 0x1fe00UL);
-    vol->mask = envec_value(vol->de, DE_MASK, 0xffffffffUL);
-    vol->buf_mem_type = envec_value(vol->de, DE_BUFMEMTYPE, MEMF_PUBLIC);
-    return;
-  }
-  if (surfaces != 0 && blocks_per_track != 0 && high_cyl >= low_cyl) {
-    cylinders = high_cyl - low_cyl + 1;
-    if (mul_overflows_ulong(low_cyl, surfaces) ||
-        mul_overflows_ulong(low_cyl * surfaces, blocks_per_track)) {
-      vol->block_count = 0;
-      return;
-    }
-    vol->first_block = low_cyl * surfaces * blocks_per_track;
-
-    if (!mul_overflows_ulong(cylinders, surfaces) &&
-        !mul_overflows_ulong(cylinders * surfaces, blocks_per_track)) {
-      vol->block_count = cylinders * surfaces * blocks_per_track;
-    }
-  }
+  result =
+      fatso_calculate_geometry(size_block_longs, surfaces, blocks_per_track,
+                               low_cyl, high_cyl, &geometry);
+  vol->block_size = geometry.block_size;
+  vol->first_block = geometry.first_block;
+  vol->block_count = geometry.block_count;
   vol->max_transfer = envec_value(vol->de, DE_MAXTRANSFER, 0x1fe00UL);
   vol->mask = envec_value(vol->de, DE_MASK, 0xffffffffUL);
   vol->buf_mem_type = envec_value(vol->de, DE_BUFMEMTYPE, MEMF_PUBLIC);
+  return result;
 }
 
 static LONG query_device_geometry(struct FatsoVolume *vol) {
@@ -265,34 +236,19 @@ static LONG query_device_geometry(struct FatsoVolume *vol) {
 }
 
 static LONG validate_geometry(struct FatsoVolume *vol) {
-  if (vol->block_count == 0 || vol->block_size == 0) {
-    return ERROR_BAD_NUMBER;
-  }
+  enum FatsoGeometryResult result = fatso_validate_classic_geometry(
+      vol->first_block, vol->block_count, vol->block_size);
 
-  if (vol->block_count != 0) {
-    ULONG last_sector = vol->block_count - 1;
-    ULONG last_block;
-    ULONG last_offset;
-
-    if (add_overflows_ulong(vol->first_block, last_sector)) {
-      return ERROR_OBJECT_TOO_LARGE;
-    }
-    last_block = vol->first_block + last_sector;
-    if (mul_overflows_ulong(last_block, vol->block_size)) {
-      return ERROR_OBJECT_TOO_LARGE;
-    }
-    last_offset = last_block * vol->block_size;
-    if (add_overflows_ulong(last_offset, vol->block_size - 1)) {
-      return ERROR_OBJECT_TOO_LARGE;
-    }
-  }
-  return 0;
+  if (result == FATSO_GEOMETRY_TOO_LARGE)
+    return ERROR_OBJECT_TOO_LARGE;
+  return result == FATSO_GEOMETRY_OK ? 0 : ERROR_BAD_NUMBER;
 }
 
 LONG fatso_disk_open(struct FatsoVolume *vol) {
   struct MsgPort *port;
   struct IOStdReq *io;
   LONG err;
+  enum FatsoGeometryResult geometry_result;
 
   if (vol == NULL) {
     return ERROR_DEVICE_NOT_MOUNTED;
@@ -306,8 +262,12 @@ LONG fatso_disk_open(struct FatsoVolume *vol) {
     return ERROR_DEVICE_NOT_MOUNTED;
   }
 
-  init_geometry_from_envec(vol);
+  geometry_result = init_geometry_from_envec(vol);
   vol->read_only = FALSE;
+  if (geometry_result == FATSO_GEOMETRY_TOO_LARGE)
+    return ERROR_OBJECT_TOO_LARGE;
+  if (geometry_result == FATSO_GEOMETRY_INVALID)
+    return ERROR_BAD_NUMBER;
 
   port = CreateMsgPort();
   if (port == NULL) {
@@ -467,30 +427,19 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
   current_buffer = buff;
 
   while (sectors_left > 0) {
+    struct FatsoTransferChunk chunk;
     ULONG sectors_this_time;
     ULONG bytes_this_time;
-    ULONG block;
     ULONG offset;
 
-    sectors_this_time = sectors_left;
-    bytes_this_time = sectors_this_time << 9;
-
-    if (vol->max_transfer != 0 && bytes_this_time > vol->max_transfer) {
-      sectors_this_time = vol->max_transfer >> 9;
-      if (sectors_this_time == 0) {
-        sectors_this_time = 1;
-      }
-      bytes_this_time = sectors_this_time << 9;
-    }
-
-    block = vol->first_block + current_sector;
-    if (block < vol->first_block ||
-        block > (FATSO_CLASSIC_IO_MAX_OFFSET >> 9) ||
-        sectors_this_time - 1 > (FATSO_CLASSIC_IO_MAX_OFFSET >> 9) - block) {
+    if (!fatso_plan_transfer_chunk(vol->first_block, vol->block_count,
+                                   vol->block_size, vol->max_transfer,
+                                   current_sector, sectors_left, &chunk)) {
       return RES_PARERR;
     }
-
-    offset = block << 9;
+    sectors_this_time = chunk.sectors;
+    bytes_this_time = chunk.bytes;
+    offset = chunk.offset;
 
     io->io_Command = command;
     io->io_Data = current_buffer;

@@ -62,6 +62,7 @@ endif
 OBJS = \
 	build/handler.o \
 	build/amiga_diskio.o \
+	build/io_limits.o \
 	build/objects.o \
 	build/debuglog.o \
 	build/charset.o \
@@ -83,8 +84,8 @@ PROBE_OBJS = \
 	build/probe_dostest.o \
 	build/probe_wbtrace.o
 
-.PHONY: all check-fatfs-submodule clean release diag debug debug-break \
-	debug-break-image test-images test-images-repro unsafe-log
+.PHONY: all check-fatfs-submodule check-overflow clean release diag debug \
+	debug-break debug-break-image test-images test-images-repro unsafe-log
 
 all: check-fatfs-submodule build/fatso build/fatso-probe build/fatso-format build/fatso-mount build/fatso-disco
 
@@ -120,8 +121,11 @@ build/version.h: VERSION | build
 build/handler.o: src/handler.c $(FATSO_HEADER_DEPS) src/trace.h build/version.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/handler.c -o $@
 
-build/amiga_diskio.o: src/amiga_diskio.c $(FATSO_HEADER_DEPS) src/trace.h | build
+build/amiga_diskio.o: src/amiga_diskio.c $(FATSO_HEADER_DEPS) src/io_limits.h src/trace.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/amiga_diskio.c -o $@
+
+build/io_limits.o: src/io_limits.c src/io_limits.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/io_limits.c -o $@
 
 build/objects.o: src/objects.c $(FATSO_HEADER_DEPS) src/trace.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/objects.c -o $@
@@ -189,15 +193,15 @@ build/probe_dostest.o: src/probe/dostest.c | build
 build/probe_wbtrace.o: src/probe/wbtrace.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_wbtrace_main -c src/probe/wbtrace.c -o $@
 
-build/fatso-probe: $(PROBE_OBJS) build/amiga_diskio.o build/debuglog.o build/charset.o build/ffsystem_amiga.o build/ff.o build/ffunicode.o | build
-	$(CC) $(LDFLAGS) $(PROBE_OBJS) build/amiga_diskio.o build/debuglog.o build/charset.o build/ffsystem_amiga.o build/ff.o build/ffunicode.o -o $@
+build/fatso-probe: $(PROBE_OBJS) build/amiga_diskio.o build/io_limits.o build/debuglog.o build/charset.o build/ffsystem_amiga.o build/ff.o build/ffunicode.o | build
+	$(CC) $(LDFLAGS) $(PROBE_OBJS) build/amiga_diskio.o build/io_limits.o build/debuglog.o build/charset.o build/ffsystem_amiga.o build/ff.o build/ffunicode.o -o $@
 
 build/fatso-format: src/tool/format.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c \
 		src/debuglog.c src/charset.c src/ffsystem_amiga.c build/ff.o \
-		build/ffunicode.o build/version.h | build
+		build/ffunicode.o build/io_limits.o build/version.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/tool/format.c \
 		src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c \
-		build/ff.o build/ffunicode.o -o $@
+		build/io_limits.o build/ff.o build/ffunicode.o -o $@
 
 build/fatso-addfs: src/mount/addfs.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount/addfs.c -o $@
@@ -205,11 +209,17 @@ build/fatso-addfs: src/mount/addfs.c | build
 build/fatso-patchdn: src/mount/patchdn.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount/patchdn.c -o $@
 
-build/fatso-mount: src/mount/mount.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c build/version.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount/mount.c src/amiga_diskio.c -o $@
+build/fatso-mount: src/mount/mount.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c build/io_limits.o build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount/mount.c src/amiga_diskio.c build/io_limits.o -o $@
 
-build/fatso-disco: src/tool/disco.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c build/version.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/tool/disco.c src/amiga_diskio.c -o $@
+build/fatso-disco: src/tool/disco.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c build/io_limits.o build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/tool/disco.c src/amiga_diskio.c build/io_limits.o -o $@
+
+build/io-limits-test: src/host/io_limits_test.c src/io_limits.c src/io_limits.h | build
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc src/host/io_limits_test.c src/io_limits.c -o $@
+
+check-overflow: build/io-limits-test
+	build/io-limits-test
 
 build/fatso-host-format: src/host/fatfs_format.c $(FATFS_GEN)/ff.c \
 		$(FATFS_HEADERS) $(FATFS_UPCASE_H) $(FATFS_SRC)/ffunicode.c | build

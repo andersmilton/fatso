@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "fatso.h"
+#include "io_limits.h"
 #include "version.h"
 
 const char fatso_format_version_string[] =
@@ -181,10 +182,6 @@ static ULONG envec_value(struct DosEnvec *de, ULONG offset, ULONG fallback) {
   return table[offset];
 }
 
-static int mul_overflows_ulong(ULONG a, ULONG b) {
-  return b != 0 && a > 0xffffffffUL / b;
-}
-
 static int parse_ulong_arg(const char *text, const char *field, ULONG *value) {
   char *end;
   unsigned long parsed;
@@ -218,8 +215,8 @@ static int resolve_mount_name(const char *mount_name, char *device,
   ULONG blocks_per_track;
   ULONG low_cyl;
   ULONG high_cyl;
-  ULONG cylinder_size;
-  ULONG cylinders;
+  struct FatsoGeometryValues geometry;
+  enum FatsoGeometryResult geometry_result;
 
   strncpy(name, mount_name, sizeof(name) - 1);
   name[sizeof(name) - 1] = '\0';
@@ -264,29 +261,21 @@ static int resolve_mount_name(const char *mount_name, char *device,
   blocks_per_track = envec_value(de, DE_BLKSPERTRACK, 1);
   low_cyl = envec_value(de, DE_LOWCYL, 0);
   high_cyl = envec_value(de, DE_UPPERCYL, 0);
-  if (size_block != 128 || sectors_per_block != 1 || surfaces == 0 ||
-      blocks_per_track == 0 ||
-      mul_overflows_ulong(surfaces, blocks_per_track)) {
+  if (size_block != 128 || sectors_per_block != 1) {
     UnLockDosList(LDF_DEVICES | LDF_READ);
     return 0;
   }
-  cylinder_size = surfaces * blocks_per_track;
-  if (low_cyl == 0 && high_cyl == 0) {
+  geometry_result = fatso_calculate_geometry(
+      size_block, surfaces, blocks_per_track, low_cyl, high_cyl, &geometry);
+  if (geometry_result == FATSO_GEOMETRY_UNKNOWN) {
     *start_sector_out = 0;
     *sectors = 0;
+  } else if (geometry_result == FATSO_GEOMETRY_OK) {
+    *start_sector_out = geometry.first_block;
+    *sectors = geometry.block_count;
   } else {
-    if (high_cyl < low_cyl || mul_overflows_ulong(low_cyl, cylinder_size) ||
-        high_cyl - low_cyl == 0xffffffffUL) {
-      UnLockDosList(LDF_DEVICES | LDF_READ);
-      return 0;
-    }
-    cylinders = high_cyl - low_cyl + 1;
-    if (mul_overflows_ulong(cylinders, cylinder_size)) {
-      UnLockDosList(LDF_DEVICES | LDF_READ);
-      return 0;
-    }
-    *start_sector_out = low_cyl * cylinder_size;
-    *sectors = cylinders * cylinder_size;
+    UnLockDosList(LDF_DEVICES | LDF_READ);
+    return 0;
   }
   if (low_cyl_out != NULL) {
     *low_cyl_out = low_cyl;
@@ -299,7 +288,7 @@ static int resolve_mount_name(const char *mount_name, char *device,
 static LONG setup_volume_range(struct FatsoVolume *vol, const char *device,
                                ULONG unit, ULONG flags, ULONG start_sector,
                                ULONG sectors) {
-  if (sectors != 0 && start_sector > 0xffffffffUL - (sectors - 1))
+  if (sectors != 0 && !fatso_u32_add(start_sector, sectors - 1, NULL))
     return ERROR_OBJECT_TOO_LARGE;
 
   memset(vol, 0, sizeof(*vol));

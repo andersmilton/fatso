@@ -162,7 +162,7 @@
 - [ ] Decide/implement 64-bit block I/O support strategy.
 - [ ] Define behavior for >2GB files through AmigaDOS 2.x APIs.
 - [x] Add initial clamps/rejections for file sizes, offsets, disk block counts, and classic 32-bit CMD_READ/CMD_WRITE byte-offset overflow.
-- [ ] Expand overflow regression coverage with synthetic/large-image cases.
+- [x] Add native synthetic overflow regression coverage for the production DosEnvec geometry and classic transfer planner, including full-cylinder `+1` wrap, 32-bit add/multiply boundaries, first-block/media range overflow, the last legal classic byte offset, the first illegal sector, and `MaxTransfer` edge cases.
 - [x] Add raw FAT12/FAT16/FAT32/exFAT test images and preconfigured DOSDriver entries.
 - [x] Derive initial fallback volume name from the DOSDriver node name instead of hardcoded `FAT0`.
 - [x] Consolidate diagnostic/test tools as `fatso-probe` subcommands (`io`, `fatfs`, `mbrscan`, `rdbscan`, `dntrace`, `fsrestrace`, `dostest`, `wbtrace`).

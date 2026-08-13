@@ -54,7 +54,6 @@
    signed LONG values.  Keep large FAT/exFAT media from wrapping these public
    interfaces until explicit large-media policy and 64-bit I/O are added. */
 #define FATSO_DOS_MAX_LONG 0x7fffffffUL
-#define FATSO_CLASSIC_IO_MAX_OFFSET 0xffffffffUL
 
 #ifndef MD_SETPARMS
 #define MD_SETPARMS 29

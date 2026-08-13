@@ -937,6 +937,17 @@ Format refuses with object in use
   Close Workbench windows and Shell current directories on the target
   volume.  Make sure no files or locks are open.
 
+Synthetic overflow tests
+
+  The production DosEnvec geometry and classic CMD_READ/CMD_WRITE transfer
+  arithmetic can be tested natively without allocating large images:
+
+    make check-overflow
+
+  This checks 32-bit add/multiply boundaries, cylinder-count wrapping,
+  first-block and media-range overflow, the last legal classic byte offset,
+  the first illegal sector, and MaxTransfer chunk planning.
+
 Wrong unit in FS-UAE
 
   FS-UAE may compact uaehf.device units over occupied hardfile slots.

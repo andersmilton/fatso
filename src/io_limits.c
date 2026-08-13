@@ -1,0 +1,99 @@
+/*
+ * Portable 32-bit geometry and classic block-I/O arithmetic for fatso.
+ * SPDX-License-Identifier: MIT
+ */
+#include "io_limits.h"
+
+int fatso_u32_add(uint32_t a, uint32_t b, uint32_t *result) {
+  if (a > UINT32_MAX - b)
+    return 0;
+  if (result != 0)
+    *result = a + b;
+  return 1;
+}
+
+int fatso_u32_mul(uint32_t a, uint32_t b, uint32_t *result) {
+  if (b != 0 && a > UINT32_MAX / b)
+    return 0;
+  if (result != 0)
+    *result = a * b;
+  return 1;
+}
+
+enum FatsoGeometryResult fatso_calculate_geometry(
+    uint32_t size_block_longs, uint32_t surfaces, uint32_t blocks_per_track,
+    uint32_t low_cyl, uint32_t high_cyl, struct FatsoGeometryValues *result) {
+  uint32_t cylinder_size;
+  uint32_t cylinders;
+
+  if (result == 0)
+    return FATSO_GEOMETRY_INVALID;
+  result->block_size = FATSO_CLASSIC_IO_SECTOR_SIZE;
+  result->first_block = 0;
+  result->block_count = 0;
+
+  if (size_block_longs != 0 &&
+      !fatso_u32_mul(size_block_longs, sizeof(uint32_t), &result->block_size))
+    return FATSO_GEOMETRY_TOO_LARGE;
+  if (result->block_size == 0)
+    result->block_size = FATSO_CLASSIC_IO_SECTOR_SIZE;
+
+  if (low_cyl == 0 && high_cyl == 0)
+    return FATSO_GEOMETRY_UNKNOWN;
+  if (surfaces == 0 || blocks_per_track == 0 || high_cyl < low_cyl)
+    return FATSO_GEOMETRY_INVALID;
+  if (!fatso_u32_mul(surfaces, blocks_per_track, &cylinder_size))
+    return FATSO_GEOMETRY_TOO_LARGE;
+  if (!fatso_u32_mul(low_cyl, cylinder_size, &result->first_block))
+    return FATSO_GEOMETRY_TOO_LARGE;
+  if (!fatso_u32_add(high_cyl - low_cyl, 1, &cylinders))
+    return FATSO_GEOMETRY_TOO_LARGE;
+  if (!fatso_u32_mul(cylinders, cylinder_size, &result->block_count))
+    return FATSO_GEOMETRY_TOO_LARGE;
+  return FATSO_GEOMETRY_OK;
+}
+
+enum FatsoGeometryResult fatso_validate_classic_geometry(uint32_t first_block,
+                                                         uint32_t block_count,
+                                                         uint32_t block_size) {
+  uint32_t last_block;
+  uint32_t last_offset;
+
+  if (block_count == 0 || block_size == 0)
+    return FATSO_GEOMETRY_INVALID;
+  if (!fatso_u32_add(first_block, block_count - 1, &last_block) ||
+      !fatso_u32_mul(last_block, block_size, &last_offset) ||
+      !fatso_u32_add(last_offset, block_size - 1, 0))
+    return FATSO_GEOMETRY_TOO_LARGE;
+  return FATSO_GEOMETRY_OK;
+}
+
+int fatso_plan_transfer_chunk(uint32_t first_block, uint32_t block_count,
+                              uint32_t block_size, uint32_t max_transfer,
+                              uint32_t sector, uint32_t sectors_left,
+                              struct FatsoTransferChunk *result) {
+  uint32_t sectors;
+  uint32_t block;
+
+  if (result == 0 || block_size != FATSO_CLASSIC_IO_SECTOR_SIZE ||
+      block_count == 0 || sectors_left == 0 || sector >= block_count ||
+      sectors_left > block_count - sector)
+    return 0;
+
+  sectors = sectors_left;
+  if (max_transfer != 0 && sectors > max_transfer / block_size) {
+    sectors = max_transfer / block_size;
+    if (sectors == 0)
+      sectors = 1;
+  }
+  if (!fatso_u32_add(first_block, sector, &block) ||
+      block > FATSO_CLASSIC_IO_MAX_SECTOR ||
+      sectors - 1 > FATSO_CLASSIC_IO_MAX_SECTOR - block)
+    return 0;
+
+  result->sectors = sectors;
+  if (!fatso_u32_mul(sectors, block_size, &result->bytes) ||
+      !fatso_u32_mul(block, block_size, &result->offset))
+    return 0;
+  return 1;
+}
