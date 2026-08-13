@@ -87,7 +87,8 @@ These results are emulator/hardfile validation, not a claim of equivalent real-h
   - write-protect latch/probe where supported
   - dirty tracking
   - sync fallback using `CMD_UPDATE` / `CMD_FLUSH`
-  - conservative mutation conflict checks
+  - AmigaDOS-style active-object mutation semantics: deletion remains blocked by live locks/handles, while rename rebases active file/lock identity, including descendants
+  - PFS3AIO-style single-writer sharing: read/read, read/update, and update/read are allowed; update/update is rejected
   - controlled concurrent FAT32/exFAT regression coverage on separate RDB partitions
 
 Known remaining gaps:
@@ -775,11 +776,14 @@ fatso-probe dostest names [volume:path]
 fatso-probe dostest root [volume:path]
 fatso-probe dostest metadata [volume:path]
 fatso-probe dostest semantics [volume:path]
+fatso-probe dostest observe [volume:path]
 fatso-probe dostest persist-create [volume:path]
 fatso-probe dostest persist-check [volume:path]
 ```
 
 `semantics` combines the `sharing`, `names`, `root`, and `metadata` suites. Lines beginning with `OBSERVE` record platform behavior whose policy is not yet asserted; they do not affect the pass/fail result.
+
+`observe` is a non-asserting reference-filesystem comparison suite for Fatso, FFS, PFS3AIO, and similar handlers. It records lock/open sharing, rename/delete, descendant-lock, and root-operation results with their `IoErr()` values. Setup or cleanup failures still fail the run, so `OBSERVATION SUITE COMPLETED` means that the measurements are usable, not that any particular filesystem policy was expected.
 
 Typical emulator workflow:
 

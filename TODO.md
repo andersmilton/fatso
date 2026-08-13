@@ -141,7 +141,7 @@
 - [x] Review rename/delete behavior with multiple open locks in more detail.
 - [x] Add tests for deleting/renaming open directories.
 - [x] Add tests for deleting/renaming files open for read vs update.
-- [ ] Decide whether more AmigaDOS-specific sharing semantics are needed beyond the current conservative policy; the read/update open matrix is now recorded as non-asserting `OBSERVE` output.
+- [x] Align active-object rename and sharing behavior with AmigaOS reference filesystems. AmigaOS 3.1 observations showed that FFS and PFS3AIO allow renaming files/directories with active locks or file handles, including a parent with locked/open descendants, while rejecting deletion with `ERROR_OBJECT_IN_USE`. Fatso now rebases active lock/file paths and cached FatFs directory-entry metadata after rename, and follows PFS3AIO's single-writer matrix: read/read, read/update, and update/read succeed; update/update fails. `fatso-probe dostest observe` records the non-asserting comparison matrix.
 
 ### Error semantics and edge cases
 

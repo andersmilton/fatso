@@ -1859,6 +1859,7 @@ static void test_sharing_semantics(void) {
   BPTR child_lock;
   BPTR fh;
   BPTR second;
+  char read_buf[16];
   LONG result;
   LONG err;
 
@@ -1877,22 +1878,22 @@ static void test_sharing_semantics(void) {
     err = IoErr();
     report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
                              "delete fails with two file locks");
-    result = Rename((STRPTR)path, (STRPTR)renamed);
+    report(Rename((STRPTR)path, (STRPTR)renamed) != 0,
+           "rename succeeds with two file locks");
+    result = DeleteFile((STRPTR)renamed);
     err = IoErr();
     report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
-                             "rename fails with two file locks");
+                             "delete renamed file fails with two locks");
     UnLock(lock1);
     lock1 = 0;
-    result = DeleteFile((STRPTR)path);
+    result = DeleteFile((STRPTR)renamed);
     err = IoErr();
     report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
-                             "delete still fails with one file lock");
+                             "delete renamed file still fails with one lock");
     UnLock(lock2);
     lock2 = 0;
-    report(Rename((STRPTR)path, (STRPTR)renamed) != 0,
-           "rename succeeds after releasing file locks");
     report(DeleteFile((STRPTR)renamed) != 0,
-           "delete renamed multiple-lock source");
+           "delete renamed file after releasing locks");
   } else {
     if (lock1 != 0)
       UnLock(lock1);
@@ -1913,15 +1914,15 @@ static void test_sharing_semantics(void) {
     err = IoErr();
     report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
                              "delete read-open file fails");
-    result = Rename((STRPTR)path, (STRPTR)renamed);
-    err = IoErr();
-    report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
-                             "rename read-open file fails");
-    Close(fh);
-    report(read_file_equals(path, "read-open\n"),
-           "read-open source remains intact");
     report(Rename((STRPTR)path, (STRPTR)renamed) != 0,
-           "rename succeeds after closing read handle");
+           "rename read-open file succeeds");
+    memset(read_buf, 0, sizeof(read_buf));
+    report(Seek(fh, 0, OFFSET_BEGINNING) >= 0 && Read(fh, read_buf, 10) == 10 &&
+               memcmp(read_buf, "read-open\n", 10) == 0,
+           "read handle remains usable after rename");
+    Close(fh);
+    report(read_file_equals(renamed, "read-open\n"),
+           "read-open content follows renamed path");
     report(DeleteFile((STRPTR)renamed) != 0, "delete renamed read-open source");
   }
 
@@ -1937,17 +1938,13 @@ static void test_sharing_semantics(void) {
     err = IoErr();
     report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
                              "delete update-open file fails");
-    result = Rename((STRPTR)path, (STRPTR)renamed);
-    err = IoErr();
-    report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
-                             "rename update-open file fails");
-    report(Seek(fh, 0, OFFSET_END) >= 0 && Write(fh, "+", 1) == 1,
-           "update handle remains writable after failed mutations");
-    Close(fh);
-    report(read_file_equals(path, "update-open\n+"),
-           "update-open content remains at original path");
     report(Rename((STRPTR)path, (STRPTR)renamed) != 0,
-           "rename succeeds after closing update handle");
+           "rename update-open file succeeds");
+    report(Seek(fh, 0, OFFSET_END) >= 0 && Write(fh, "+", 1) == 1,
+           "update handle remains writable after rename");
+    Close(fh);
+    report(read_file_equals(renamed, "update-open\n+"),
+           "updated content follows renamed path");
     report(DeleteFile((STRPTR)renamed) != 0,
            "delete renamed update-open source");
   }
@@ -1968,16 +1965,16 @@ static void test_sharing_semantics(void) {
     err = IoErr();
     report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
                              "delete locked directory fails");
-    result = Rename((STRPTR)dir_path, (STRPTR)dir_renamed);
+    report(Rename((STRPTR)dir_path, (STRPTR)dir_renamed) != 0,
+           "rename locked directory succeeds");
+    result = DeleteFile((STRPTR)dir_renamed);
     err = IoErr();
     report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
-                             "rename locked directory fails");
+                             "delete renamed directory fails while locked");
     UnLock(lock1);
     UnLock(lock2);
-    report(Rename((STRPTR)dir_path, (STRPTR)dir_renamed) != 0,
-           "rename directory after releasing locks");
     report(DeleteFile((STRPTR)dir_renamed) != 0,
-           "delete directory after releasing locks");
+           "delete renamed directory after releasing locks");
   } else {
     if (lock1 != 0)
       UnLock(lock1);
@@ -2000,17 +1997,48 @@ static void test_sharing_semantics(void) {
   child_lock = Lock((STRPTR)child_path, ACCESS_READ);
   report(child_lock != 0, "lock directory child");
   if (child_lock != 0) {
-    result = Rename((STRPTR)dir_path, (STRPTR)dir_renamed);
+    report(Rename((STRPTR)dir_path, (STRPTR)dir_renamed) != 0,
+           "rename parent with locked child succeeds");
+    join_path(child_path, dir_renamed, "child.tmp");
+    result = DeleteFile((STRPTR)child_path);
     err = IoErr();
     report_failed_with_error(result, err, ERROR_OBJECT_IN_USE,
-                             "rename parent with locked child fails");
+                             "renamed child remains protected by lock");
     UnLock(child_lock);
-    report(Rename((STRPTR)dir_path, (STRPTR)dir_renamed) != 0,
-           "rename parent after releasing child lock");
-    join_path(child_path, dir_renamed, "child.tmp");
-    cleanup_path(child_path);
+    report(DeleteFile((STRPTR)child_path) != 0,
+           "delete renamed child after releasing lock");
     report(DeleteFile((STRPTR)dir_renamed) != 0,
            "delete renamed descendant-lock directory");
+  }
+
+  join_path(dir_path, TEST_DIR, "open-child-dir");
+  join_path(dir_renamed, TEST_DIR, "open-child-dir-renamed");
+  join_path(child_path, dir_path, "child.tmp");
+  cleanup_path(child_path);
+  cleanup_path(dir_path);
+  join_path(child_path, dir_renamed, "child.tmp");
+  cleanup_path(child_path);
+  cleanup_path(dir_renamed);
+  lock1 = CreateDir((STRPTR)dir_path);
+  if (lock1 != 0)
+    UnLock(lock1);
+  join_path(child_path, dir_path, "child.tmp");
+  report(lock1 != 0 && write_file(child_path, "open child\n"),
+         "create directory with open child source");
+  fh = Open((STRPTR)child_path, MODE_READWRITE);
+  report(fh != 0, "open child for update before parent rename");
+  if (fh != 0) {
+    report(Rename((STRPTR)dir_path, (STRPTR)dir_renamed) != 0,
+           "rename parent with update-open child succeeds");
+    report(Seek(fh, 0, OFFSET_END) >= 0 && Write(fh, "+", 1) == 1,
+           "descendant update handle remains writable after parent rename");
+    Close(fh);
+    join_path(child_path, dir_renamed, "child.tmp");
+    report(read_file_equals(child_path, "open child\n+"),
+           "descendant update follows renamed parent path");
+    cleanup_path(child_path);
+    report(DeleteFile((STRPTR)dir_renamed) != 0,
+           "delete renamed parent after closing child");
   }
 
   join_path(prefix_path, TEST_DIR, "prefix");
@@ -2038,11 +2066,13 @@ static void test_sharing_semantics(void) {
       second = Open((STRPTR)path, MODE_OLDFILE);
       err = IoErr();
       observe_result("read handle followed by read handle", second, err);
+      report(second != 0, "read handle followed by read handle succeeds");
       if (second != 0)
         Close(second);
       second = Open((STRPTR)path, MODE_READWRITE);
-      err = IoErr();
+      err = second == 0 ? IoErr() : 0;
       observe_result("read handle followed by update handle", second, err);
+      report(second != 0, "read handle followed by update handle succeeds");
       if (second != 0)
         Close(second);
       Close(fh);
@@ -2052,17 +2082,338 @@ static void test_sharing_semantics(void) {
       second = Open((STRPTR)path, MODE_OLDFILE);
       err = IoErr();
       observe_result("update handle followed by read handle", second, err);
+      report(second != 0, "update handle followed by read handle succeeds");
       if (second != 0)
         Close(second);
       second = Open((STRPTR)path, MODE_READWRITE);
-      err = IoErr();
+      err = second == 0 ? IoErr() : 0;
       observe_result("update handle followed by update handle", second, err);
+      report_failed_with_error(second, err, ERROR_OBJECT_IN_USE,
+                               "update handle followed by update handle fails");
       if (second != 0)
         Close(second);
       Close(fh);
     }
   }
   cleanup_path(path);
+}
+
+static void observe_file_lock_mutation(const char *fixture, const char *what,
+                                       int lock_count, int rename_object) {
+  static char path[BUF_SIZE];
+  static char renamed[BUF_SIZE];
+  BPTR lock1 = 0;
+  BPTR lock2 = 0;
+  LONG result;
+  LONG err;
+
+  join_path(path, TEST_DIR, fixture);
+  join_path(renamed, TEST_DIR, "observe-renamed.tmp");
+  cleanup_path(path);
+  cleanup_path(renamed);
+  if (!write_file(path, "observe lock\n")) {
+    report(0, "prepare locked-file observation");
+    return;
+  }
+
+  lock1 = Lock((STRPTR)path, ACCESS_READ);
+  if (lock_count == 2)
+    lock2 = Lock((STRPTR)path, ACCESS_READ);
+  if (lock1 == 0 || (lock_count == 2 && lock2 == 0)) {
+    report(0, "acquire locked-file observation locks");
+  } else {
+    result = rename_object ? Rename((STRPTR)path, (STRPTR)renamed)
+                           : DeleteFile((STRPTR)path);
+    err = result == 0 ? IoErr() : 0;
+    observe_result(what, result, err);
+  }
+
+  if (lock2 != 0)
+    UnLock(lock2);
+  if (lock1 != 0)
+    UnLock(lock1);
+  cleanup_path(path);
+  cleanup_path(renamed);
+}
+
+static void observe_open_file_mutation(const char *fixture, const char *what,
+                                       LONG mode, int rename_object) {
+  static char path[BUF_SIZE];
+  static char renamed[BUF_SIZE];
+  BPTR fh;
+  LONG result;
+  LONG err;
+
+  join_path(path, TEST_DIR, fixture);
+  join_path(renamed, TEST_DIR, "observe-open-renamed.tmp");
+  cleanup_path(path);
+  cleanup_path(renamed);
+  if (!write_file(path, "observe open\n")) {
+    report(0, "prepare open-file observation");
+    return;
+  }
+
+  fh = Open((STRPTR)path, mode);
+  if (fh == 0) {
+    report(0, "open file for mutation observation");
+  } else {
+    result = rename_object ? Rename((STRPTR)path, (STRPTR)renamed)
+                           : DeleteFile((STRPTR)path);
+    err = result == 0 ? IoErr() : 0;
+    observe_result(what, result, err);
+    Close(fh);
+  }
+
+  cleanup_path(path);
+  cleanup_path(renamed);
+}
+
+static void observe_directory_lock_mutation(const char *fixture,
+                                            const char *what,
+                                            int rename_object) {
+  static char path[BUF_SIZE];
+  static char renamed[BUF_SIZE];
+  BPTR created;
+  BPTR lock;
+  LONG result;
+  LONG err;
+
+  join_path(path, TEST_DIR, fixture);
+  join_path(renamed, TEST_DIR, "observe-dir-renamed");
+  cleanup_path(path);
+  cleanup_path(renamed);
+  created = CreateDir((STRPTR)path);
+  if (created == 0) {
+    report(0, "prepare locked-directory observation");
+    return;
+  }
+  UnLock(created);
+
+  lock = Lock((STRPTR)path, ACCESS_READ);
+  if (lock == 0) {
+    report(0, "lock directory for mutation observation");
+  } else {
+    result = rename_object ? Rename((STRPTR)path, (STRPTR)renamed)
+                           : DeleteFile((STRPTR)path);
+    err = result == 0 ? IoErr() : 0;
+    observe_result(what, result, err);
+    UnLock(lock);
+  }
+
+  cleanup_path(path);
+  cleanup_path(renamed);
+}
+
+static void observe_descendant_lock_rename(void) {
+  static char parent[BUF_SIZE];
+  static char renamed[BUF_SIZE];
+  static char child[BUF_SIZE];
+  static char renamed_child[BUF_SIZE];
+  BPTR created;
+  BPTR child_lock;
+  LONG result;
+  LONG err;
+
+  join_path(parent, TEST_DIR, "observe-descendant-parent");
+  join_path(renamed, TEST_DIR, "observe-descendant-renamed");
+  join_path(child, parent, "child.tmp");
+  join_path(renamed_child, renamed, "child.tmp");
+  cleanup_path(child);
+  cleanup_path(parent);
+  cleanup_path(renamed_child);
+  cleanup_path(renamed);
+
+  created = CreateDir((STRPTR)parent);
+  if (created == 0) {
+    report(0, "prepare descendant-lock observation directory");
+    return;
+  }
+  UnLock(created);
+  if (!write_file(child, "observe child\n")) {
+    report(0, "prepare descendant-lock observation child");
+    cleanup_path(parent);
+    return;
+  }
+
+  child_lock = Lock((STRPTR)child, ACCESS_READ);
+  if (child_lock == 0) {
+    report(0, "lock descendant for parent-rename observation");
+  } else {
+    result = Rename((STRPTR)parent, (STRPTR)renamed);
+    err = result == 0 ? IoErr() : 0;
+    observe_result("rename parent with locked descendant", result, err);
+    UnLock(child_lock);
+  }
+
+  cleanup_path(child);
+  cleanup_path(renamed_child);
+  cleanup_path(parent);
+  cleanup_path(renamed);
+}
+
+static void observe_open_matrix(void) {
+  static char path[BUF_SIZE];
+  BPTR first;
+  BPTR second;
+  LONG err;
+
+  join_path(path, TEST_DIR, "observe-open-matrix.tmp");
+  cleanup_path(path);
+  if (!write_file(path, "observe matrix\n")) {
+    report(0, "prepare open-sharing matrix");
+    return;
+  }
+
+  first = Open((STRPTR)path, MODE_OLDFILE);
+  if (first == 0) {
+    report(0, "open first read handle for matrix");
+  } else {
+    second = Open((STRPTR)path, MODE_OLDFILE);
+    err = second == 0 ? IoErr() : 0;
+    observe_result("read handle followed by read handle", second, err);
+    if (second != 0)
+      Close(second);
+    second = Open((STRPTR)path, MODE_READWRITE);
+    err = second == 0 ? IoErr() : 0;
+    observe_result("read handle followed by update handle", second, err);
+    if (second != 0)
+      Close(second);
+    Close(first);
+  }
+
+  first = Open((STRPTR)path, MODE_READWRITE);
+  if (first == 0) {
+    report(0, "open first update handle for matrix");
+  } else {
+    second = Open((STRPTR)path, MODE_OLDFILE);
+    err = second == 0 ? IoErr() : 0;
+    observe_result("update handle followed by read handle", second, err);
+    if (second != 0)
+      Close(second);
+    second = Open((STRPTR)path, MODE_READWRITE);
+    err = second == 0 ? IoErr() : 0;
+    observe_result("update handle followed by update handle", second, err);
+    if (second != 0)
+      Close(second);
+    Close(first);
+  }
+
+  cleanup_path(path);
+}
+
+static void observe_root_operations(void) {
+  static char root[BUF_SIZE];
+  static char source[BUF_SIZE];
+  struct FileInfoBlock *fib = NULL;
+  struct DateStamp original_date;
+  struct DateStamp test_date;
+  LONG original_protection = 0;
+  BPTR lock;
+  BPTR fh;
+  LONG result;
+  LONG err;
+  char *colon;
+
+  strncpy(root, TEST_DIR, sizeof(root) - 1);
+  root[sizeof(root) - 1] = '\0';
+  colon = strchr(root, ':');
+  if (colon == NULL) {
+    report(0, "derive root for observation");
+    return;
+  }
+  colon[1] = '\0';
+
+  lock = Lock((STRPTR)root, ACCESS_READ);
+  if (lock == 0) {
+    report(0, "lock root for observation snapshot");
+    return;
+  }
+  fib = (struct FileInfoBlock *)AllocDosObject(DOS_FIB, NULL);
+  if (fib == NULL || !Examine(lock, fib)) {
+    report(0, "examine root for observation snapshot");
+    if (fib != NULL)
+      FreeDosObject(DOS_FIB, fib);
+    UnLock(lock);
+    return;
+  }
+  original_date = fib->fib_Date;
+  original_protection = fib->fib_Protection;
+  FreeDosObject(DOS_FIB, fib);
+  UnLock(lock);
+
+  result = DeleteFile((STRPTR)root);
+  err = result == 0 ? IoErr() : 0;
+  observe_result("delete volume root", result, err);
+
+  join_path(source, TEST_DIR, "observe-root-source.tmp");
+  cleanup_path(source);
+  if (write_file(source, "observe root\n")) {
+    result = Rename((STRPTR)root, (STRPTR)source);
+    err = result == 0 ? IoErr() : 0;
+    observe_result("rename volume root as source", result, err);
+
+    result = Rename((STRPTR)source, (STRPTR)root);
+    err = result == 0 ? IoErr() : 0;
+    observe_result("rename ordinary file to volume root", result, err);
+    cleanup_path(source);
+  } else {
+    report(0, "prepare root-rename observation source");
+  }
+
+  result = SetProtection((STRPTR)root, FIBF_WRITE);
+  err = result == 0 ? IoErr() : 0;
+  observe_result("set protection on volume root", result, err);
+  if (result != 0)
+    SetProtection((STRPTR)root, original_protection);
+
+  make_test_datestamp(&test_date, 2001, 2, 3, 4, 5, 6);
+  result = SetFileDate((STRPTR)root, &test_date);
+  err = result == 0 ? IoErr() : 0;
+  observe_result("set date on volume root", result, err);
+  if (result != 0)
+    SetFileDate((STRPTR)root, &original_date);
+
+  fh = Open((STRPTR)root, MODE_OLDFILE);
+  err = fh == 0 ? IoErr() : 0;
+  observe_result("open volume root as file", fh, err);
+  if (fh != 0)
+    Close(fh);
+
+  lock = CreateDir((STRPTR)root);
+  err = lock == 0 ? IoErr() : 0;
+  observe_result("create volume root directory", lock, err);
+  if (lock != 0)
+    UnLock(lock);
+}
+
+static void observe_reference_semantics(void) {
+  printf("OBSERVATION SUITE: results describe filesystem policy only\n");
+
+  observe_file_lock_mutation("observe-lock-delete-one.tmp",
+                             "delete file with one shared lock", 1, 0);
+  observe_file_lock_mutation("observe-lock-delete-two.tmp",
+                             "delete file with two shared locks", 2, 0);
+  observe_file_lock_mutation("observe-lock-rename-one.tmp",
+                             "rename file with one shared lock", 1, 1);
+  observe_file_lock_mutation("observe-lock-rename-two.tmp",
+                             "rename file with two shared locks", 2, 1);
+
+  observe_open_file_mutation("observe-read-delete.tmp",
+                             "delete file open for read", MODE_OLDFILE, 0);
+  observe_open_file_mutation("observe-read-rename.tmp",
+                             "rename file open for read", MODE_OLDFILE, 1);
+  observe_open_file_mutation("observe-update-delete.tmp",
+                             "delete file open for update", MODE_READWRITE, 0);
+  observe_open_file_mutation("observe-update-rename.tmp",
+                             "rename file open for update", MODE_READWRITE, 1);
+
+  observe_directory_lock_mutation("observe-dir-delete",
+                                  "delete directory with shared lock", 0);
+  observe_directory_lock_mutation("observe-dir-rename",
+                                  "rename directory with shared lock", 1);
+  observe_descendant_lock_rename();
+  observe_open_matrix();
+  observe_root_operations();
 }
 
 static void run_default_tests(void) {
@@ -2099,7 +2450,8 @@ static int is_dostest_mode(const char *arg) {
   return strcmp(arg, "persist-create") == 0 ||
          strcmp(arg, "persist-check") == 0 || strcmp(arg, "sharing") == 0 ||
          strcmp(arg, "names") == 0 || strcmp(arg, "root") == 0 ||
-         strcmp(arg, "metadata") == 0 || strcmp(arg, "semantics") == 0;
+         strcmp(arg, "metadata") == 0 || strcmp(arg, "semantics") == 0 ||
+         strcmp(arg, "observe") == 0;
 }
 
 static void run_semantics_mode(const char *mode) {
@@ -2155,14 +2507,24 @@ int main(int argc, char **argv) {
 
   if (mode == NULL) {
     run_default_tests();
+  } else if (strcmp(mode, "observe") == 0) {
+    observe_reference_semantics();
   } else {
     run_semantics_mode(mode);
   }
 
   if (failures == 0) {
-    DeleteFile(TEST_DIR);
-    printf("ALL TESTS PASSED\n");
-    return RETURN_OK;
+    LONG cleanup_result = DeleteFile(TEST_DIR);
+
+    if (mode != NULL && strcmp(mode, "observe") == 0 && cleanup_result == 0) {
+      printf("FAIL remove observation fixture directory IoErr=%ld\n", IoErr());
+      failures++;
+    } else {
+      printf("%s\n", mode != NULL && strcmp(mode, "observe") == 0
+                         ? "OBSERVATION SUITE COMPLETED"
+                         : "ALL TESTS PASSED");
+      return RETURN_OK;
+    }
   }
 
   printf("TESTS FAILED: %d\n", failures);

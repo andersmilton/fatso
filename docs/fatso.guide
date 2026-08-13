@@ -712,6 +712,7 @@ Focused semantic modes
   fatso-probe dostest root FAT0:FS_ROOT
   fatso-probe dostest metadata FAT0:FS_METADATA
   fatso-probe dostest semantics FAT0:FS_SEMANTICS
+  fatso-probe dostest observe FAT0:FS_OBSERVE
 
 The semantics mode combines the other four focused suites.  They cover
 multiple locks and open-object mutation, locked directories and
@@ -719,6 +720,12 @@ children, FAT name characters, component and total-path boundaries,
 forbidden root mutations, protection masks, and FAT timestamp rounding
 and clamping.  OBSERVE lines record behavior whose policy is not yet
 asserted and do not affect the test result.
+
+The observe mode is a non-asserting comparison suite for Fatso, FFS,
+PFS3AIO, and similar handlers.  It records sharing, rename/delete,
+descendant-lock, and root-operation results with IoErr values.  Fixture
+setup and cleanup are still checked, so OBSERVATION SUITE COMPLETED means
+the measurements are usable rather than that a policy was expected.
 
 Persistence mode
 
@@ -990,7 +997,7 @@ fatso-probe
   fatso-probe fsrestrace
   fatso-probe voltrace
   fatso-probe dostest [mode] [volume:path]
-      modes: sharing, names, root, metadata, semantics,
+      modes: sharing, names, root, metadata, semantics, observe,
              persist-create, persist-check
   fatso-probe wbtrace [volume:path]
 

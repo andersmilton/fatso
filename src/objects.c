@@ -135,6 +135,7 @@ static int bstr_text(BSTR bstr, const UBYTE **text, UBYTE *len) {
 
 static FRESULT stat_with_display_fallback(char *path, ULONG path_size,
                                           FILINFO *fi);
+static LONG lock_key_for_path(const char *path);
 
 static void link_volume_lock(struct FatsoVolume *vol, struct FatsoLock *fl) {
   if (fl != NULL) {
@@ -426,6 +427,138 @@ static int writable_path_has_conflict(struct FatsoVolume *vol,
   }
 
   return 0;
+}
+
+static int path_has_active_writer(struct FatsoVolume *vol, const char *path,
+                                  const struct FatsoLock *ignore_lock) {
+  struct FatsoFile *file;
+  struct FatsoLock *lock;
+
+  for (file = vol->active_files; file != NULL; file = file->next) {
+    if (file->can_write && local_stricmp(file->path, path) == 0)
+      return 1;
+  }
+  for (lock = vol->active_locks; lock != NULL; lock = lock->next) {
+    if (lock != ignore_lock && lock->access == EXCLUSIVE_LOCK &&
+        local_stricmp(lock->path, path) == 0)
+      return 1;
+  }
+
+  return 0;
+}
+
+static int make_rebased_path(char *dst, ULONG dst_size, const char *path,
+                             const char *old_path, const char *new_path) {
+  ULONG old_len;
+  ULONG new_len;
+  const char *suffix;
+
+  if (!path_is_same_or_child(old_path, path)) {
+    copy_string(dst, path, dst_size);
+    return 1;
+  }
+
+  old_len = strlen(old_path);
+  new_len = strlen(new_path);
+  suffix = path + old_len;
+  if (new_len + strlen(suffix) >= dst_size)
+    return 0;
+
+  copy_string(dst, new_path, dst_size);
+  strcat(dst, suffix);
+  return 1;
+}
+
+static int active_paths_can_rebase(struct FatsoVolume *vol,
+                                   const char *old_path, const char *new_path) {
+  struct FatsoFile *file;
+  struct FatsoLock *lock;
+  char rebased[FATSO_MAX_PATH];
+
+  for (file = vol->active_files; file != NULL; file = file->next) {
+    if (!make_rebased_path(rebased, sizeof(rebased), file->path, old_path,
+                           new_path))
+      return 0;
+  }
+  for (lock = vol->active_locks; lock != NULL; lock = lock->next) {
+    if (!make_rebased_path(rebased, sizeof(rebased), lock->path, old_path,
+                           new_path))
+      return 0;
+  }
+
+  return 1;
+}
+
+static LONG sync_files_for_rename(struct FatsoVolume *vol,
+                                  const char *old_path) {
+  struct FatsoFile *file;
+
+  for (file = vol->active_files; file != NULL; file = file->next) {
+    FRESULT res;
+
+    if (!file->can_write || !path_is_same_or_child(old_path, file->path))
+      continue;
+    res = f_sync(&file->file);
+    if (res != FR_OK)
+      return fatso_map_fresult(res);
+  }
+
+  return 0;
+}
+
+static FRESULT rebind_file_after_rename(struct FatsoFile *file,
+                                        const char *new_path) {
+  FIL probe;
+  FRESULT res;
+
+  memset(&probe, 0, sizeof(probe));
+  res = f_open(&probe, new_path, FA_READ | FA_OPEN_EXISTING);
+  if (res != FR_OK)
+    return res;
+
+#if FF_FS_EXFAT
+  file->file.obj.c_scl = probe.obj.c_scl;
+  file->file.obj.c_size = probe.obj.c_size;
+  file->file.obj.c_ofs = probe.obj.c_ofs;
+#endif
+#if !FF_FS_READONLY
+  file->file.dir_sect = probe.dir_sect;
+  file->file.dir_ptr = probe.dir_ptr;
+#endif
+
+  res = f_close(&probe);
+  if (res == FR_OK)
+    copy_string(file->path, new_path, sizeof(file->path));
+  return res;
+}
+
+static FRESULT rebase_active_objects_after_rename(struct FatsoVolume *vol,
+                                                  const char *old_path,
+                                                  const char *new_path) {
+  struct FatsoFile *file;
+  struct FatsoLock *lock;
+  char rebased[FATSO_MAX_PATH];
+
+  for (file = vol->active_files; file != NULL; file = file->next) {
+    FRESULT res;
+
+    if (!path_is_same_or_child(old_path, file->path))
+      continue;
+    make_rebased_path(rebased, sizeof(rebased), file->path, old_path, new_path);
+    res = rebind_file_after_rename(file, rebased);
+    if (res != FR_OK)
+      return res;
+  }
+
+  for (lock = vol->active_locks; lock != NULL; lock = lock->next) {
+    if (!path_is_same_or_child(old_path, lock->path))
+      continue;
+    make_rebased_path(rebased, sizeof(rebased), lock->path, old_path, new_path);
+    copy_string(lock->path, rebased, sizeof(lock->path));
+    lock->fl.fl_Key = lock_key_for_path(lock->path);
+  }
+
+  return FR_OK;
 }
 
 static int ensure_writable_or_reply(struct FatsoVolume *vol,
@@ -1391,7 +1524,9 @@ static void handle_find_file(struct FatsoVolume *vol, struct DosPacket *pkt,
     }
   }
 
-  if (can_write && writable_path_has_conflict(vol, path)) {
+  if (can_write &&
+      ((mode & FA_CREATE_ALWAYS) ? writable_path_has_conflict(vol, path)
+                                 : path_has_active_writer(vol, path, NULL))) {
     fatso_log("wb open conflict path=%s mode=%ld", path, (LONG)mode);
     ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
     return;
@@ -1502,7 +1637,7 @@ void fatso_handle_fh_from_lock(struct FatsoVolume *vol, struct DosPacket *pkt,
     return;
   }
 
-  if (can_write && writable_path_has_conflict(vol, lock->path)) {
+  if (can_write && path_has_active_writer(vol, lock->path, lock)) {
     ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
     return;
   }
@@ -1967,10 +2102,21 @@ void fatso_handle_rename_object(struct FatsoVolume *vol,
     return;
   }
 
-  if (path_has_active_users(vol, old_path) ||
-      writable_path_has_conflict(vol, new_path)) {
+  if (path_has_active_users(vol, new_path)) {
     ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_IN_USE);
     return;
+  }
+  if (!active_paths_can_rebase(vol, old_path, new_path)) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_LINE_TOO_LONG);
+    return;
+  }
+  {
+    LONG sync_err = sync_files_for_rename(vol, old_path);
+
+    if (sync_err != 0) {
+      ReplyPkt(pkt, DOSFALSE, sync_err);
+      return;
+    }
   }
 
   fatso_log("wb rename old=%s new=%s", old_path, new_path);
@@ -1978,6 +2124,14 @@ void fatso_handle_rename_object(struct FatsoVolume *vol,
   res = f_rename(old_path, new_path);
   if (res != FR_OK) {
     fatso_log("wb rename failed old=%s new=%s fr=%ld err=%ld", old_path,
+              new_path, (LONG)res, fatso_map_fresult(res));
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
+    return;
+  }
+
+  res = rebase_active_objects_after_rename(vol, old_path, new_path);
+  if (res != FR_OK) {
+    fatso_log("wb rename rebind failed old=%s new=%s fr=%ld err=%ld", old_path,
               new_path, (LONG)res, fatso_map_fresult(res));
     ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
     return;
