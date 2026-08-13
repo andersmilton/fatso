@@ -617,8 +617,8 @@ The Amiga release archive is `dist/fatso-<version>.lha`. It contains `fatso.guid
 On AmigaOS, extract the archive and enter the drawer:
 
 ```text
-lha x fatso-0.1-alpha8.lha RAM:
-CD RAM:fatso-0.1-alpha8
+lha x fatso-0.1-alpha9.lha RAM:
+CD RAM:fatso-0.1-alpha9
 ```
 
 The included AmigaDOS script installs the core handler and tools:
@@ -644,6 +644,16 @@ Copy C/#? C:
 Then copy only the DOSDrivers you actually want to `DEVS:DOSDrivers/` or keep them in `Storage/DOSDrivers/` and mount manually.
 
 ## Versioning and release archive
+
+### 0.1-alpha9
+
+- Made handler and tool volume ownership explicit, isolating per-task state for independently running handlers that share an RDB-loaded segment
+- Confirmed that `DOS\3` reporting also prevents open Workbench drawers from closing after volume rename and `Show All Files` changes
+- Updated the FatFs core to R0.16 patch 2 with fixes for CVE-2026-6682, CVE-2026-6687, and CVE-2026-6683
+- Replaced the modified vendored FatFs copy with a pinned, pristine Git submodule plus a small checked Fatso integration patch
+- Preserved per-handler FatFs state for shared RDB segments and Windows/macOS-compatible exFAT upcase-table generation
+- Reorganized diagnostics, mounting utilities, standalone tools, and Fatso-specific FatFs integration into focused source directories
+- Validated FAT12, FAT16, FAT32, and exFAT regression suites and Workbench volume identity on AmigaOS 2.05, 3.1, and 3.2.2.1
 
 ### 0.1-alpha8
 
