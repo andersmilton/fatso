@@ -265,6 +265,8 @@ The `<mountname:>` form resolves the existing DOSDriver/mount entry and scans ex
 
 The handler also has conservative automatic single-partition MBR selection: if a DOSDriver points at a whole disk (`LowCyl=0`) and sector 0 contains exactly one supported FAT/exFAT MBR partition, `fatso` verifies that partition's first sector looks like a FAT/exFAT VBR and mounts it automatically. If `HighCyl` is omitted or left as zero with `LowCyl=0`, `fatso` asks the underlying block device for `TD_GETGEOMETRY` and uses the reported whole-device sector count.
 
+This whole-disk DOSDriver path has been validated on AmigaOS 3.2.2.1 with disposable 64 MiB hybrid FAT32 and exFAT disks. In both cases the DOSDriver retained whole-disk geometry (`LowCyl=0`, `HighCyl=131071`), the filesystem partition began at LBA 2048, the on-disk label was visible through `List`, `fatso-probe wbtrace identity` reported matching volume pointers, and the complete `fatso-probe dostest` suite passed. This validates handler-side MBR selection; native RDB boot-time discovery of media reformatted while the emulator is running still requires a full emulator-process restart rather than only an AmigaOS `reboot`.
+
 For multi-partition MBR disks, there are two practical options:
 
 - Generate static MountList-style stanzas with `fatso-probe mbrscan ... dosdrivers [prefix]`, then adapt the desired entries for `DEVS:DOSDrivers/` or an old-style MountList.
