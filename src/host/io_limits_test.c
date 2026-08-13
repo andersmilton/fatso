@@ -27,6 +27,31 @@ static void test_u32_arithmetic(void) {
   check(!fatso_u32_mul(0x10000, 0x10000, &value), "u32 multiply overflow");
 }
 
+static void test_mask_ranges(void) {
+  check(fatso_mask_alignment(UINT32_MAX) == 1,
+        "unrestricted mask has byte alignment");
+  check(fatso_mask_alignment(0xfffffffeU) == 2,
+        "even mask derives two-byte alignment");
+  check(fatso_mask_alignment(0xfffffff8U) == 8,
+        "mask derives eight-byte alignment");
+  check(fatso_mask_range_valid(0x12345679U, 512, UINT32_MAX),
+        "unrestricted mask accepts arbitrary range");
+  check(fatso_mask_range_valid(0x1000, 512, 0xfffffffeU),
+        "even mask accepts aligned range");
+  check(!fatso_mask_range_valid(0x1001, 512, 0xfffffffeU),
+        "even mask rejects odd start");
+  check(fatso_mask_range_valid(0x00fffe00U, 512, 0x00fffffeU),
+        "24-bit mask accepts final legal sector");
+  check(!fatso_mask_range_valid(0x00fffe00U, 1024, 0x00fffffeU),
+        "24-bit mask rejects crossing range");
+  check(!fatso_mask_range_valid(0x0ff0, 32, 0xffffefffU),
+        "non-contiguous mask rejects crossing forbidden bit");
+  check(!fatso_mask_range_valid(UINT32_MAX - 255, 512, UINT32_MAX),
+        "mask range rejects address overflow");
+  check(!fatso_mask_range_valid(0, 0, UINT32_MAX),
+        "mask range rejects zero length");
+}
+
 static void test_geometry(void) {
   struct FatsoGeometryValues geometry;
 
@@ -95,6 +120,7 @@ static void test_transfer_planning(void) {
 
 int main(void) {
   test_u32_arithmetic();
+  test_mask_ranges();
   test_geometry();
   test_transfer_planning();
   if (failures != 0) {

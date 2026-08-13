@@ -129,8 +129,9 @@
 
 ### Hardware transfer constraints
 
-- [ ] Honor `Mask` with bounce buffers.
-- [ ] Honor `BufMemType` for transfer buffers.
+- [x] Honor `Mask` with reusable always-bounced transfers, full-range validation, mask-derived alignment, and adaptive allocation down to one sector.
+- [x] Honor explicit `BufMemType` for transfer buffers, use device geometry as the fallback when the environment omits it, and request `MEMF_24BITDMA` when needed/available.
+- [ ] Validate `Mask`/`BufMemType` allocation and transfers on real devices; emulator read/write coverage is complete.
 - [x] Improve `MaxTransfer` splitting.
 - [ ] Add optional `TD_READ64`/`TD_WRITE64` support.
 - [ ] Add optional NSD/SCSI direct support.

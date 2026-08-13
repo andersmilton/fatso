@@ -94,6 +94,11 @@ struct FatsoVolume {
     ULONG max_transfer;
     ULONG mask;
     ULONG buf_mem_type;
+    APTR io_bounce_allocation;
+    ULONG io_bounce_allocation_size;
+    UBYTE *io_bounce;
+    ULONG io_bounce_size;
+    ULONG io_bounce_mem_type;
     ULONG read_only;
     ULONG dirty;
     LONG write_error;
@@ -101,6 +106,7 @@ struct FatsoVolume {
     struct FatsoLock *active_locks;
     struct FatsoNotify *active_notifies;
     BYTE status;
+    BYTE buf_mem_type_explicit;
     BYTE mounted;
     BYTE inhibited;
     BYTE device_node_detached;

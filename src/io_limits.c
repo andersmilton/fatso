@@ -20,6 +20,38 @@ int fatso_u32_mul(uint32_t a, uint32_t b, uint32_t *result) {
   return 1;
 }
 
+uint32_t fatso_mask_alignment(uint32_t mask) {
+  uint32_t alignment = 1;
+
+  while ((mask & alignment) == 0 && alignment <= (UINT32_MAX >> 1))
+    alignment <<= 1;
+  return alignment;
+}
+
+int fatso_mask_range_valid(uint32_t address, uint32_t length, uint32_t mask) {
+  uint32_t alignment;
+  uint32_t last;
+  uint32_t address_mask;
+
+  if (length == 0)
+    return 0;
+  alignment = fatso_mask_alignment(mask);
+  if ((address & (alignment - 1)) != 0 ||
+      !fatso_u32_add(address, length - 1, &last))
+    return 0;
+  address_mask = mask | (alignment - 1);
+  if ((address & ~address_mask) != 0 || (last & ~address_mask) != 0)
+    return 0;
+  while (address_mask != UINT32_MAX) {
+    uint32_t forbidden = (~address_mask) & (address_mask + 1);
+
+    if ((address & forbidden) == 0 && last - address >= forbidden)
+      return 0;
+    address_mask |= forbidden;
+  }
+  return 1;
+}
+
 enum FatsoGeometryResult fatso_calculate_geometry(
     uint32_t size_block_longs, uint32_t surfaces, uint32_t blocks_per_track,
     uint32_t low_cyl, uint32_t high_cyl, struct FatsoGeometryValues *result) {

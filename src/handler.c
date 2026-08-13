@@ -466,6 +466,8 @@ LONG fatso_mount(struct FatsoVolume *vol, struct FileSysStartupMsg *startup) {
   struct MsgPort *handler_port = vol->handler_port;
   struct DeviceNode *device_node = vol->device_node;
   struct DosEnvec *de;
+  ULONG table_size;
+  ULONG copy_longs;
 
   free_volume_node(vol);
   memset(vol, 0, sizeof(*vol));
@@ -493,7 +495,14 @@ LONG fatso_mount(struct FatsoVolume *vol, struct FileSysStartupMsg *startup) {
     return ERROR_NO_FREE_STORE;
   }
 
-  memcpy(&vol->startup_de, de, sizeof(vol->startup_de));
+  table_size = ((ULONG *)de)[DE_TABLESIZE];
+  if (table_size >= sizeof(vol->startup_de) / sizeof(ULONG))
+    copy_longs = sizeof(vol->startup_de) / sizeof(ULONG);
+  else
+    copy_longs = table_size + 1;
+  memset(&vol->startup_de, 0, sizeof(vol->startup_de));
+  memcpy(&vol->startup_de, de, copy_longs * sizeof(ULONG));
+  vol->startup_de.de_TableSize = copy_longs - 1;
   vol->de_copy = vol->startup_de;
   vol->de = &vol->de_copy;
   vol->unit = startup->fssm_Unit;

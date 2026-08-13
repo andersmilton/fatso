@@ -174,6 +174,12 @@ int main(struct FatsoVolume *vol, int argc, char **argv) {
          "block_count=%lu first_block=%lu\n",
          err, (ULONG)vol->status, vol->block_size, vol->block_count,
          vol->first_block);
+  if (err == 0) {
+    printf("transfer buffer address=0x%08lx size=%lu mask=0x%08lx "
+           "BufMemType=0x%08lx allocated=0x%08lx\n",
+           (ULONG)vol->io_bounce, vol->io_bounce_size, vol->mask,
+           vol->buf_mem_type, vol->io_bounce_mem_type);
+  }
   if (err != 0)
     return RETURN_FAIL;
 

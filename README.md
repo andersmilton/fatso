@@ -77,6 +77,7 @@ These results are emulator/hardfile validation, not a claim of equivalent real-h
 - Classic 32-bit `CMD_READ` / `CMD_WRITE` block-device path
 - Partition offset calculation from `DosEnvec`
 - `MaxTransfer` splitting
+- Reusable bounce buffers for every block transfer, allocated with the device's `BufMemType` and checked across their full range against `Mask`; allocation adapts from at most 64 KiB down to one sector
 - FatFs volume label get/set support
 - Standalone raw-media formatter tool (`fatso-format`) using FatFs `f_mkfs()`
 - Self-contained hybrid MBR/RDB formatting: `fatso-format ... hybrid YES` embeds `L:fatso` into an RDB `FSHD`/`LSEG` chain for boot-time import/automount
@@ -95,8 +96,7 @@ Known remaining gaps:
 
 - Full validation on real Amiga block devices, removable media, and write-protected media
 - Disk-change handling beyond the current basic status/probe behavior
-- Bounce buffers for `Mask`/memory constraints
-- `BufMemType`-aware transfer allocation
+- Real-device validation of the conservative always-bounced `Mask`/`BufMemType` transfer path; emulator read/write coverage is in place, but unusual non-contiguous masks may fail cleanly if Exec cannot return a suitable range
 - Optional 64-bit block-device commands (`TD_READ64`/`TD_WRITE64`, NSD/SCSI direct)
 - exFAT hardening beyond the current small-volume 32-bit-limited FatFs enablement; newly formatted exFAT volumes use the standard Windows/macOS upcase table for better host automount compatibility
 - Broader character set/Unicode policy beyond the current Western Latin-1-ish ↔ CP850 mapping

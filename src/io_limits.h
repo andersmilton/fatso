@@ -33,6 +33,8 @@ enum FatsoGeometryResult {
 
 int fatso_u32_add(uint32_t a, uint32_t b, uint32_t *result);
 int fatso_u32_mul(uint32_t a, uint32_t b, uint32_t *result);
+uint32_t fatso_mask_alignment(uint32_t mask);
+int fatso_mask_range_valid(uint32_t address, uint32_t length, uint32_t mask);
 
 enum FatsoGeometryResult fatso_calculate_geometry(
     uint32_t size_block_longs, uint32_t surfaces,

@@ -640,6 +640,17 @@ Behavior
   - FAT targets use automatic FAT12/FAT16/FAT32 selection from
     geometry.
 
+Block transfer constraints
+
+  Fatso conservatively routes every block read and write through one reusable
+  transfer buffer per mounted volume.  The buffer is allocated with the
+  DosEnvec BufMemType, aligned and checked across its full range against Mask,
+  and limited by MaxTransfer.  Allocation starts at no more than 64 KiB and
+  falls back to smaller sector-aligned buffers when memory is tight.  This path
+  has read/write emulator coverage; real-device validation remains outstanding.
+  Unusual non-contiguous masks can fail mount cleanly if Exec cannot return a
+  suitable memory range.
+
 Limitations
 
   - The standard Format command may not expose fatso's private format

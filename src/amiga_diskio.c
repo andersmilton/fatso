@@ -148,6 +148,12 @@ static ULONG envec_value(struct DosEnvec *de, ULONG offset, ULONG fallback) {
   return table[offset];
 }
 
+static int envec_has_value(struct DosEnvec *de, ULONG offset) {
+  ULONG *table = (ULONG *)de;
+
+  return de != NULL && offset <= table[DE_TABLESIZE];
+}
+
 static void probe_write_protect(struct FatsoVolume *vol) {
 #ifdef TD_PROTSTATUS
   struct IOStdReq *io = vol->io;
@@ -192,6 +198,7 @@ init_geometry_from_envec(struct FatsoVolume *vol) {
   vol->block_count = geometry.block_count;
   vol->max_transfer = envec_value(vol->de, DE_MAXTRANSFER, 0x1fe00UL);
   vol->mask = envec_value(vol->de, DE_MASK, 0xffffffffUL);
+  vol->buf_mem_type_explicit = envec_has_value(vol->de, DE_BUFMEMTYPE);
   vol->buf_mem_type = envec_value(vol->de, DE_BUFMEMTYPE, MEMF_PUBLIC);
   return result;
 }
@@ -219,7 +226,7 @@ static LONG query_device_geometry(struct FatsoVolume *vol) {
   vol->block_size = dg.dg_SectorSize;
   vol->first_block = 0;
   vol->block_count = dg.dg_TotalSectors;
-  if (dg.dg_BufMemType != 0) {
+  if (!vol->buf_mem_type_explicit && dg.dg_BufMemType != 0) {
     vol->buf_mem_type = dg.dg_BufMemType;
   }
   vol->de_copy.de_SizeBlock = dg.dg_SectorSize / sizeof(ULONG);
@@ -233,6 +240,83 @@ static LONG query_device_geometry(struct FatsoVolume *vol) {
 #else
   return ERROR_BAD_NUMBER;
 #endif
+}
+
+static int mask_needs_24bit_dma(ULONG mask) {
+  return (mask & 0xff000000UL) == 0;
+}
+
+static void free_bounce_buffer(struct FatsoVolume *vol) {
+  if (vol->io_bounce_allocation != NULL) {
+    FreeMem(vol->io_bounce_allocation, vol->io_bounce_allocation_size);
+    vol->io_bounce_allocation = NULL;
+  }
+  vol->io_bounce_allocation_size = 0;
+  vol->io_bounce = NULL;
+  vol->io_bounce_size = 0;
+  vol->io_bounce_mem_type = 0;
+}
+
+static int try_allocate_bounce(struct FatsoVolume *vol, ULONG size,
+                               ULONG flags) {
+  ULONG alignment = fatso_mask_alignment(vol->mask);
+  ULONG allocation_size;
+  UBYTE *allocation;
+  ULONG aligned;
+
+  if (!fatso_u32_add(size, alignment - 1, &allocation_size))
+    return 0;
+  allocation = AllocMem(allocation_size, flags);
+  if (allocation == NULL)
+    return 0;
+  if (!fatso_u32_add((ULONG)allocation, alignment - 1, &aligned)) {
+    FreeMem(allocation, allocation_size);
+    return 0;
+  }
+  aligned &= ~(alignment - 1);
+  if (!fatso_mask_range_valid(aligned, size, vol->mask)) {
+    FreeMem(allocation, allocation_size);
+    return 0;
+  }
+  vol->io_bounce_allocation = allocation;
+  vol->io_bounce_allocation_size = allocation_size;
+  vol->io_bounce = (UBYTE *)aligned;
+  vol->io_bounce_size = size;
+  vol->io_bounce_mem_type = flags;
+  return 1;
+}
+
+static LONG allocate_bounce_buffer(struct FatsoVolume *vol) {
+  ULONG flags = vol->buf_mem_type;
+  ULONG size = vol->max_transfer;
+  ULONG dma_flags;
+
+  if (size == 0 || size > 65536)
+    size = 65536;
+  size -= size % vol->block_size;
+  if (size == 0)
+    size = vol->block_size;
+  dma_flags = flags;
+#ifdef MEMF_24BITDMA
+  if (mask_needs_24bit_dma(vol->mask))
+    dma_flags |= MEMF_24BITDMA;
+#endif
+
+  while (size >= vol->block_size) {
+    if (try_allocate_bounce(vol, size, dma_flags))
+      return 0;
+#ifdef MEMF_24BITDMA
+    if ((dma_flags & MEMF_24BITDMA) == 0 &&
+        try_allocate_bounce(vol, size, dma_flags | MEMF_24BITDMA))
+      return 0;
+#endif
+    if (size == vol->block_size)
+      break;
+    size = (size / 2) - ((size / 2) % vol->block_size);
+    if (size < vol->block_size)
+      size = vol->block_size;
+  }
+  return ERROR_NO_FREE_STORE;
 }
 
 static LONG validate_geometry(struct FatsoVolume *vol) {
@@ -326,6 +410,11 @@ LONG fatso_disk_open(struct FatsoVolume *vol) {
     fatso_disk_close(vol);
     return err;
   }
+  err = allocate_bounce_buffer(vol);
+  if (err != 0) {
+    fatso_disk_close(vol);
+    return err;
+  }
 
   vol->status = 0;
   probe_write_protect(vol);
@@ -336,6 +425,7 @@ void fatso_disk_close(struct FatsoVolume *vol) {
   if (vol == NULL) {
     return;
   }
+  free_bounce_buffer(vol);
   if (vol->io != NULL) {
     CloseDevice((struct IORequest *)vol->io);
     DeleteIORequest((struct IORequest *)vol->io);
@@ -402,7 +492,7 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
   ULONG current_sector;
   FF_BYTE *current_buffer;
 
-  if (io == NULL || (vol->status & STA_NOINIT)) {
+  if (io == NULL || vol->io_bounce == NULL || (vol->status & STA_NOINIT)) {
     return RES_NOTRDY;
   }
 
@@ -437,12 +527,22 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
                                    current_sector, sectors_left, &chunk)) {
       return RES_PARERR;
     }
+    if (chunk.bytes > vol->io_bounce_size) {
+      if (!fatso_plan_transfer_chunk(vol->first_block, vol->block_count,
+                                     vol->block_size, vol->io_bounce_size,
+                                     current_sector, sectors_left, &chunk)) {
+        return RES_PARERR;
+      }
+    }
     sectors_this_time = chunk.sectors;
     bytes_this_time = chunk.bytes;
     offset = chunk.offset;
 
+    if (command == CMD_WRITE)
+      memcpy(vol->io_bounce, current_buffer, bytes_this_time);
+
     io->io_Command = command;
-    io->io_Data = current_buffer;
+    io->io_Data = vol->io_bounce;
     io->io_Length = bytes_this_time;
     io->io_Offset = offset;
     io->io_Actual = 0;
@@ -465,6 +565,8 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
         vol->write_error = ERROR_SEEK_ERROR;
       return RES_ERROR;
     }
+    if (command == CMD_READ)
+      memcpy(current_buffer, vol->io_bounce, bytes_this_time);
 
     sectors_left -= sectors_this_time;
     current_sector += sectors_this_time;
