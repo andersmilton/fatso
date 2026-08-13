@@ -39,7 +39,6 @@ const char fatso_format_version_string[] =
 #define MBR_TYPE_FAT32_LBA 0x0c
 #define MBR_TYPE_EXFAT_NTFS 0x07
 
-static FATFS format_fs;
 static const char *inhibited_mount_name;
 
 static void release_inhibited_mount(void) {
@@ -921,8 +920,8 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
     return RETURN_FAIL;
   }
 
-  memset(&format_fs, 0, sizeof(format_fs));
-  fr = f_mount(&format_fs, FATSO_FATFS_DRIVE, 1);
+  memset(&vol->fatfs, 0, sizeof(vol->fatfs));
+  fr = f_mount(&vol->fatfs, FATSO_FATFS_DRIVE, 1);
   printf("f_mount result=%ld\n", (LONG)fr);
   if (fr != FR_OK) {
     fatso_disk_close(vol);
@@ -953,15 +952,15 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
     printf("verify open err=%ld\n", err);
     return RETURN_FAIL;
   }
-  memset(&format_fs, 0, sizeof(format_fs));
-  fr = f_mount(&format_fs, FATSO_FATFS_DRIVE, 1);
+  memset(&vol->fatfs, 0, sizeof(vol->fatfs));
+  fr = f_mount(&vol->fatfs, FATSO_FATFS_DRIVE, 1);
   if (fr == FR_OK) {
-    detected_fs_type = format_fs.fs_type;
+    detected_fs_type = vol->fatfs.fs_type;
   }
   printf("verify f_mount result=%ld fs=%s csize=%lu n_fatent=%lu\n", (LONG)fr,
          fr == FR_OK ? fs_type_name(detected_fs_type) : "(none)",
-         fr == FR_OK ? (ULONG)format_fs.csize : 0,
-         fr == FR_OK ? (ULONG)format_fs.n_fatent : 0);
+         fr == FR_OK ? (ULONG)vol->fatfs.csize : 0,
+         fr == FR_OK ? (ULONG)vol->fatfs.n_fatent : 0);
   f_unmount(FATSO_FATFS_DRIVE);
   fatso_disk_close(vol);
 

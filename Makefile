@@ -38,10 +38,12 @@ FATFS_GEN := build/generated/fatfs
 FATFS_PATCH := patches/fatfs/ff.c.patch
 FATFS_CONFIG := config/fatfs/fatso_ffconf.h
 FATFS_STATE_H := src/fatfs/fatso_ff_state.h
+FATFS_DISKIO_H := src/fatfs/fatso_ff_diskio.h
 FATFS_UPCASE_H := src/fatfs/fatso_exfat_upcase.h
 FATFS_CPPFLAGS := -I$(FATFS_SRC) -Isrc/fatfs -include $(FATFS_CONFIG)
 FATFS_HEADERS := $(FATFS_SRC)/ff.h $(FATFS_SRC)/diskio.h \
-	$(FATFS_SRC)/ffconf.h $(FATFS_CONFIG) $(FATFS_STATE_H)
+	$(FATFS_SRC)/ffconf.h $(FATFS_CONFIG) $(FATFS_STATE_H) \
+	$(FATFS_DISKIO_H)
 FATSO_HEADER_DEPS := src/fatso.h $(FATFS_HEADERS)
 
 override CPPFLAGS += -Ibuild -Isrc $(FATFS_CPPFLAGS)
@@ -132,7 +134,7 @@ build/ffsystem_amiga.o: src/ffsystem_amiga.c $(FATSO_HEADER_DEPS) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/ffsystem_amiga.c -o $@
 
 $(FATFS_GEN)/ff.c: $(FATFS_SRC)/ff.c $(FATFS_PATCH) $(FATFS_CONFIG) \
-		$(FATFS_STATE_H) $(FATFS_UPCASE_H) | check-fatfs-submodule $(FATFS_GEN)
+		$(FATFS_STATE_H) $(FATFS_DISKIO_H) $(FATFS_UPCASE_H) | check-fatfs-submodule $(FATFS_GEN)
 	cp $(FATFS_SRC)/ff.c $@
 	$(PYTHON) -c 'from pathlib import Path; p = Path("$@"); p.write_bytes(p.read_bytes().replace(b"\r\n", b"\n"))'
 	git apply --check --unidiff-zero --directory=$(FATFS_GEN) $(FATFS_PATCH)

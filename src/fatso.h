@@ -26,6 +26,7 @@
 #include "ff.h"
 #include "fatso_ff_state.h"
 #include "diskio.h"
+#include "fatso_ff_diskio.h"
 #undef WORD
 #undef BYTE
 

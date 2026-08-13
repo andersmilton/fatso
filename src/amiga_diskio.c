@@ -12,6 +12,7 @@
 #include <exec/semaphores.h>
 #include <exec/tasks.h>
 #include <proto/exec.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "fatso.h"
@@ -524,14 +525,86 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
   return RES_OK;
 }
 
+static struct FatsoVolume *volume_from_fatfs(FATFS *fs) {
+  if (fs == NULL) {
+    return NULL;
+  }
+  return (struct FatsoVolume *)((UBYTE *)fs -
+                                offsetof(struct FatsoVolume, fatfs));
+}
+
+DSTATUS fatso_ff_disk_initialize(FATFS *fs) {
+  struct FatsoVolume *vol = volume_from_fatfs(fs);
+
+  return vol != NULL ? (DSTATUS)vol->status : STA_NOINIT;
+}
+
+DSTATUS fatso_ff_disk_status(FATFS *fs) { return fatso_ff_disk_initialize(fs); }
+
+DRESULT fatso_ff_disk_read(FATFS *fs, FF_BYTE *buff, LBA_t sector, UINT count) {
+  struct FatsoVolume *vol = volume_from_fatfs(fs);
+
+  return vol != NULL ? transfer(vol, CMD_READ, buff, sector, count)
+                     : RES_NOTRDY;
+}
+
+#if FF_FS_READONLY == 0
+DRESULT fatso_ff_disk_write(FATFS *fs, const FF_BYTE *buff, LBA_t sector,
+                            UINT count) {
+  struct FatsoVolume *vol = volume_from_fatfs(fs);
+  DRESULT res;
+
+  if (vol == NULL) {
+    return RES_NOTRDY;
+  }
+  if (vol->read_only) {
+    return RES_WRPRT;
+  }
+
+  res = transfer(vol, CMD_WRITE, (FF_BYTE *)buff, sector, count);
+  if (res == RES_OK) {
+    vol->dirty = TRUE;
+  }
+  return res;
+}
+#endif
+
+DRESULT fatso_ff_disk_ioctl(FATFS *fs, FF_BYTE cmd, void *buff) {
+  struct FatsoVolume *vol = volume_from_fatfs(fs);
+
+  if (vol == NULL || (vol->status & STA_NOINIT)) {
+    return RES_NOTRDY;
+  }
+
+  switch (cmd) {
+  case CTRL_SYNC:
+    return fatso_disk_sync(vol) == 0 ? RES_OK : RES_ERROR;
+  case GET_SECTOR_COUNT:
+    if (buff == NULL)
+      return RES_PARERR;
+    *(LBA_t *)buff = (LBA_t)vol->block_count;
+    return RES_OK;
+  case GET_SECTOR_SIZE:
+    if (buff == NULL)
+      return RES_PARERR;
+    *(WORD *)buff = (WORD)vol->block_size;
+    return RES_OK;
+  case GET_BLOCK_SIZE:
+    if (buff == NULL)
+      return RES_PARERR;
+    *(DWORD *)buff = 1;
+    return RES_OK;
+  }
+  return RES_PARERR;
+}
+
 DSTATUS disk_initialize(FF_BYTE pdrv) {
   struct FatsoVolume *vol = find_current_task_volume();
 
   if (pdrv != 0 || vol == NULL) {
     return STA_NOINIT;
   }
-
-  return (DSTATUS)vol->status;
+  return fatso_ff_disk_initialize(&vol->fatfs);
 }
 
 DSTATUS disk_status(FF_BYTE pdrv) {
@@ -540,8 +613,7 @@ DSTATUS disk_status(FF_BYTE pdrv) {
   if (pdrv != 0 || vol == NULL) {
     return STA_NOINIT;
   }
-
-  return (DSTATUS)vol->status;
+  return fatso_ff_disk_status(&vol->fatfs);
 }
 
 DRESULT disk_read(FF_BYTE pdrv, FF_BYTE *buff, LBA_t sector, UINT count) {
@@ -550,11 +622,8 @@ DRESULT disk_read(FF_BYTE pdrv, FF_BYTE *buff, LBA_t sector, UINT count) {
   if (pdrv != 0) {
     return RES_PARERR;
   }
-  if (vol == NULL) {
-    return RES_NOTRDY;
-  }
-
-  return transfer(vol, CMD_READ, buff, sector, count);
+  return vol != NULL ? fatso_ff_disk_read(&vol->fatfs, buff, sector, count)
+                     : RES_NOTRDY;
 }
 
 #if FF_FS_READONLY == 0
@@ -565,21 +634,8 @@ DRESULT disk_write(FF_BYTE pdrv, const FF_BYTE *buff, LBA_t sector,
   if (pdrv != 0) {
     return RES_PARERR;
   }
-  if (vol == NULL) {
-    return RES_NOTRDY;
-  }
-
-  if (vol->read_only) {
-    return RES_WRPRT;
-  }
-
-  {
-    DRESULT res = transfer(vol, CMD_WRITE, (FF_BYTE *)buff, sector, count);
-    if (res == RES_OK) {
-      vol->dirty = TRUE;
-    }
-    return res;
-  }
+  return vol != NULL ? fatso_ff_disk_write(&vol->fatfs, buff, sector, count)
+                     : RES_NOTRDY;
 }
 #endif
 
@@ -589,32 +645,5 @@ DRESULT disk_ioctl(FF_BYTE pdrv, FF_BYTE cmd, void *buff) {
   if (pdrv != 0) {
     return RES_PARERR;
   }
-  if (vol == NULL || (vol->status & STA_NOINIT)) {
-    return RES_NOTRDY;
-  }
-
-  switch (cmd) {
-  case CTRL_SYNC:
-    return fatso_disk_sync(vol) == 0 ? RES_OK : RES_ERROR;
-
-  case GET_SECTOR_COUNT:
-    if (buff == NULL)
-      return RES_PARERR;
-    *(LBA_t *)buff = (LBA_t)vol->block_count;
-    return RES_OK;
-
-  case GET_SECTOR_SIZE:
-    if (buff == NULL)
-      return RES_PARERR;
-    *(WORD *)buff = (WORD)vol->block_size;
-    return RES_OK;
-
-  case GET_BLOCK_SIZE:
-    if (buff == NULL)
-      return RES_PARERR;
-    *(DWORD *)buff = 1;
-    return RES_OK;
-  }
-
-  return RES_PARERR;
+  return vol != NULL ? fatso_ff_disk_ioctl(&vol->fatfs, cmd, buff) : RES_NOTRDY;
 }

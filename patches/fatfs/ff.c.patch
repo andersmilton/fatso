@@ -1,23 +1,114 @@
 --- a/ff.c
 +++ b/ff.c
-@@ -23,0 +24 @@
+@@ -23,0 +24,2 @@
 +#include "fatso_ff_state.h"	/* FATSO per-handler control state */
-@@ -24,0 +26,3 @@
++#include "fatso_ff_diskio.h"	/* FATSO mounted-volume disk context */
+@@ -24,0 +27,3 @@
 +#if FF_FS_EXFAT && FF_USE_MKFS
 +#include "fatso_exfat_upcase.h"
 +#endif
-@@ -467,2 +471,2 @@
+@@ -467,2 +472,2 @@
 -static FATFS *FatFs[FF_VOLUMES];	/* Pointer to the filesystem objects (logical drives) */
 -static WORD Fsid;					/* Filesystem mount ID */
 +#define FatFs (fatso_current_fatfs_state()->volumes)
 +#define Fsid (fatso_current_fatfs_state()->fsid)
-@@ -6225 +6229 @@
+@@ -1068 +1073 @@
+-		if (disk_write(fs->pdrv, fs->win, fs->winsect, 1) == RES_OK) {	/* Write it back into the volume */
++		if (fatso_ff_disk_write(fs, fs->win, fs->winsect, 1) == RES_OK) {	/* Write it back into the volume */
+@@ -1071 +1076 @@
+-				if (fs->n_fats == 2) disk_write(fs->pdrv, fs->win, fs->winsect + fs->fsize, 1);	/* Reflect it to 2nd FAT if needed */
++				if (fs->n_fats == 2) fatso_ff_disk_write(fs, fs->win, fs->winsect + fs->fsize, 1);	/* Reflect it to 2nd FAT if needed */
+@@ -1095 +1100 @@
+-			if (disk_read(fs->pdrv, fs->win, sect, 1) != RES_OK) {
++			if (fatso_ff_disk_read(fs, fs->win, sect, 1) != RES_OK) {
+@@ -1132 +1137 @@
+-				disk_write(fs->pdrv, fs->win, fs->winsect = fs->volbase + 1, 1);	/* Write it into the FSInfo sector (Next to VBR) */
++				fatso_ff_disk_write(fs, fs->win, fs->winsect = fs->volbase + 1, 1);	/* Write it into the FSInfo sector (Next to VBR) */
+@@ -1136 +1141 @@
+-				if (disk_read(fs->pdrv, fs->win, fs->winsect = fs->volbase, 1) == RES_OK) {	/* Load VBR */
++				if (fatso_ff_disk_read(fs, fs->win, fs->winsect = fs->volbase, 1) == RES_OK) {	/* Load VBR */
+@@ -1141 +1146 @@
+-						disk_write(fs->pdrv, fs->win, fs->winsect, 1);
++						fatso_ff_disk_write(fs, fs->win, fs->winsect, 1);
+@@ -1148 +1153 @@
+-		if (disk_ioctl(fs->pdrv, CTRL_SYNC, 0) != RES_OK) res = FR_DISK_ERR;
++		if (fatso_ff_disk_ioctl(fs, CTRL_SYNC, 0) != RES_OK) res = FR_DISK_ERR;
+@@ -1498 +1503 @@
+-			disk_ioctl(fs->pdrv, CTRL_TRIM, rt);		/* Inform storage device that the data in the block may be erased */
++			fatso_ff_disk_ioctl(fs, CTRL_TRIM, rt);		/* Inform storage device that the data in the block may be erased */
+@@ -1698 +1703 @@
+-		for (n = 0; n < fs->csize && disk_write(fs->pdrv, ibuf, sect + n, szb) == RES_OK; n += szb) ;	/* Fill the cluster with 0 */
++		for (n = 0; n < fs->csize && fatso_ff_disk_write(fs, ibuf, sect + n, szb) == RES_OK; n += szb) ;	/* Fill the cluster with 0 */
+@@ -1704 +1709 @@
+-		for (n = 0; n < fs->csize && disk_write(fs->pdrv, ibuf, sect + n, szb) == RES_OK; n += szb) ;	/* Fill the cluster with 0 */
++		for (n = 0; n < fs->csize && fatso_ff_disk_write(fs, ibuf, sect + n, szb) == RES_OK; n += szb) ;	/* Fill the cluster with 0 */
+@@ -3492 +3497 @@
+-		stat = disk_status(fs->pdrv);
++		stat = fatso_ff_disk_status(fs);
+@@ -3505 +3510 @@
+-	stat = disk_initialize(fs->pdrv);	/* Initialize the volume hosting physical drive */
++	stat = fatso_ff_disk_initialize(fs);	/* Initialize the volume hosting physical drive */
+@@ -3513 +3518 @@
+-	if (disk_ioctl(fs->pdrv, GET_SECTOR_SIZE, &SS(fs)) != RES_OK) return FR_DISK_ERR;
++	if (fatso_ff_disk_ioctl(fs, GET_SECTOR_SIZE, &SS(fs)) != RES_OK) return FR_DISK_ERR;
+@@ -3711 +3716 @@
+-			if (!(disk_status(obj->fs->pdrv) & STA_NOINIT)) { /* Test if the hosting physical drive is kept initialized */
++			if (!(fatso_ff_disk_status(obj->fs) & STA_NOINIT)) { /* Test if the hosting physical drive is kept initialized */
+@@ -3720 +3725 @@
+-		if (!(disk_status(obj->fs->pdrv) & STA_NOINIT)) { /* Test if the hosting physical drive is kept initialized */
++		if (!(fatso_ff_disk_status(obj->fs) & STA_NOINIT)) { /* Test if the hosting physical drive is kept initialized */
+@@ -3975 +3980 @@
+-						if (disk_read(fs->pdrv, fp->buf, fp->sect, 1) != RES_OK) res = FR_DISK_ERR;
++						if (fatso_ff_disk_read(fs, fp->buf, fp->sect, 1) != RES_OK) res = FR_DISK_ERR;
+@@ -4053 +4058 @@
+-				if (disk_read(fs->pdrv, rbuff, sect, cc) != RES_OK) ABORT(fs, FR_DISK_ERR);
++				if (fatso_ff_disk_read(fs, rbuff, sect, cc) != RES_OK) ABORT(fs, FR_DISK_ERR);
+@@ -4072 +4077 @@
+-					if (disk_write(fs->pdrv, fp->buf, fp->sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);
++					if (fatso_ff_disk_write(fs, fp->buf, fp->sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);
+@@ -4076 +4081 @@
+-				if (disk_read(fs->pdrv, fp->buf, sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);	/* Fill sector cache */
++				if (fatso_ff_disk_read(fs, fp->buf, sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);	/* Fill sector cache */
+@@ -4156 +4161 @@
+-				if (disk_write(fs->pdrv, fp->buf, fp->sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);
++				if (fatso_ff_disk_write(fs, fp->buf, fp->sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);
+@@ -4168 +4173 @@
+-				if (disk_write(fs->pdrv, wbuff, sect, cc) != RES_OK) ABORT(fs, FR_DISK_ERR);
++				if (fatso_ff_disk_write(fs, wbuff, sect, cc) != RES_OK) ABORT(fs, FR_DISK_ERR);
+@@ -4193 +4198 @@
+-				disk_read(fs->pdrv, fp->buf, sect, 1) != RES_OK) {
++				fatso_ff_disk_read(fs, fp->buf, sect, 1) != RES_OK) {
+@@ -4236 +4241 @@
+-				if (disk_write(fs->pdrv, fp->buf, fp->sect, 1) != RES_OK) LEAVE_FF(fs, FR_DISK_ERR);
++				if (fatso_ff_disk_write(fs, fp->buf, fp->sect, 1) != RES_OK) LEAVE_FF(fs, FR_DISK_ERR);
+@@ -4624 +4629 @@
+-						if (disk_write(fs->pdrv, fp->buf, fp->sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);
++						if (fatso_ff_disk_write(fs, fp->buf, fp->sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);
+@@ -4628 +4633 @@
+-					if (disk_read(fs->pdrv, fp->buf, dsc, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);	/* Load current sector */
++					if (fatso_ff_disk_read(fs, fp->buf, dsc, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);	/* Load current sector */
+@@ -4704 +4709 @@
+-				if (disk_write(fs->pdrv, fp->buf, fp->sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);
++				if (fatso_ff_disk_write(fs, fp->buf, fp->sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);
+@@ -4708 +4713 @@
+-			if (disk_read(fs->pdrv, fp->buf, nsect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);	/* Fill sector cache */
++			if (fatso_ff_disk_read(fs, fp->buf, nsect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);	/* Fill sector cache */
+@@ -5072 +5077 @@
+-			if (disk_write(fs->pdrv, fp->buf, fp->sect, 1) != RES_OK) {
++			if (fatso_ff_disk_write(fs, fp->buf, fp->sect, 1) != RES_OK) {
+@@ -5872 +5877 @@
+-				if (disk_write(fs->pdrv, fp->buf, fp->sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);
++				if (fatso_ff_disk_write(fs, fp->buf, fp->sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);
+@@ -5876 +5881 @@
+-			if (disk_read(fs->pdrv, fp->buf, sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);
++			if (fatso_ff_disk_read(fs, fp->buf, sect, 1) != RES_OK) ABORT(fs, FR_DISK_ERR);
+@@ -6225 +6230 @@
 -				ch = (WCHAR)ff_wtoupper(si);	/* Get an up-case char */
 +				ch = (WCHAR)fatso_exfat_upcase(si);	/* Get an up-case char */
-@@ -6229,2 +6233,2 @@
+@@ -6229,2 +6234,2 @@
 -				for (j = 1; (WCHAR)(si + j) && (WCHAR)(si + j) == ff_wtoupper((WCHAR)(si + j)); j++) ;	/* Get run length of no-case block */
 -				if (j >= 128) {
 +				for (j = 1; (WCHAR)(si + j) && (WCHAR)(si + j) == fatso_exfat_upcase((WCHAR)(si + j)); j++) ;	/* Get run length of no-case block */
 +				if (j >= 128 && fatso_exfat_upcase_compress_identity(si)) {
-@@ -6252,0 +6257 @@
+@@ -6252,0 +6258 @@
 +		if (sum != FATSO_EXFAT_UPCASE_SUM || szb_case != FATSO_EXFAT_UPCASE_SIZE) LEAVE_MKFS(FR_INT_ERR);

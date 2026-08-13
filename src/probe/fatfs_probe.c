@@ -147,7 +147,6 @@ int main(struct FatsoVolume *vol, int argc, char **argv) {
   ULONG flags = 0;
   ULONG sectors = 20000;
   FRESULT fr;
-  FATFS fs;
   DIR dir;
   FILINFO fi;
   LONG err;
@@ -192,7 +191,7 @@ int main(struct FatsoVolume *vol, int argc, char **argv) {
   }
 
   printf("f_mount begin...\n");
-  fr = f_mount(&fs, FATSO_FATFS_DRIVE, 1);
+  fr = f_mount(&vol->fatfs, FATSO_FATFS_DRIVE, 1);
   printf("f_mount result=%ld\n", (LONG)fr);
   if (fr != FR_OK) {
     f_unmount(FATSO_FATFS_DRIVE);

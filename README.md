@@ -39,7 +39,7 @@ Implemented and tested on the current emulator/hardfile setup:
 These results are emulator/hardfile validation, not a claim of equivalent real-hardware coverage. AmigaOS 2.04 remains the minimum intended API level, but the currently recorded 2.x validation is specifically AmigaOS 2.05.
 
 - GCC/libnix handler startup that preserves the initial DOS `ACTION_STARTUP` packet while explicitly initializing `UtilityBase`; GCC LTO is enabled by default
-- Explicit per-handler volume context for open files, locks, notifications, disk I/O, and FatFs mount state, with task-keyed lookup restricted to FatFs's fixed callback boundary
+- Explicit per-handler volume context for open files, locks, notifications, disk I/O, and FatFs mount state; mounted-volume sector I/O recovers the owner directly from the embedded `FATFS`, while task-keyed lookup remains only for FatFs's mount registry and raw formatter callback boundary
 - The long-lived handler context occupies its explicitly configured 16 KiB process stack; command-line tools allocate theirs because the invoking shell's stack size is not controlled by Fatso
 - Shared-segment task registry containing only a small task-to-context binding; it does not use `tc_UserData` and always installs a fresh head entry, preventing a recycled Exec task address from inheriting a stale handler instance
 - Canonical AmigaDOS packet decoding for BPTR locks, BSTR names, and documented direct pointers instead of guessing argument representations with `TypeOfMem()`
@@ -733,7 +733,7 @@ make CROSS_COMPILE=/opt/amiga/bin/m68k-amigaos- clean all
 
 The default build uses `-std=c99 -Os -flto=auto` for 68000 and links command-line tools against libnix. The handler uses a minimal GCC startup that does not consume the DOS startup packet as a Workbench message. A dedicated linker script merges its code, data, and BSS into one stripped load segment so `build/fatso` remains suitable for both `L:fatso` and RDB `LSEG` embedding.
 
-The pristine FatFs sources live under `third_party/fatfs`. Fatso-owned configuration and integration files live under `config/fatfs`, `src/fatfs`, and `patches/fatfs`; the build copies upstream `ff.c` into `build/generated/fatfs` and applies a small checked patch there. The patch provides task-local mount state for shared RDB handler segments and the standard Windows/macOS-compatible exFAT upcase table without modifying the submodule.
+The pristine FatFs sources live under `third_party/fatfs`. Fatso-owned configuration and integration files live under `config/fatfs`, `src/fatfs`, and `patches/fatfs`; the build copies upstream `ff.c` into `build/generated/fatfs` and applies a checked patch there. The patch provides task-local mount state for shared RDB handler segments, routes mounted-volume I/O through the owning context without repeated Exec task lookup, and generates the standard Windows/macOS-compatible exFAT upcase table without modifying the submodule. Raw `f_mkfs()`/`f_fdisk()` operations retain FatFs's standard physical-drive callback ABI and use the small task binding because those paths have no mounted `FATFS` object.
 
 The FatFs configuration is size/memory oriented while keeping write, exFAT, LFN, label, protection/date, and formatting support enabled: LFN work buffers are allocated on the handler stack (`FF_USE_LFN=2`), and file data uses the shared FatFs sector window (`FF_FS_TINY=1`) instead of a private 512-byte buffer per open file.
 

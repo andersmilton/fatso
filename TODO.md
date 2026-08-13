@@ -154,6 +154,8 @@
 ## exFAT / large media roadmap
 
 - [x] Pin security-patched FatFs as a pristine submodule and apply Fatso's task-state/exFAT-format adaptations only to a generated build copy.
+- [x] Route mounted FatFs sector I/O through its embedded `FatsoVolume` context, avoiding task-registry lookup on the normal read/write path while preserving the standard raw formatter ABI.
+- [x] Revalidate the direct-context handler matrix on AmigaOS 2.05, 3.1, and 3.2.2.1, plus disposable FAT12/FAT16/FAT32/exFAT formatting on AmigaOS 3.1.
 - [x] Enable FatFs exFAT (`FF_FS_EXFAT = 1`) for small-volume experiments.
 - [x] Create and document a 64 MiB raw exFAT hardfile test recipe.
 - [x] Validate small exFAT hardfile with `fatso-probe fatfs`, manual CLI smoke test, Workbench smoke test, and `fatso-probe dostest EXFAT:FS_TEST`/equivalent mounted target.
