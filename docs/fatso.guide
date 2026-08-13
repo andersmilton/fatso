@@ -475,8 +475,19 @@ selection metadata, not FAT/exFAT payload data.
 
 Windows VHD wrapper
 
-The checked-in test images are raw HDF/IMG-style disk images.  Windows'
-built-in image mounter expects VHD/VHDX containers, not arbitrary raw
+The development test images are raw HDF/IMG-style disk images.  They can
+be regenerated without privileges or host filesystem tools by running:
+
+  AMIGA_GCC=16.1 amiga-gcc-env make test-images
+
+This uses fatso's patched FatFs core to create deterministic FAT12, FAT16,
+FAT32, and exFAT images under build/test-images, composes the mixed MBR and
+hybrid MBR/RDB images, validates their payloads and RDB chains, and writes a
+SHA-256 manifest.  make test-images-repro generates two complete sets and
+compares every image byte-for-byte.  Copy validated images to misc only when
+updating emulator fixtures.
+
+Windows' built-in image mounter expects VHD/VHDX containers, not arbitrary raw
 HDF files.  To try the same sector data on Windows, create a fixed VHD
 on the host:
 

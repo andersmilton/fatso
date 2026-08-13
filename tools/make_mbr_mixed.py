@@ -174,13 +174,33 @@ def main() -> None:
         default=0,
         help="Unit value to place in generated DOSDriver examples",
     )
+    parser.add_argument(
+        "--input-dir",
+        type=Path,
+        default=None,
+        help="directory containing the four raw filesystem payloads",
+    )
+    parser.add_argument("--output", type=Path, default=None)
+    parser.add_argument(
+        "--dosdrivers-dir",
+        type=Path,
+        default=None,
+        help="output directory for generated DOSDriver examples",
+    )
+    parser.add_argument(
+        "--no-dosdrivers",
+        action="store_true",
+        help="do not generate DOSDriver examples",
+    )
     args = parser.parse_args()
 
     root = args.root
-    misc = root / "misc"
-    out = misc / "mbr_mixed.hdf"
-    dosdir = misc / "DOSDrivers" / "MBR"
-    dosdir.mkdir(parents=True, exist_ok=True)
+    misc = args.input_dir or root / "misc"
+    out = args.output or root / "misc" / "mbr_mixed.hdf"
+    dosdir = args.dosdrivers_dir or root / "misc" / "DOSDrivers" / "MBR"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if not args.no_dosdrivers:
+        dosdir.mkdir(parents=True, exist_ok=True)
 
     fat12 = Payload("FAT12 primary", misc / "fat12_1440K.hdf", 2880, 0x01)
     fat16 = Payload("FAT16 primary", misc / "fat16_16M.hdf", 32768, 0x06)
@@ -211,14 +231,15 @@ def main() -> None:
 
     out.write_bytes(image)
 
-    for part in (p1, p2, l1, l2):
-        write_dosdriver(
-            dosdir / part.name,
-            part.name,
-            args.unit,
-            part.start,
-            part.start + part.sectors - 1,
-        )
+    if not args.no_dosdrivers:
+        for part in (p1, p2, l1, l2):
+            write_dosdriver(
+                dosdir / part.name,
+                part.name,
+                args.unit,
+                part.start,
+                part.start + part.sectors - 1,
+            )
 
     print(f"wrote {out} ({total_sectors} sectors, {len(image)} bytes)")
     print("layout:")
@@ -229,7 +250,8 @@ def main() -> None:
     print(f"    l1 FAT32:       start={l1.start} sectors={l1.sectors}")
     print(f"    ebr2:           start={ebr2}")
     print(f"    l2 exFAT:       start={l2.start} sectors={l2.sectors}")
-    print(f"wrote DOSDriver examples under {dosdir}")
+    if not args.no_dosdrivers:
+        print(f"wrote DOSDriver examples under {dosdir}")
     print("scan with:")
     print(f"  fatso-partscan uaehf.device <unit> {total_sectors}")
 

@@ -27,6 +27,8 @@ endif
 NDK32_ROOT ?= /opt/vbcc/NDK/NDK3.2
 LHA ?= /opt/homebrew/bin/lha
 PYTHON ?= python3
+HOSTCC ?= cc
+HOSTCFLAGS ?= -std=c99 -O2 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64
 VERSION := $(shell cat VERSION)
 DIST_DIR := dist/fatso-$(VERSION)
 DIST_LHA := dist/fatso-$(VERSION).lha
@@ -82,7 +84,7 @@ PROBE_OBJS = \
 	build/probe_wbtrace.o
 
 .PHONY: all check-fatfs-submodule clean release diag debug debug-break \
-	debug-break-image unsafe-log
+	debug-break-image test-images test-images-repro unsafe-log
 
 all: check-fatfs-submodule build/fatso build/fatso-probe build/fatso-format build/fatso-mount build/fatso-disco
 
@@ -208,6 +210,24 @@ build/fatso-mount: src/mount/mount.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c bui
 
 build/fatso-disco: src/tool/disco.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c build/version.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/tool/disco.c src/amiga_diskio.c -o $@
+
+build/fatso-host-format: src/host/fatfs_format.c $(FATFS_GEN)/ff.c \
+		$(FATFS_HEADERS) $(FATFS_UPCASE_H) $(FATFS_SRC)/ffunicode.c | build
+	$(HOSTCC) $(HOSTCFLAGS) -I$(FATFS_GEN) $(FATFS_CPPFLAGS) \
+		src/host/fatfs_format.c $(FATFS_GEN)/ff.c $(FATFS_SRC)/ffunicode.c -o $@
+
+test-images: build/fatso-host-format build/fatso
+	$(PYTHON) tools/regenerate_test_images.py
+
+test-images-repro: build/fatso-host-format build/fatso
+	rm -rf build/test-images-a build/test-images-b
+	$(PYTHON) tools/regenerate_test_images.py --output-dir build/test-images-a
+	$(PYTHON) tools/regenerate_test_images.py --output-dir build/test-images-b
+	cmp build/test-images-a/manifest.json build/test-images-b/manifest.json
+	@for image in fat12_1440K.hdf fat16_16M.hdf fat32_64M.hdf exfat64M.hdf mbr_mixed.hdf hybrid_mbr_rdb.hdf; do \
+		cmp build/test-images-a/$$image build/test-images-b/$$image || exit 1; \
+	done
+	@echo "test-image regeneration is byte-for-byte reproducible"
 
 release: clean all
 	rm -rf $(DIST_DIR) $(DIST_DIR).info $(DIST_LHA)

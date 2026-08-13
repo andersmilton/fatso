@@ -166,7 +166,7 @@
 - [x] Add raw FAT12/FAT16/FAT32/exFAT test images and preconfigured DOSDriver entries.
 - [x] Derive initial fallback volume name from the DOSDriver node name instead of hardcoded `FAT0`.
 - [x] Consolidate diagnostic/test tools as `fatso-probe` subcommands (`io`, `fatfs`, `mbrscan`, `rdbscan`, `dntrace`, `fsrestrace`, `dostest`, `wbtrace`).
-- [ ] Add scripted test-image regeneration.
+- [x] Add deterministic, privilege-free scripted test-image regeneration through a host build of Fatso's patched FatFs core, including raw FAT12/FAT16/FAT32/exFAT images, mixed MBR and hybrid MBR/RDB composition, structural/payload/LSEG validation, SHA-256 manifests, and byte-for-byte reproducibility checks.
 - [ ] Revisit character encoding policy for exFAT/LFN Unicode names.
 
 ## Documentation / release

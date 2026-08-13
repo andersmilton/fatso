@@ -106,7 +106,16 @@ Known remaining gaps:
 
 ## Hardfile test images
 
-The repository includes raw, non-RDB hardfile images for filesystem regression testing:
+The repository's development workspace uses raw, non-RDB hardfile images for filesystem regression testing. The image files are ignored build/test artifacts and can be regenerated locally:
+
+```sh
+AMIGA_GCC=16.1 amiga-gcc-env make test-images
+```
+
+This builds a native host formatter around the same patched FatFs core used by Fatso, creates deterministic empty FAT12/FAT16/FAT32/exFAT images under `build/test-images/`, composes `mbr_mixed.hdf` and `hybrid_mbr_rdb.hdf`, and writes `manifest.json` with sizes and SHA-256 hashes. It requires no disk attachment, root privileges, or host filesystem formatter. The generator remounts every raw filesystem through FatFs, verifies labels/types, checks that MBR/hybrid payloads are unchanged, validates RDB checksums and chains, and reconstructs the embedded LSEG payload to compare it with `build/fatso`.
+
+Use `make test-images-repro` to run the complete process twice and compare every image byte-for-byte. The generated images remain in `build/test-images-a/` and `build/test-images-b/`; copy a validated set to `misc/` explicitly when updating emulator fixtures.
+
 
 | Image | Filesystem | Size | Label | Sectors | `HighCyl` | DOSDriver |
 | --- | --- | ---: | --- | ---: | ---: | --- |
