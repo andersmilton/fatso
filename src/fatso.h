@@ -99,14 +99,22 @@ struct FatsoVolume {
     UBYTE *io_bounce;
     ULONG io_bounce_size;
     ULONG io_bounce_mem_type;
+    ULONG change_number;
     ULONG read_only;
     ULONG dirty;
     LONG write_error;
+    LONG media_error;
     struct FatsoFile *active_files;
     struct FatsoLock *active_locks;
     struct FatsoNotify *active_notifies;
     BYTE status;
     BYTE buf_mem_type_explicit;
+    BYTE change_number_support;
+    BYTE change_state_support;
+    BYTE extended_read_support;
+    BYTE extended_write_support;
+    BYTE extended_update_support;
+    BYTE media_removable;
     BYTE mounted;
     BYTE inhibited;
     BYTE device_node_detached;
@@ -119,6 +127,8 @@ void fatso_unbind_task_volume(void);
 LONG fatso_disk_open(struct FatsoVolume *vol);
 void fatso_disk_close(struct FatsoVolume *vol);
 LONG fatso_disk_sync(struct FatsoVolume *vol);
+LONG fatso_disk_check_media(struct FatsoVolume *vol);
+LONG fatso_current_media_error(void);
 
 /* handler.c */
 LONG fatso_mount(struct FatsoVolume *vol,

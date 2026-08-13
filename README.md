@@ -95,7 +95,7 @@ These results are emulator/hardfile validation, not a claim of equivalent real-h
 Known remaining gaps:
 
 - Full validation on real Amiga block devices, removable media, and write-protected media
-- Disk-change handling beyond the current basic status/probe behavior
+- Full removable-media hot-swap/re-identification: the current fail-stop path polls `TD_CHANGENUM`/`TD_CHANGESTATE`, uses `ETD_*` generation guards when available, fails closed for devices identified as removable without atomic write/update guards, latches `ERROR_NO_DISK`/`ERROR_DISK_NOT_VALIDATED`, and blocks stale objects, but replacement media still requires stale objects to close followed by inhibit/uninhibit
 - Real-device validation of the conservative always-bounced `Mask`/`BufMemType` transfer path; emulator read/write coverage is in place, but unusual non-contiguous masks may fail cleanly if Exec cannot return a suitable range
 - Optional 64-bit block-device commands (`TD_READ64`/`TD_WRITE64`, NSD/SCSI direct)
 - exFAT hardening beyond the current small-volume 32-bit-limited FatFs enablement; newly formatted exFAT volumes use the standard Windows/macOS upcase table for better host automount compatibility

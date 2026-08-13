@@ -179,6 +179,14 @@ int main(struct FatsoVolume *vol, int argc, char **argv) {
            "BufMemType=0x%08lx allocated=0x%08lx\n",
            (ULONG)vol->io_bounce, vol->io_bounce_size, vol->mask,
            vol->buf_mem_type, vol->io_bounce_mem_type);
+    printf("media change_number=%lu count_support=%lu state_support=%lu "
+           "removable=%lu etd_read=%lu etd_write=%lu etd_update=%lu "
+           "error=%ld\n",
+           vol->change_number, (ULONG)vol->change_number_support,
+           (ULONG)vol->change_state_support, (ULONG)vol->media_removable,
+           (ULONG)vol->extended_read_support,
+           (ULONG)vol->extended_write_support,
+           (ULONG)vol->extended_update_support, vol->media_error);
   }
   if (err != 0)
     return RETURN_FAIL;
@@ -220,6 +228,11 @@ int main(struct FatsoVolume *vol, int argc, char **argv) {
     f_closedir(&dir);
   }
 
+  printf("media final count=%lu removable=%lu etd_read=%lu etd_write=%lu "
+         "etd_update=%lu error=%ld\n",
+         vol->change_number, (ULONG)vol->media_removable,
+         (ULONG)vol->extended_read_support, (ULONG)vol->extended_write_support,
+         (ULONG)vol->extended_update_support, vol->media_error);
   f_unmount(FATSO_FATFS_DRIVE);
   fatso_disk_close(vol);
   return RETURN_OK;

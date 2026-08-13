@@ -1036,6 +1036,9 @@ void fatso_handle_copy_dir(struct FatsoVolume *vol, struct DosPacket *pkt) {
   struct FatsoLock *src = lock_from_bptr(vol, (BPTR)pkt->dp_Arg1);
   struct FatsoLock *dst;
 
+  if (!ensure_mounted_or_reply(vol, pkt)) {
+    return;
+  }
   if (src == NULL) {
     fatso_log("wb copy_dir invalid src=%ld", pkt->dp_Arg1);
     ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_LOCK);
@@ -1079,6 +1082,9 @@ void fatso_handle_parent(struct FatsoVolume *vol, struct DosPacket *pkt) {
   char path[FATSO_MAX_PATH];
   struct FatsoLock *parent;
 
+  if (!ensure_mounted_or_reply(vol, pkt)) {
+    return;
+  }
   if (src == NULL) {
     fatso_log("wb parent invalid src=%ld", pkt->dp_Arg1);
     ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_LOCK);
@@ -1161,6 +1167,9 @@ void fatso_handle_copy_dir_fh(struct FatsoVolume *vol, struct DosPacket *pkt) {
   struct FatsoFile *file = file_from_bptr(vol, (BPTR)pkt->dp_Arg1);
   struct FatsoLock *lock;
 
+  if (!ensure_mounted_or_reply(vol, pkt)) {
+    return;
+  }
   if (file == NULL) {
     ReplyPkt(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
     return;
@@ -1180,6 +1189,9 @@ void fatso_handle_parent_fh(struct FatsoVolume *vol, struct DosPacket *pkt) {
   char path[FATSO_MAX_PATH];
   struct FatsoLock *parent;
 
+  if (!ensure_mounted_or_reply(vol, pkt)) {
+    return;
+  }
   if (file == NULL) {
     ReplyPkt(pkt, DOSFALSE, ERROR_BAD_STREAM_NAME);
     return;

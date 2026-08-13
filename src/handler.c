@@ -182,6 +182,12 @@ static void remove_all_notifies(struct FatsoVolume *vol) {
 }
 
 LONG fatso_map_fresult(FRESULT result) {
+  LONG media_error = fatso_current_media_error();
+
+  if (media_error != 0 && (result == FR_DISK_ERR || result == FR_NOT_READY ||
+                           result == FR_INVALID_OBJECT))
+    return media_error;
+
   switch (result) {
   case FR_OK:
     return 0;
@@ -678,6 +684,11 @@ LONG fatso_ensure_mounted(struct FatsoVolume *vol) {
 #endif
 
   TRACE0("ensure_mounted enter");
+  if (vol->io != NULL) {
+    err = fatso_disk_check_media(vol);
+    if (err != 0)
+      return err;
+  }
   if (vol->io == NULL) {
     TRACE0("opening disk");
     err = fatso_disk_open(vol);
@@ -769,12 +780,14 @@ static void handle_inhibit(struct FatsoVolume *vol, struct DosPacket *pkt) {
     }
     err = 0;
     if (vol->mounted) {
-      err = fatso_sync_open_files(vol);
-      if (err == 0)
-        err = fatso_disk_sync(vol);
+      if (vol->media_error == 0) {
+        err = fatso_sync_open_files(vol);
+        if (err == 0)
+          err = fatso_disk_sync(vol);
+      }
       if (err == 0) {
         FRESULT fres = f_unmount(FATSO_FATFS_DRIVE);
-        if (fres != FR_OK)
+        if (fres != FR_OK && vol->media_error == 0)
           err = fatso_map_fresult(fres);
         else
           vol->mounted = FALSE;
@@ -813,6 +826,8 @@ static void handle_current_volume(struct FatsoVolume *vol,
     try_pending_volume_register(vol);
   }
 
+  /* Retain an old public volume identity while DOS still owns locks referring
+     to it. Media-backed operations remain blocked by the generation latch. */
   if (vol->volume_node != NULL) {
     ReplyPkt(pkt, MKBADDR(vol->volume_node), 0);
   } else {
@@ -2042,13 +2057,12 @@ static void handle_packet(struct FatsoVolume *vol, struct DosPacket *pkt,
     break;
 
   case ACTION_DISK_CHANGE:
-    /* This packet is used by DOS/Workbench disk-change handling.  Until we
-       track removable-media change counters, report no change for the current
-       mounted media; claiming a change here can make Workbench discard/close
-       open volume windows after ordinary file operations. */
-    fatso_log("wb disk_change arg1=%ld arg2=%ld arg3=%ld arg4=%ld -> nochange",
+    /* Packet 33 requests handler-specific media re-identification; it is not a
+       change-status query. Keep it unsupported until Fatso can publish a new
+       volume epoch while stale locks from the removed medium still exist. */
+    fatso_log("wb disk_change unsupported arg1=%ld arg2=%ld arg3=%ld arg4=%ld",
               pkt->dp_Arg1, pkt->dp_Arg2, pkt->dp_Arg3, pkt->dp_Arg4);
-    ReplyPkt(pkt, DOSFALSE, 0);
+    ReplyPkt(pkt, DOSFALSE, ERROR_ACTION_NOT_KNOWN);
     break;
 
   case ACTION_ADD_NOTIFY: {

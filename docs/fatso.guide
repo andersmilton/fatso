@@ -651,6 +651,24 @@ Block transfer constraints
   Unusual non-contiguous masks can fail mount cleanly if Exec cannot return a
   suitable memory range.
 
+Removable-media safety
+
+  Fatso samples TD_CHANGENUM and TD_CHANGESTATE when the device supports them.
+  Enhanced ETD_READ, ETD_WRITE, and ETD_UPDATE commands carry the sampled media
+  generation so capable removable devices can reject a swap atomically.  Fixed
+  devices may fall back to classic commands; devices successfully identified
+  as removable fail closed if a change counter or atomic enhanced writes and
+  updates are unavailable.  A detected removal or
+  replacement latches ERROR_NO_DISK or ERROR_DISK_NOT_VALIDATED, invalidates
+  FatFs status, and blocks stale file/lock operations while still allowing
+  handles and locks to be closed.
+
+  This is a fail-stop safety foundation, not complete hot-swap support.  After
+  stale objects have been released, inhibit and uninhibit the device to discard
+  the old FatFs/device state before accessing replacement media.  Publishing a
+  new volume epoch automatically and validating real removable hardware remain
+  outstanding.
+
 Limitations
 
   - The standard Format command may not expose fatso's private format
