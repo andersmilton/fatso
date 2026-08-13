@@ -777,6 +777,10 @@ fatso-probe dostest root [volume:path]
 fatso-probe dostest metadata [volume:path]
 fatso-probe dostest semantics [volume:path]
 fatso-probe dostest observe [volume:path]
+fatso-probe dostest diskfull [volume:path]
+fatso-probe dostest writeprotect-create [volume:path]
+fatso-probe dostest writeprotect-check [volume:path]
+fatso-probe dostest writeprotect-cleanup [volume:path]
 fatso-probe dostest persist-create [volume:path]
 fatso-probe dostest persist-check [volume:path]
 ```
@@ -784,6 +788,10 @@ fatso-probe dostest persist-check [volume:path]
 `semantics` combines the `sharing`, `names`, `root`, and `metadata` suites. Lines beginning with `OBSERVE` record platform behavior whose policy is not yet asserted; they do not affect the pass/fail result.
 
 `observe` is a non-asserting reference-filesystem comparison suite for Fatso, FFS, PFS3AIO, and similar handlers. It records lock/open sharing, rename/delete, descendant-lock, and root-operation results with their `IoErr()` values. Setup or cleanup failures still fail the run, so `OBSERVATION SUITE COMPLETED` means that the measurements are usable, not that any particular filesystem policy was expected.
+
+`diskfull` is a destructive capacity/recovery test intended only for a disposable small image. It refuses to run when the target reports more than 8 MiB free. The suite fills one fixture file, verifies short-write `ERROR_DISK_FULL` reporting and committed data, deletes the filler, confirms free-space recovery, and verifies that ordinary writes work afterward.
+
+Write-protected-media coverage is a three-phase workflow. Run `writeprotect-create` while writable, remount/restart with the image write-protected and run `writeprotect-check`, then restore writable mode and run `writeprotect-cleanup`. The check verifies `ID_WRITE_PROTECTED`, read access, and rejection of update/create/delete/rename/metadata/`ACTION_FORMAT` operations with `ERROR_DISK_WRITE_PROTECTED`. It suppresses expected DOS requesters during the negative checks.
 
 Typical emulator workflow:
 

@@ -124,8 +124,8 @@
   - [ ] disk changed while mounted
   - [ ] stale locks/filehandles after media change
 - [ ] Improve disk-change/write-protect probing and user-visible error behavior.
-- [ ] Add disk-full regression coverage with a small test image.
-- [ ] Validate behavior on write-protected media/images.
+- [x] Add guarded `fatso-probe dostest diskfull` regression coverage for short-write `ERROR_DISK_FULL` reporting, committed data, cleanup, free-space recovery, and subsequent writes on a disposable small FAT12 image.
+- [x] Validate read and mutation behavior on a write-protected hybrid image, including `Info()` state, open/create/delete/rename/metadata/format rejection, requester suppression, writable cleanup, and post-remount regression coverage.
 
 ### Hardware transfer constraints
 

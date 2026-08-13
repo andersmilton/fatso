@@ -713,6 +713,12 @@ Focused semantic modes
   fatso-probe dostest metadata FAT0:FS_METADATA
   fatso-probe dostest semantics FAT0:FS_SEMANTICS
   fatso-probe dostest observe FAT0:FS_OBSERVE
+  fatso-probe dostest diskfull FAT12:FS_DISKFULL
+  fatso-probe dostest writeprotect-create FAT12:FS_WRITEPROTECT
+  ; remount/restart read-only
+  fatso-probe dostest writeprotect-check FAT12:FS_WRITEPROTECT
+  ; restore writable mode and remount/restart
+  fatso-probe dostest writeprotect-cleanup FAT12:FS_WRITEPROTECT
 
 The semantics mode combines the other four focused suites.  They cover
 multiple locks and open-object mutation, locked directories and
@@ -726,6 +732,19 @@ PFS3AIO, and similar handlers.  It records sharing, rename/delete,
 descendant-lock, and root-operation results with IoErr values.  Fixture
 setup and cleanup are still checked, so OBSERVATION SUITE COMPLETED means
 the measurements are usable rather than that a policy was expected.
+
+The diskfull mode is destructive and intended only for a disposable small
+image.  It refuses targets with more than 8 MiB free.  It fills one test
+file, checks short-write ERROR_DISK_FULL reporting and committed data,
+deletes the filler, verifies free-space recovery, and confirms that normal
+writes work afterward.
+
+Write-protected-media coverage has three phases.  Create fixtures while
+writable, remount or restart with the image write-protected and run the
+check, then restore writable mode and run cleanup.  The check verifies
+ID_WRITE_PROTECTED, readable existing data, and rejection of update,
+create, delete, rename, metadata, and ACTION_FORMAT operations with
+ERROR_DISK_WRITE_PROTECTED.  Expected DOS requesters are suppressed.
 
 Persistence mode
 
@@ -997,7 +1016,8 @@ fatso-probe
   fatso-probe fsrestrace
   fatso-probe voltrace
   fatso-probe dostest [mode] [volume:path]
-      modes: sharing, names, root, metadata, semantics, observe,
+      modes: sharing, names, root, metadata, semantics, observe, diskfull,
+             writeprotect-create, writeprotect-check, writeprotect-cleanup,
              persist-create, persist-check
   fatso-probe wbtrace [volume:path]
 

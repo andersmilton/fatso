@@ -10,6 +10,7 @@
 #include <dos/dosextens.h>
 #include <exec/types.h>
 #include <proto/dos.h>
+#include <proto/exec.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -92,6 +93,43 @@ static LONG direct_delete_component(BPTR base, const char *name,
   memcpy(&DIRECT_PACKET_BSTR[1], name, len);
   result = DoPkt(fl->fl_Task, ACTION_DELETE_OBJECT, (LONG)base,
                  (LONG)MKBADDR(DIRECT_PACKET_BSTR), 0, 0, 0);
+  if (err_out != NULL)
+    *err_out = result == 0 ? IoErr() : 0;
+  return result;
+}
+
+static LONG direct_format_volume(const char *path, const char *label,
+                                 LONG *err_out) {
+  struct FileLock *fl;
+  struct MsgPort *task;
+  BPTR lock;
+  ULONG len = strlen(label);
+  LONG result;
+
+  if (len > 255) {
+    if (err_out != NULL)
+      *err_out = ERROR_INVALID_COMPONENT_NAME;
+    return 0;
+  }
+  lock = Lock((STRPTR)path, ACCESS_READ);
+  if (lock == 0) {
+    if (err_out != NULL)
+      *err_out = IoErr();
+    return 0;
+  }
+  fl = (struct FileLock *)BADDR(lock);
+  task = fl != NULL ? fl->fl_Task : NULL;
+  UnLock(lock);
+  if (task == NULL) {
+    if (err_out != NULL)
+      *err_out = ERROR_INVALID_LOCK;
+    return 0;
+  }
+
+  DIRECT_PACKET_BSTR[0] = (UBYTE)len;
+  memcpy(&DIRECT_PACKET_BSTR[1], label, len);
+  result =
+      DoPkt(task, ACTION_FORMAT, (LONG)MKBADDR(DIRECT_PACKET_BSTR), 0, 0, 0, 0);
   if (err_out != NULL)
     *err_out = result == 0 ? IoErr() : 0;
   return result;
@@ -409,6 +447,35 @@ static int examine_size_matches(const char *path, LONG expected_size) {
   FreeDosObject(DOS_FIB, fib);
   UnLock(lock);
   return ok;
+}
+
+static int get_info_data(const char *path, struct InfoData *info) {
+  BPTR lock;
+  int ok;
+
+  lock = Lock((STRPTR)path, ACCESS_READ);
+  if (lock == 0) {
+    printf("  Lock for Info failed IoErr=%ld\n", IoErr());
+    return 0;
+  }
+  memset(info, 0, sizeof(*info));
+  ok = Info(lock, info) != 0;
+  if (!ok)
+    printf("  Info failed IoErr=%ld\n", IoErr());
+  UnLock(lock);
+  return ok;
+}
+
+static int get_space_info(const char *path, LONG *blocks_out, LONG *used_out,
+                          LONG *block_size_out) {
+  static struct InfoData info;
+
+  if (!get_info_data(path, &info))
+    return 0;
+  *blocks_out = info.id_NumBlocks;
+  *used_out = info.id_NumBlocksUsed;
+  *block_size_out = info.id_BytesPerBlock;
+  return 1;
 }
 
 static int examine_protection_has(const char *path, LONG set_mask,
@@ -1359,6 +1426,123 @@ static void test_large_file(void) {
   report(DeleteFile((STRPTR)path) != 0, "delete large file");
 }
 
+static void test_disk_full_recovery(void) {
+  enum { FILL_CHUNK = 32768, MAX_FREE_BYTES = 8 * 1024 * 1024 };
+  static unsigned char fill[FILL_CHUNK];
+  static char filler_path[BUF_SIZE];
+  static char recovery_path[BUF_SIZE];
+  LONG initial_blocks;
+  LONG initial_used;
+  LONG block_size;
+  LONG final_blocks = -1;
+  LONG final_used = -1;
+  LONG final_block_size = -1;
+  LONG free_blocks;
+  LONG max_iterations;
+  LONG iteration;
+  LONG wrote = -1;
+  LONG err = 0;
+  LONG total = 0;
+  LONG close_result;
+  BPTR fh;
+  int hit_full = 0;
+  int prefix_ok = 0;
+
+  printf("TEST disk-full short write and recovery (disposable small volume)\n");
+  join_path(filler_path, TEST_DIR, "disk-full.bin");
+  join_path(recovery_path, TEST_DIR, "disk-full-recovery.tmp");
+  cleanup_path(filler_path);
+  cleanup_path(recovery_path);
+
+  if (!get_space_info(TEST_DIR, &initial_blocks, &initial_used, &block_size)) {
+    report(0, "query initial free space");
+    return;
+  }
+  free_blocks = initial_blocks - initial_used;
+  printf("  Initial space blocks=%ld used=%ld free=%ld block-size=%ld\n",
+         initial_blocks, initial_used, free_blocks, block_size);
+  if (free_blocks <= 0 || block_size <= 0 ||
+      free_blocks > MAX_FREE_BYTES / block_size) {
+    printf("  Refusing disk-full test: target must have 1..%ld free bytes\n",
+           (LONG)MAX_FREE_BYTES);
+    report(0, "disk-full target passes small-volume safety guard");
+    return;
+  }
+  report(1, "disk-full target passes small-volume safety guard");
+
+  memset(fill, 0xa5, sizeof(fill));
+  max_iterations = (free_blocks * block_size) / FILL_CHUNK + 3;
+  fh = Open((STRPTR)filler_path, MODE_NEWFILE);
+  if (fh == 0) {
+    printf("  Open disk-full filler failed IoErr=%ld\n", IoErr());
+    report(0, "open disk-full filler");
+    return;
+  }
+
+  for (iteration = 0; iteration < max_iterations; iteration++) {
+    wrote = Write(fh, fill, FILL_CHUNK);
+    err = wrote < FILL_CHUNK ? IoErr() : 0;
+    if (wrote > 0)
+      total += wrote;
+    if (wrote < FILL_CHUNK) {
+      hit_full = 1;
+      break;
+    }
+  }
+  close_result = Close(fh);
+
+  printf("  Fill result total=%ld final-write=%ld IoErr=%ld iterations=%ld\n",
+         total, wrote, err, iteration + 1);
+  report(hit_full, "disk-full fill terminates with a short write");
+  report(wrote >= 0 && wrote < FILL_CHUNK && err == ERROR_DISK_FULL,
+         "short write reports ERROR_DISK_FULL");
+  report(close_result != 0, "close partially written full-disk file");
+  report(examine_size_matches(filler_path, total),
+         "full-disk file size matches committed byte count");
+
+  fh = Open((STRPTR)filler_path, MODE_OLDFILE);
+  if (fh != 0) {
+    unsigned char prefix[16];
+    LONG got = Read(fh, prefix, sizeof(prefix));
+
+    prefix_ok = got == (LONG)sizeof(prefix) &&
+                memcmp(prefix, fill, sizeof(prefix)) == 0;
+    Close(fh);
+  }
+  report(prefix_ok, "partially written full-disk file remains readable");
+
+  fh = Open((STRPTR)recovery_path, MODE_NEWFILE);
+  if (fh != 0) {
+    wrote = Write(fh, fill, 1);
+    err = wrote < 1 ? IoErr() : 0;
+    Close(fh);
+  } else {
+    wrote = -1;
+    err = IoErr();
+  }
+  report(wrote < 1 && err == ERROR_DISK_FULL,
+         "new allocation fails with ERROR_DISK_FULL while full");
+
+  printf("  Cleanup: deleting filler to release allocated clusters\n");
+  report(DeleteFile((STRPTR)filler_path) != 0,
+         "delete filler and release full-disk allocation");
+  printf("  Cleanup: deleting zero-length allocation probe\n");
+  report(DeleteFile((STRPTR)recovery_path) != 0,
+         "delete zero-length full-disk allocation probe");
+  report(
+      get_space_info(TEST_DIR, &final_blocks, &final_used, &final_block_size),
+      "query free space after deleting filler");
+  report(final_blocks == initial_blocks && final_block_size == block_size &&
+             final_used <= initial_used,
+         "free-space accounting recovers after deleting filler");
+
+  report(write_file(recovery_path, "recovered\n"),
+         "ordinary write succeeds after disk-full recovery");
+  report(read_file_equals(recovery_path, "recovered\n"),
+         "recovery file remains readable");
+  report(DeleteFile((STRPTR)recovery_path) != 0, "delete recovery file");
+}
+
 static void test_mode_readwrite_create(void) {
   char path[BUF_SIZE];
   BPTR fh;
@@ -1463,6 +1647,151 @@ static int check_persistence_set(void) {
   report(DeleteFile((STRPTR)PERSIST_DIR) != 0, "delete persistence directory");
   DeleteFile(TEST_DIR);
 
+  return failures == 0;
+}
+
+static int create_writeprotect_set(void) {
+  static char file_path[BUF_SIZE];
+  static char dir_path[BUF_SIZE];
+  static char child_path[BUF_SIZE];
+  BPTR lock;
+
+  if (!ensure_test_dir())
+    return 0;
+
+  join_path(file_path, TEST_DIR, "protected-source.tmp");
+  join_path(dir_path, TEST_DIR, "protected-dir");
+  join_path(child_path, dir_path, "child.tmp");
+  cleanup_path(child_path);
+  cleanup_path(dir_path);
+  cleanup_path(file_path);
+
+  report(write_file(file_path, "write-protect fixture\n"),
+         "create write-protect file fixture");
+  lock = CreateDir((STRPTR)dir_path);
+  report(lock != 0, "create write-protect directory fixture");
+  if (lock != 0)
+    UnLock(lock);
+  report(write_file(child_path, "write-protect child\n"),
+         "create write-protect child fixture");
+  return failures == 0;
+}
+
+static int check_writeprotected_set(void) {
+  static struct InfoData info;
+  struct Process *process = (struct Process *)FindTask(NULL);
+  APTR old_window = process != NULL ? process->pr_WindowPtr : NULL;
+  static char file_path[BUF_SIZE];
+  static char renamed_path[BUF_SIZE];
+  static char new_file_path[BUF_SIZE];
+  static char new_dir_path[BUF_SIZE];
+  static char child_path[BUF_SIZE];
+  struct DateStamp date;
+  BPTR lock;
+  BPTR fh;
+  LONG result;
+  LONG err;
+
+  join_path(file_path, TEST_DIR, "protected-source.tmp");
+  join_path(renamed_path, TEST_DIR, "protected-renamed.tmp");
+  join_path(new_file_path, TEST_DIR, "protected-new.tmp");
+  join_path(new_dir_path, TEST_DIR, "protected-new-dir");
+  join_path(child_path, TEST_DIR, "protected-dir/child.tmp");
+
+  printf("TEST write-protected media behavior\n");
+  if (process != NULL)
+    process->pr_WindowPtr = (APTR)-1;
+  report(get_info_data(TEST_DIR, &info), "query write-protected disk state");
+  report(info.id_DiskState == ID_WRITE_PROTECTED,
+         "Info reports ID_WRITE_PROTECTED");
+  report(read_file_equals(file_path, "write-protect fixture\n"),
+         "existing file remains readable");
+  report(read_file_equals(child_path, "write-protect child\n"),
+         "existing child remains readable");
+
+  fh = Open((STRPTR)file_path, MODE_READWRITE);
+  err = fh == 0 ? IoErr() : 0;
+  if (fh != 0)
+    Close(fh);
+  report_failed_with_error(fh, err, ERROR_DISK_WRITE_PROTECTED,
+                           "update open fails on write-protected media");
+
+  fh = Open((STRPTR)new_file_path, MODE_NEWFILE);
+  err = fh == 0 ? IoErr() : 0;
+  if (fh != 0)
+    Close(fh);
+  report_failed_with_error(fh, err, ERROR_DISK_WRITE_PROTECTED,
+                           "new file create fails on write-protected media");
+
+  lock = CreateDir((STRPTR)new_dir_path);
+  err = lock == 0 ? IoErr() : 0;
+  if (lock != 0)
+    UnLock(lock);
+  report_failed_with_error(lock, err, ERROR_DISK_WRITE_PROTECTED,
+                           "directory create fails on write-protected media");
+
+  result = DeleteFile((STRPTR)file_path);
+  err = result == 0 ? IoErr() : 0;
+  report_failed_with_error(result, err, ERROR_DISK_WRITE_PROTECTED,
+                           "delete fails on write-protected media");
+
+  result = Rename((STRPTR)file_path, (STRPTR)renamed_path);
+  err = result == 0 ? IoErr() : 0;
+  report_failed_with_error(result, err, ERROR_DISK_WRITE_PROTECTED,
+                           "rename fails on write-protected media");
+
+  result = SetProtection((STRPTR)file_path, FIBF_WRITE);
+  err = result == 0 ? IoErr() : 0;
+  report_failed_with_error(result, err, ERROR_DISK_WRITE_PROTECTED,
+                           "SetProtection fails on write-protected media");
+
+  make_test_datestamp(&date, 2001, 2, 3, 4, 5, 6);
+  result = SetFileDate((STRPTR)file_path, &date);
+  err = result == 0 ? IoErr() : 0;
+  report_failed_with_error(result, err, ERROR_DISK_WRITE_PROTECTED,
+                           "SetFileDate fails on write-protected media");
+
+  result = direct_format_volume(TEST_DIR, "WPFORMAT", &err);
+  report_failed_with_error(result, err, ERROR_DISK_WRITE_PROTECTED,
+                           "ACTION_FORMAT fails on write-protected media");
+
+  report(read_file_equals(file_path, "write-protect fixture\n"),
+         "failed mutations leave file intact");
+  lock = Lock((STRPTR)new_file_path, ACCESS_READ);
+  if (lock != 0)
+    UnLock(lock);
+  report(lock == 0, "failed create leaves no file");
+  lock = Lock((STRPTR)new_dir_path, ACCESS_READ);
+  if (lock != 0)
+    UnLock(lock);
+  report(lock == 0, "failed create leaves no directory");
+  if (process != NULL)
+    process->pr_WindowPtr = old_window;
+  return failures == 0;
+}
+
+static int cleanup_writeprotect_set(void) {
+  static char file_path[BUF_SIZE];
+  static char renamed_path[BUF_SIZE];
+  static char new_file_path[BUF_SIZE];
+  static char dir_path[BUF_SIZE];
+  static char new_dir_path[BUF_SIZE];
+  static char child_path[BUF_SIZE];
+
+  join_path(file_path, TEST_DIR, "protected-source.tmp");
+  join_path(renamed_path, TEST_DIR, "protected-renamed.tmp");
+  join_path(new_file_path, TEST_DIR, "protected-new.tmp");
+  join_path(dir_path, TEST_DIR, "protected-dir");
+  join_path(new_dir_path, TEST_DIR, "protected-new-dir");
+  join_path(child_path, dir_path, "child.tmp");
+
+  cleanup_path(child_path);
+  cleanup_path(file_path);
+  cleanup_path(renamed_path);
+  cleanup_path(new_file_path);
+  cleanup_path(dir_path);
+  cleanup_path(new_dir_path);
+  report(DeleteFile(TEST_DIR) != 0, "remove write-protect fixture directory");
   return failures == 0;
 }
 
@@ -2448,10 +2777,14 @@ static void run_default_tests(void) {
 
 static int is_dostest_mode(const char *arg) {
   return strcmp(arg, "persist-create") == 0 ||
-         strcmp(arg, "persist-check") == 0 || strcmp(arg, "sharing") == 0 ||
-         strcmp(arg, "names") == 0 || strcmp(arg, "root") == 0 ||
-         strcmp(arg, "metadata") == 0 || strcmp(arg, "semantics") == 0 ||
-         strcmp(arg, "observe") == 0;
+         strcmp(arg, "persist-check") == 0 ||
+         strcmp(arg, "writeprotect-create") == 0 ||
+         strcmp(arg, "writeprotect-check") == 0 ||
+         strcmp(arg, "writeprotect-cleanup") == 0 ||
+         strcmp(arg, "sharing") == 0 || strcmp(arg, "names") == 0 ||
+         strcmp(arg, "root") == 0 || strcmp(arg, "metadata") == 0 ||
+         strcmp(arg, "semantics") == 0 || strcmp(arg, "observe") == 0 ||
+         strcmp(arg, "diskfull") == 0;
 }
 
 static void run_semantics_mode(const char *mode) {
@@ -2501,6 +2834,35 @@ int main(int argc, char **argv) {
     return RETURN_FAIL;
   }
 
+  if (mode != NULL && strcmp(mode, "writeprotect-create") == 0) {
+    if (create_writeprotect_set()) {
+      printf("WRITE-PROTECT FIXTURES CREATED; remount read-only, then run: "
+             "fatso-probe dostest writeprotect-check %s\n",
+             TEST_DIR);
+      return RETURN_OK;
+    }
+    printf("WRITE-PROTECT FIXTURE CREATE FAILED failures=%d\n", failures);
+    return RETURN_FAIL;
+  }
+
+  if (mode != NULL && strcmp(mode, "writeprotect-check") == 0) {
+    if (check_writeprotected_set()) {
+      printf("ALL WRITE-PROTECTED MEDIA TESTS PASSED\n");
+      return RETURN_OK;
+    }
+    printf("WRITE-PROTECTED MEDIA TESTS FAILED failures=%d\n", failures);
+    return RETURN_FAIL;
+  }
+
+  if (mode != NULL && strcmp(mode, "writeprotect-cleanup") == 0) {
+    if (cleanup_writeprotect_set()) {
+      printf("WRITE-PROTECT FIXTURES REMOVED\n");
+      return RETURN_OK;
+    }
+    printf("WRITE-PROTECT FIXTURE CLEANUP FAILED failures=%d\n", failures);
+    return RETURN_FAIL;
+  }
+
   if (!ensure_test_dir()) {
     return RETURN_FAIL;
   }
@@ -2509,6 +2871,8 @@ int main(int argc, char **argv) {
     run_default_tests();
   } else if (strcmp(mode, "observe") == 0) {
     observe_reference_semantics();
+  } else if (strcmp(mode, "diskfull") == 0) {
+    test_disk_full_recovery();
   } else {
     run_semantics_mode(mode);
   }

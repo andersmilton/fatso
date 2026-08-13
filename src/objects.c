@@ -1745,7 +1745,7 @@ void fatso_handle_write(struct FatsoVolume *vol, struct DosPacket *pkt) {
     notify_path_and_parent(vol, file->path);
   }
 
-  ReplyPkt(pkt, (LONG)actual, 0);
+  ReplyPkt(pkt, (LONG)actual, actual < requested ? ERROR_DISK_FULL : 0);
 }
 
 static int file_offset_from_mode(struct FatsoFile *file, LONG pos, LONG mode,
