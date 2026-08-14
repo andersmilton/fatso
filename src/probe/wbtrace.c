@@ -116,6 +116,8 @@ static int run_identity_trace(const char *device_path) {
   LONG current_error;
   LONG action_disk_type;
   LONG action_disk_type_error;
+  struct Process *process;
+  APTR old_window;
   int identity_matches;
 
   if (device_path == NULL || device_path[0] == '\0') {
@@ -165,6 +167,11 @@ static int run_identity_trace(const char *device_path) {
     return RETURN_FAIL;
   }
 
+  process = (struct Process *)FindTask(NULL);
+  old_window = process != NULL ? process->pr_WindowPtr : NULL;
+  if (process != NULL)
+    process->pr_WindowPtr = (APTR)-1;
+
   disk_result =
       DoPkt(task, ACTION_DISK_INFO, (LONG)MKBADDR(disk_info), 0, 0, 0, 0);
   disk_error = IoErr();
@@ -202,6 +209,9 @@ static int run_identity_trace(const char *device_path) {
     }
     UnLock(root);
   }
+
+  if (process != NULL)
+    process->pr_WindowPtr = old_window;
 
   printf("IDENTITY compare disk-info=%lx current=%lx root-lock=%lx "
          "action-info=%lx\n",

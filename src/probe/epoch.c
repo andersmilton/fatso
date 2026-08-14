@@ -83,24 +83,33 @@ int main(int argc, char **argv) {
   LONG error;
   int failed = 0;
 
+  process = (struct Process *)FindTask(NULL);
+  old_window = process != NULL ? process->pr_WindowPtr : NULL;
+  if (process != NULL)
+    process->pr_WindowPtr = (APTR)-1;
+
   if (argc > 1 && strcmp(argv[1], "reidentify") == 0) {
     volume = argc > 2 ? argv[2] : "FAT0:";
     task = DeviceProc((STRPTR)volume);
     if (task == NULL) {
       printf("DeviceProc(%s) failed IoErr=%ld\n", volume, IoErr());
+      if (process != NULL)
+        process->pr_WindowPtr = old_window;
       return RETURN_FAIL;
     }
     error = force_reidentify(task);
+    if (process != NULL)
+      process->pr_WindowPtr = old_window;
     return error == 0 ? RETURN_OK : RETURN_FAIL;
   }
 
   volume = argc > 1 ? argv[1] : "FAT0:";
-  process = (struct Process *)FindTask(NULL);
-  old_window = process != NULL ? process->pr_WindowPtr : NULL;
   snprintf(path, sizeof(path), "%sEPOCH-A.TXT", volume);
   fh = (struct FileHandle *)BADDR(Open((STRPTR)path, MODE_NEWFILE));
   if (fh == NULL) {
     printf("FAIL create %s IoErr=%ld\n", path, IoErr());
+    if (process != NULL)
+      process->pr_WindowPtr = old_window;
     return RETURN_FAIL;
   }
   Write(MKBADDR(fh), "A", 1);
@@ -116,6 +125,8 @@ int main(int argc, char **argv) {
       UnLock(old_lock);
     if (fh != NULL)
       Close(MKBADDR(fh));
+    if (process != NULL)
+      process->pr_WindowPtr = old_window;
     return RETURN_FAIL;
   }
   task = public->fl_Task;
@@ -123,8 +134,6 @@ int main(int argc, char **argv) {
   printf("EPOCH READY old_lock=%lx old_file=%lx old_volume=%lx\n",
          (ULONG)old_lock, (ULONG)fh, (ULONG)old_volume);
   fflush(stdout);
-  if (process != NULL)
-    process->pr_WindowPtr = (APTR)-1;
 
   if (!wait_for_signal(eject_signal)) {
     Close(MKBADDR(fh));

@@ -947,16 +947,17 @@ static LONG reidentify_media(struct FatsoVolume *vol) {
 
 static void handle_current_volume(struct FatsoVolume *vol,
                                   struct DosPacket *pkt) {
-  if (fatso_ensure_mounted(vol) == 0) {
+  LONG err = fatso_ensure_mounted(vol);
+
+  if (err == 0)
     try_pending_volume_register(vol);
-  }
 
   /* Retain an old public volume identity while DOS still owns locks referring
      to it. Media-backed operations require the current volume-node epoch. */
-  if (vol->volume_node != NULL) {
+  if (vol->volume_in_list && vol->volume_node != NULL) {
     ReplyPkt(pkt, MKBADDR(vol->volume_node), 0);
   } else {
-    ReplyPkt(pkt, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
+    ReplyPkt(pkt, DOSFALSE, err != 0 ? err : ERROR_DEVICE_NOT_MOUNTED);
   }
 }
 
@@ -1903,6 +1904,10 @@ static void handle_startup(struct FatsoVolume *vol, struct DosPacket *pkt) {
     FATSO_DEBUG_BREAK(8);
     if (mount_err == 0) {
       try_pending_volume_register(vol);
+      ReplyPkt(pkt, DOSTRUE, 0);
+    } else if (mount_err == ERROR_NO_DISK) {
+      /* An empty removable drive is a valid startup state. Keep the handler
+         attached so a later access can mount and publish inserted media. */
       ReplyPkt(pkt, DOSTRUE, 0);
     } else {
       ReplyPkt(pkt, DOSFALSE, mount_err);
