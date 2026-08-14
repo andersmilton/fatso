@@ -82,6 +82,7 @@ PROBE_OBJS = \
 	build/probe_io.o \
 	build/probe_device_queue.o \
 	build/probe_device_route.o \
+	build/probe_device_hook.o \
 	build/probe_fatfs.o \
 	build/probe_partscan.o \
 	build/probe_rdbscan.o \
@@ -173,7 +174,7 @@ build/fatso: $(HANDLER_STARTUP_OBJ) $(OBJS) tools/fatso-gcc.ld
 $(DEVICE_STARTUP_OBJ): src/device/fatso_device_startup.S | build
 	$(CC) $(CPPFLAGS) $(ASFLAGS) -c $< -o $@
 
-$(DEVICE_OBJ): src/device/fatso_device.c src/device/fatso_media_classify.h build/version.h | build
+$(DEVICE_OBJ): src/device/fatso_device.c src/device/fatso_device.h src/device/fatso_media_classify.h build/version.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 $(DEVICE_CLASSIFY_OBJ): src/device/fatso_media_classify.c src/device/fatso_media_classify.h | build
@@ -200,6 +201,9 @@ build/probe_device_queue.o: src/probe/device_queue.c | build
 
 build/probe_device_route.o: src/probe/device_route.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_device_route_main -c $< -o $@
+
+build/probe_device_hook.o: src/probe/device_hook.c src/device/fatso_device.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_device_hook_main -c $< -o $@
 
 build/probe_fatfs.o: src/probe/fatfs_probe.c $(FATSO_HEADER_DEPS) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_fatfs_main -c src/probe/fatfs_probe.c -o $@
