@@ -1,0 +1,296 @@
+/*
+ * fatso - AmigaOS FAT/exFAT filehandler.
+ * Copyright (c) 2026 Anders Milton/UHC.
+ * SPDX-License-Identifier: MIT
+ *
+ * Visibility and logical change-epoch probe for fatso.device.
+ */
+
+#include <devices/trackdisk.h>
+#include <dos/dos.h>
+#include <exec/io.h>
+#include <exec/memory.h>
+#include <proto/exec.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define ROUTE_UNIT_COUNT 2
+#define ROUTE_FAT_UNIT 0
+#define ROUTE_NATIVE_UNIT 1
+#define SECTOR_SIZE 512
+
+struct RouteUnit {
+  struct IOExtTD *io;
+  UBYTE *buffer;
+  ULONG change;
+  ULONG state;
+  int opened;
+};
+
+static void prepare_command(struct IOExtTD *io, UWORD command, APTR data,
+                            ULONG length, ULONG offset) {
+  io->iotd_Req.io_Command = command;
+  io->iotd_Req.io_Flags = 0;
+  io->iotd_Req.io_Error = 0;
+  io->iotd_Req.io_Actual = 0;
+  io->iotd_Req.io_Length = length;
+  io->iotd_Req.io_Data = data;
+  io->iotd_Req.io_Offset = offset;
+  io->iotd_Count = 0;
+  io->iotd_SecLabel = NULL;
+}
+
+static LONG query_value(struct RouteUnit *unit, UWORD command, ULONG *value) {
+  prepare_command(unit->io, command, NULL, 0, 0);
+  DoIO((struct IORequest *)unit->io);
+  if (unit->io->iotd_Req.io_Error == 0)
+    *value = unit->io->iotd_Req.io_Actual;
+  return unit->io->iotd_Req.io_Error;
+}
+
+static LONG read_with_command(struct RouteUnit *unit, UWORD command,
+                              ULONG maximum_change) {
+  prepare_command(unit->io, command, unit->buffer, SECTOR_SIZE, 0);
+  unit->io->iotd_Count = maximum_change;
+  DoIO((struct IORequest *)unit->io);
+  return unit->io->iotd_Req.io_Error;
+}
+
+static LONG read_visible_with_retry(struct RouteUnit *unit, UWORD command,
+                                    ULONG maximum_change) {
+  LONG error = TDERR_NotSpecified;
+  int attempt;
+
+  for (attempt = 0; attempt < 3; attempt++) {
+    error = read_with_command(unit, command, maximum_change);
+    if (error == 0 || error == TDERR_DiskChanged)
+      break;
+  }
+  return error;
+}
+
+static LONG extended_status_command(struct RouteUnit *unit, UWORD command,
+                                    ULONG maximum_change) {
+  prepare_command(unit->io, command, NULL, 0, 0);
+  unit->io->iotd_Count = maximum_change;
+  DoIO((struct IORequest *)unit->io);
+  return unit->io->iotd_Req.io_Error;
+}
+
+static int expected_visible(const char *expected, int unit) {
+  if (strcmp(expected, "fat") == 0)
+    return unit == ROUTE_FAT_UNIT;
+  if (strcmp(expected, "native") == 0)
+    return unit == ROUTE_NATIVE_UNIT;
+  return FALSE;
+}
+
+static int valid_expected_class(const char *expected) {
+  return strcmp(expected, "fat") == 0 || strcmp(expected, "native") == 0 ||
+         strcmp(expected, "absent") == 0;
+}
+
+int main(int argc, char **argv) {
+  const char *device = "fatso.device";
+  const char *expected;
+  struct RouteUnit units[ROUTE_UNIT_COUNT];
+  struct MsgPort *port;
+  ULONG stale_maximum = 0;
+  int test_stale = FALSE;
+  int failures = 0;
+  int unit;
+
+  if (argc < 2) {
+    printf("usage: fatso-probe devroute [device] <fat|native|absent> "
+           "[stale-maximum]\n");
+    return RETURN_ERROR;
+  }
+  if (argc == 2) {
+    expected = argv[1];
+  } else {
+    device = argv[1];
+    expected = argv[2];
+  }
+  if (!valid_expected_class(expected)) {
+    printf("invalid expected class '%s'\n", expected);
+    return RETURN_ERROR;
+  }
+  if (argc > 3) {
+    stale_maximum = strtoul(argv[3], NULL, 0);
+    test_stale = TRUE;
+  }
+
+  memset(units, 0, sizeof(units));
+  printf("device-route probe device=%s expected=%s", device, expected);
+  if (test_stale)
+    printf(" stale-maximum=%lu", stale_maximum);
+  printf("\n");
+
+  port = CreateMsgPort();
+  if (port == NULL) {
+    printf("FAIL CreateMsgPort\n");
+    return RETURN_FAIL;
+  }
+
+  for (unit = 0; unit < ROUTE_UNIT_COUNT; unit++) {
+    units[unit].io =
+        (struct IOExtTD *)CreateIORequest(port, sizeof(struct IOExtTD));
+    units[unit].buffer =
+        AllocVec(SECTOR_SIZE, MEMF_PUBLIC | MEMF_CHIP | MEMF_CLEAR);
+    if (units[unit].io == NULL || units[unit].buffer == NULL) {
+      printf("FAIL allocation unit=%ld\n", (LONG)unit);
+      failures++;
+      goto cleanup;
+    }
+    if (OpenDevice((CONST_STRPTR)device, unit,
+                   (struct IORequest *)units[unit].io, 0) != 0) {
+      printf("FAIL OpenDevice unit=%ld\n", (LONG)unit);
+      failures++;
+      goto cleanup;
+    }
+    units[unit].opened = TRUE;
+  }
+
+  for (unit = 0; unit < ROUTE_UNIT_COUNT; unit++) {
+    LONG error = query_value(&units[unit], TD_CHANGENUM, &units[unit].change);
+    if (error == 0)
+      error = query_value(&units[unit], TD_CHANGESTATE, &units[unit].state);
+    if (error != 0) {
+      printf("FAIL status unit=%ld error=%ld\n", (LONG)unit, error);
+      failures++;
+      continue;
+    }
+    printf("INFO unit=%ld change=%lu state=%lu\n", (LONG)unit,
+           units[unit].change, units[unit].state);
+    if ((units[unit].state == 0) != expected_visible(expected, unit)) {
+      printf("FAIL visibility unit=%ld state=%lu\n", (LONG)unit,
+             units[unit].state);
+      failures++;
+    } else {
+      printf("PASS visibility unit=%ld\n", (LONG)unit);
+    }
+  }
+
+  if (units[0].change != units[1].change) {
+    printf("FAIL logical epochs differ fat=%lu native=%lu\n", units[0].change,
+           units[1].change);
+    failures++;
+  } else {
+    printf("PASS logical epochs match\n");
+  }
+
+  for (unit = 0; unit < ROUTE_UNIT_COUNT; unit++) {
+    int visible = expected_visible(expected, unit);
+    LONG error = visible ? read_visible_with_retry(&units[unit], CMD_READ, 0)
+                         : read_with_command(&units[unit], CMD_READ, 0);
+
+    if ((visible &&
+         (error != 0 || units[unit].io->iotd_Req.io_Actual != SECTOR_SIZE)) ||
+        (!visible && error != TDERR_DiskChanged)) {
+      printf("FAIL CMD_READ unit=%ld error=%ld actual=%lu\n", (LONG)unit, error,
+             units[unit].io->iotd_Req.io_Actual);
+      failures++;
+    } else {
+      printf("PASS CMD_READ unit=%ld error=%ld actual=%lu\n", (LONG)unit, error,
+             units[unit].io->iotd_Req.io_Actual);
+    }
+  }
+
+  for (unit = 0; unit < ROUTE_UNIT_COUNT; unit++) {
+    LONG error;
+
+    if (!expected_visible(expected, unit))
+      continue;
+    error = read_visible_with_retry(&units[unit], ETD_READ, units[unit].change);
+    if (error != 0 || units[unit].io->iotd_Req.io_Actual != SECTOR_SIZE) {
+      printf("FAIL current ETD_READ unit=%ld error=%ld actual=%lu\n",
+             (LONG)unit, error, units[unit].io->iotd_Req.io_Actual);
+      failures++;
+    } else {
+      printf("PASS current ETD_READ unit=%ld\n", (LONG)unit);
+    }
+
+    error = read_visible_with_retry(&units[unit], ETD_READ, 0xffffffffUL);
+    if (error != 0 || units[unit].io->iotd_Req.io_Actual != SECTOR_SIZE) {
+      printf("FAIL future ETD_READ unit=%ld error=%ld actual=%lu\n", (LONG)unit,
+             error, units[unit].io->iotd_Req.io_Actual);
+      failures++;
+    } else {
+      printf("PASS future ETD_READ unit=%ld\n", (LONG)unit);
+    }
+
+    error =
+        extended_status_command(&units[unit], ETD_UPDATE, units[unit].change);
+    if (error != 0) {
+      printf("FAIL current ETD_UPDATE unit=%ld error=%ld\n", (LONG)unit, error);
+      failures++;
+    } else {
+      printf("PASS current ETD_UPDATE unit=%ld\n", (LONG)unit);
+    }
+    error = extended_status_command(&units[unit], ETD_UPDATE, 0xffffffffUL);
+    if (error != 0) {
+      printf("FAIL future ETD_UPDATE unit=%ld error=%ld\n", (LONG)unit, error);
+      failures++;
+    } else {
+      printf("PASS future ETD_UPDATE unit=%ld\n", (LONG)unit);
+    }
+
+    if (test_stale) {
+      error = read_with_command(&units[unit], ETD_READ, stale_maximum);
+      if (error != TDERR_DiskChanged) {
+        printf("FAIL stale ETD_READ unit=%ld error=%ld\n", (LONG)unit, error);
+        failures++;
+      } else {
+        printf("PASS stale ETD_READ unit=%ld error=%ld\n", (LONG)unit, error);
+      }
+      error = extended_status_command(&units[unit], ETD_UPDATE, stale_maximum);
+      if (error != TDERR_DiskChanged) {
+        printf("FAIL stale ETD_UPDATE unit=%ld error=%ld\n", (LONG)unit, error);
+        failures++;
+      } else {
+        printf("PASS stale ETD_UPDATE unit=%ld error=%ld\n", (LONG)unit, error);
+      }
+    }
+  }
+
+  for (unit = 0; unit < ROUTE_UNIT_COUNT; unit++) {
+    LONG error;
+
+    if (expected_visible(expected, unit))
+      continue;
+    error =
+        extended_status_command(&units[unit], ETD_UPDATE, units[unit].change);
+    if (error != TDERR_DiskChanged) {
+      printf("FAIL hidden ETD_UPDATE unit=%ld error=%ld\n", (LONG)unit, error);
+      failures++;
+    } else {
+      printf("PASS hidden ETD_UPDATE unit=%ld error=%ld\n", (LONG)unit, error);
+    }
+    error = extended_status_command(&units[unit], ETD_MOTOR, 0);
+    if (error != 0) {
+      printf("FAIL hidden motor-off unit=%ld error=%ld\n", (LONG)unit, error);
+      failures++;
+    } else {
+      printf("PASS hidden motor-off unit=%ld\n", (LONG)unit);
+    }
+  }
+
+cleanup:
+  for (unit = ROUTE_UNIT_COUNT - 1; unit >= 0; unit--) {
+    if (units[unit].opened)
+      CloseDevice((struct IORequest *)units[unit].io);
+    if (units[unit].buffer != NULL)
+      FreeVec(units[unit].buffer);
+    if (units[unit].io != NULL)
+      DeleteIORequest((struct IORequest *)units[unit].io);
+  }
+  DeleteMsgPort(port);
+
+  if (failures != 0) {
+    printf("DEVICE ROUTE TEST FAILED failures=%ld\n", (LONG)failures);
+    return RETURN_FAIL;
+  }
+  printf("ALL DEVICE ROUTE TESTS PASSED\n");
+  return RETURN_OK;
+}

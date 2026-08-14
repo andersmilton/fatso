@@ -21,6 +21,7 @@ const char fatso_probe_version_string[] =
 
 int fatso_probe_io_main(int argc, char **argv);
 int fatso_probe_device_queue_main(int argc, char **argv);
+int fatso_probe_device_route_main(int argc, char **argv);
 int fatso_probe_fatfs_main(struct FatsoVolume *vol, int argc, char **argv);
 int fatso_probe_partscan_main(struct FatsoVolume *vol, int argc, char **argv);
 int fatso_probe_rdbscan_main(struct FatsoVolume *vol, int argc, char **argv);
@@ -38,6 +39,7 @@ static void usage(void) {
   printf("commands:\n");
   printf("  io          low-level OpenDevice/CMD_READ probe\n");
   printf("  devicequeue exercise asynchronous device request handling\n");
+  printf("  devroute    verify device visibility and logical epochs\n");
   printf("  fatfs       FatFs mount/encoding probe\n");
   printf("  mbrscan     scan raw/VBR/MBR partitions\n");
   printf("  partscan    alias for mbrscan\n");
@@ -52,6 +54,7 @@ static void usage(void) {
   printf("examples:\n");
   printf("  fatso-probe io uaehf.device 0 0 512 0\n");
   printf("  fatso-probe devicequeue fatso.device\n");
+  printf("  fatso-probe devroute fatso.device fat\n");
   printf("  fatso-probe fatfs uaehf.device 2 131072 0 encoding\n");
   printf("  fatso-probe mbrscan uaehf.device 2 131072\n");
   printf("  fatso-probe rdbscan uaehf.device 2 131072 0 160\n");
@@ -82,6 +85,9 @@ static int dispatch(struct FatsoVolume *vol, int argc, char **argv) {
   }
   if (strcmp(cmd, "devicequeue") == 0 || strcmp(cmd, "devqueue") == 0) {
     return fatso_probe_device_queue_main(argc, argv);
+  }
+  if (strcmp(cmd, "devroute") == 0 || strcmp(cmd, "routing") == 0) {
+    return fatso_probe_device_route_main(argc, argv);
   }
   if (strcmp(cmd, "fatfs") == 0 || strcmp(cmd, "fs") == 0) {
     return fatso_probe_fatfs_main(vol, argc, argv);

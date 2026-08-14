@@ -75,11 +75,13 @@ OBJS = \
 HANDLER_STARTUP_OBJ = build/handler_startup.o
 DEVICE_STARTUP_OBJ = build/fatso_device_startup.o
 DEVICE_OBJ = build/fatso_device.o
+DEVICE_CLASSIFY_OBJ = build/fatso_media_classify.o
 
 PROBE_OBJS = \
 	build/probe_dispatch.o \
 	build/probe_io.o \
 	build/probe_device_queue.o \
+	build/probe_device_route.o \
 	build/probe_fatfs.o \
 	build/probe_partscan.o \
 	build/probe_rdbscan.o \
@@ -171,13 +173,20 @@ build/fatso: $(HANDLER_STARTUP_OBJ) $(OBJS) tools/fatso-gcc.ld
 $(DEVICE_STARTUP_OBJ): src/device/fatso_device_startup.S | build
 	$(CC) $(CPPFLAGS) $(ASFLAGS) -c $< -o $@
 
-$(DEVICE_OBJ): src/device/fatso_device.c build/version.h | build
+$(DEVICE_OBJ): src/device/fatso_device.c src/device/fatso_media_classify.h build/version.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-build/fatso.device: $(DEVICE_STARTUP_OBJ) $(DEVICE_OBJ)
-	$(CC) $(DEVICE_LDFLAGS) $(DEVICE_STARTUP_OBJ) $(DEVICE_OBJ) -o $@
+$(DEVICE_CLASSIFY_OBJ): src/device/fatso_media_classify.c src/device/fatso_media_classify.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-device-proof: build/fatso.device
+build/fatso.device: $(DEVICE_STARTUP_OBJ) $(DEVICE_OBJ) $(DEVICE_CLASSIFY_OBJ)
+	$(CC) $(DEVICE_LDFLAGS) $(DEVICE_STARTUP_OBJ) $(DEVICE_OBJ) $(DEVICE_CLASSIFY_OBJ) -o $@
+
+build/device-classify-test: src/host/device_classify_test.c src/device/fatso_media_classify.c src/device/fatso_media_classify.h | build
+	$(HOSTCC) $(HOSTCFLAGS) -Isrc src/host/device_classify_test.c src/device/fatso_media_classify.c -o $@
+
+device-proof: build/fatso.device build/device-classify-test
+	build/device-classify-test
 
 
 build/probe_dispatch.o: src/probe/probe_dispatch.c $(FATSO_HEADER_DEPS) build/version.h | build
@@ -188,6 +197,9 @@ build/probe_io.o: src/probe/probe.c | build
 
 build/probe_device_queue.o: src/probe/device_queue.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_device_queue_main -c $< -o $@
+
+build/probe_device_route.o: src/probe/device_route.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_device_route_main -c $< -o $@
 
 build/probe_fatfs.o: src/probe/fatfs_probe.c $(FATSO_HEADER_DEPS) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_fatfs_main -c src/probe/fatfs_probe.c -o $@
