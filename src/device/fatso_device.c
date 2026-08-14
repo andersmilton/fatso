@@ -122,6 +122,7 @@ struct FatsoHookState {
   FatsoCauseVector original_cause;
   const struct Interrupt *candidate_native_interrupt;
   APTR candidate_native_caller;
+  ULONG active_mask;
   BYTE installed;
   BYTE cause_installed;
   BYTE failed;
@@ -803,7 +804,7 @@ static void fill_hook_status(struct FatsoDeviceBase *base,
   Disable();
   if (drive->initialized && drive->backing_open && drive->change_ready)
     flags |= FATSO_HOOKF_READY;
-  if (drive->physical_number == 0 && base->hook.installed)
+  if (base->hook.active_mask & (1UL << drive->physical_number))
     flags |= FATSO_HOOKF_INSTALLED;
   if (base->hook.cause_installed)
     flags |= FATSO_HOOKF_CAUSE_HOOK;
@@ -1041,6 +1042,7 @@ static LONG install_trackdisk_hook(struct FatsoDeviceBase *base) {
   if (old_begin != NULL && old_abort != NULL && old_cause != NULL) {
     base->hook.installed = TRUE;
     base->hook.cause_installed = TRUE;
+    base->hook.active_mask |= 1UL << drive->physical_number;
     result = 0;
   } else {
     SetFunction((struct Library *)SysBase, FATSO_LVO_CAUSE,
@@ -1364,6 +1366,7 @@ device_init(register struct FatsoDeviceBase *base __asm("d0"),
   base->hook.original_cause = NULL;
   base->hook.candidate_native_interrupt = NULL;
   base->hook.candidate_native_caller = NULL;
+  base->hook.active_mask = 0;
   base->hook.installed = FALSE;
   base->hook.cause_installed = FALSE;
   base->hook.failed = FALSE;
@@ -1633,6 +1636,24 @@ static void device_begin_io(register struct IORequest *io __asm("a1"),
   signal_worker(base);
 }
 
+static struct FatsoDrive *
+active_drive_from_physical_io(struct FatsoDeviceBase *base,
+                              struct Device *device, struct IORequest *io) {
+  ULONG drive_number;
+
+  if (device != base->hook.physical_device || io == NULL ||
+      io->io_Device != device)
+    return NULL;
+  for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
+    struct FatsoDrive *drive = &base->drives[drive_number];
+
+    if ((base->hook.active_mask & (1UL << drive_number)) &&
+        io->io_Unit == drive->physical_unit)
+      return drive;
+  }
+  return NULL;
+}
+
 static void
 trackdisk_begin_io_hook(register struct IORequest *io __asm("a1"),
                         register struct Device *device __asm("a6")) {
@@ -1642,13 +1663,10 @@ trackdisk_begin_io_hook(register struct IORequest *io __asm("a1"),
 
   if (base == NULL)
     return;
-  drive = &base->drives[0];
   if (base->hook.original_begin_io == NULL)
     return;
-
-  if (device != base->hook.physical_device || io == NULL ||
-      io->io_Device != device || io->io_Unit != drive->physical_unit ||
-      io == (struct IORequest *)drive->backing ||
+  drive = active_drive_from_physical_io(base, device, io);
+  if (drive == NULL || io == (struct IORequest *)drive->backing ||
       io == (struct IORequest *)drive->change_request) {
     base->hook.original_begin_io(io, device);
     return;
@@ -1742,13 +1760,10 @@ trackdisk_abort_io_hook(register struct IORequest *io __asm("a1"),
 
   if (base == NULL)
     return;
-  drive = &base->drives[0];
   if (base->hook.original_abort_io == NULL)
     return;
-
-  if (device != base->hook.physical_device || io == NULL ||
-      io->io_Device != device || io->io_Unit != drive->physical_unit ||
-      io == (struct IORequest *)drive->backing ||
+  drive = active_drive_from_physical_io(base, device, io);
+  if (drive == NULL || io == (struct IORequest *)drive->backing ||
       io == (struct IORequest *)drive->change_request) {
     base->hook.original_abort_io(io, device);
     return;
