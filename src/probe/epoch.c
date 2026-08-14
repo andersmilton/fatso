@@ -62,10 +62,8 @@ static int volume_node_is_listed(struct DosList *wanted) {
 
 int main(int argc, char **argv) {
   const char *volume;
-  const char *eject_signal =
-      argc > 2 ? argv[2] : "Share:fatso/build/epoch-eject.go";
-  const char *insert_signal =
-      argc > 3 ? argv[3] : "Share:fatso/build/epoch-insert.go";
+  const char *eject_signal;
+  const char *insert_signal;
   char path[256];
   char new_path[256];
   struct FileLock *public;
@@ -77,10 +75,13 @@ int main(int argc, char **argv) {
   BPTR old_lock;
   BPTR old_volume;
   BPTR new_lock;
+  BPTR repeated_lock;
   BPTR new_volume;
   char byte;
   LONG result;
   LONG error;
+  int automatic;
+  int direct_swap;
   int failed = 0;
 
   process = (struct Process *)FindTask(NULL);
@@ -103,7 +104,17 @@ int main(int argc, char **argv) {
     return error == 0 ? RETURN_OK : RETURN_FAIL;
   }
 
-  volume = argc > 1 ? argv[1] : "FAT0:";
+  direct_swap = argc > 1 && strcmp(argv[1], "auto-direct") == 0;
+  automatic = direct_swap || (argc > 1 && strcmp(argv[1], "auto") == 0);
+  if (automatic) {
+    volume = argc > 2 ? argv[2] : "FAT0:";
+    eject_signal = argc > 3 ? argv[3] : "Share:fatso/build/epoch-eject.go";
+    insert_signal = argc > 4 ? argv[4] : "Share:fatso/build/epoch-insert.go";
+  } else {
+    volume = argc > 1 ? argv[1] : "FAT0:";
+    eject_signal = argc > 2 ? argv[2] : "Share:fatso/build/epoch-eject.go";
+    insert_signal = argc > 3 ? argv[3] : "Share:fatso/build/epoch-insert.go";
+  }
   snprintf(path, sizeof(path), "%sEPOCH-A.TXT", volume);
   fh = (struct FileHandle *)BADDR(Open((STRPTR)path, MODE_NEWFILE));
   if (fh == NULL) {
@@ -142,21 +153,43 @@ int main(int argc, char **argv) {
       process->pr_WindowPtr = old_window;
     return RETURN_FAIL;
   }
-  result = Read(MKBADDR(fh), &byte, 1);
-  error = IoErr();
-  printf("old read after eject result=%ld IoErr=%ld\n", result, error);
-  if (result >= 0)
-    failed++;
-
-  error = force_reidentify(task);
-  if (error != ERROR_NO_DISK && error != ERROR_DISK_NOT_VALIDATED) {
-    printf("FAIL removal reidentify error=%ld\n", error);
-    failed++;
+  if (!automatic) {
+    result = Read(MKBADDR(fh), &byte, 1);
+    error = IoErr();
+    printf("old read after eject result=%ld IoErr=%ld\n", result, error);
+    if (result >= 0)
+      failed++;
   }
-  error = force_reidentify(task);
-  if (error != ERROR_NO_DISK && error != ERROR_DISK_NOT_VALIDATED) {
-    printf("FAIL repeated empty reidentify error=%ld\n", error);
-    failed++;
+
+  if (automatic && !direct_swap) {
+    new_lock = Lock((STRPTR)volume, ACCESS_READ);
+    error = IoErr();
+    printf("lazy empty lock=%lx IoErr=%ld\n", (ULONG)new_lock, error);
+    if (new_lock != 0 ||
+        (error != ERROR_NO_DISK && error != ERROR_DISK_NOT_VALIDATED))
+      failed++;
+    if (new_lock != 0)
+      UnLock(new_lock);
+
+    new_lock = Lock((STRPTR)volume, ACCESS_READ);
+    error = IoErr();
+    printf("repeated lazy empty lock=%lx IoErr=%ld\n", (ULONG)new_lock, error);
+    if (new_lock != 0 ||
+        (error != ERROR_NO_DISK && error != ERROR_DISK_NOT_VALIDATED))
+      failed++;
+    if (new_lock != 0)
+      UnLock(new_lock);
+  } else if (!automatic) {
+    error = force_reidentify(task);
+    if (error != ERROR_NO_DISK && error != ERROR_DISK_NOT_VALIDATED) {
+      printf("FAIL removal reidentify error=%ld\n", error);
+      failed++;
+    }
+    error = force_reidentify(task);
+    if (error != ERROR_NO_DISK && error != ERROR_DISK_NOT_VALIDATED) {
+      printf("FAIL repeated empty reidentify error=%ld\n", error);
+      failed++;
+    }
   }
 
   printf("EPOCH INSERT NEXT\n");
@@ -169,10 +202,12 @@ int main(int argc, char **argv) {
     return RETURN_FAIL;
   }
 
-  error = force_reidentify(task);
-  if (error != 0) {
-    printf("FAIL insertion reidentify error=%ld\n", error);
-    failed++;
+  if (!automatic) {
+    error = force_reidentify(task);
+    if (error != 0) {
+      printf("FAIL insertion reidentify error=%ld\n", error);
+      failed++;
+    }
   }
 
   new_lock = Lock((STRPTR)volume, ACCESS_READ);
@@ -183,11 +218,29 @@ int main(int argc, char **argv) {
   if (new_lock == 0 || new_volume == 0 || new_volume == old_volume)
     failed++;
 
-  error = force_reidentify(task);
-  public = public_lock(new_lock);
-  if (error != 0 || public == NULL || public->fl_Volume != new_volume) {
-    printf("FAIL repeated inserted reidentify changed current epoch\n");
-    failed++;
+  if (automatic) {
+    result = Read(MKBADDR(fh), &byte, 1);
+    error = IoErr();
+    printf("old read after lazy replacement result=%ld IoErr=%ld\n", result,
+           error);
+    if (result >= 0)
+      failed++;
+
+    repeated_lock = Lock((STRPTR)volume, ACCESS_READ);
+    public = public_lock(repeated_lock);
+    if (public == NULL || public->fl_Volume != new_volume) {
+      printf("FAIL repeated lazy access changed current epoch\n");
+      failed++;
+    }
+    if (repeated_lock != 0)
+      UnLock(repeated_lock);
+  } else {
+    error = force_reidentify(task);
+    public = public_lock(new_lock);
+    if (error != 0 || public == NULL || public->fl_Volume != new_volume) {
+      printf("FAIL repeated inserted reidentify changed current epoch\n");
+      failed++;
+    }
   }
 
   result = DoPkt(task, ACTION_COPY_DIR, (LONG)old_lock, 0, 0, 0, 0);
@@ -195,6 +248,16 @@ int main(int argc, char **argv) {
   printf("stale copy-dir result=%ld IoErr=%ld\n", result, error);
   if (result != 0 || error != ERROR_INVALID_LOCK)
     failed++;
+
+  {
+    static struct InfoData stale_info;
+    result = DoPkt(task, ACTION_INFO, (LONG)old_lock,
+                   (LONG)MKBADDR(&stale_info), 0, 0, 0);
+    error = IoErr();
+    printf("stale info result=%ld IoErr=%ld\n", result, error);
+    if (result != 0 || error != ERROR_INVALID_LOCK)
+      failed++;
+  }
 
   snprintf(new_path, sizeof(new_path), "%sEPOCH-B.TXT", volume);
   new_fh = Open((STRPTR)new_path, MODE_NEWFILE);

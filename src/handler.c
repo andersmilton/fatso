@@ -908,6 +908,14 @@ static void handle_inhibit(struct FatsoVolume *vol, struct DosPacket *pkt) {
   ReplyPkt(pkt, DOSTRUE, 0);
 }
 
+static void reset_media_mount(struct FatsoVolume *vol) {
+  fatso_disk_close(vol);
+  vol->de_copy = vol->startup_de;
+  vol->de = &vol->de_copy;
+  memset(&vol->fatfs, 0, sizeof(vol->fatfs));
+  memset(&vol->fatfs_state, 0, sizeof(vol->fatfs_state));
+}
+
 static LONG reidentify_media(struct FatsoVolume *vol) {
   LONG err;
 
@@ -921,6 +929,8 @@ static LONG reidentify_media(struct FatsoVolume *vol) {
      generation for every explicit re-identification request. */
   if (vol->volume_node == NULL ||
       (!vol->mounted && !vol->volume_in_list && vol->volume_root_lock == 0)) {
+    if (vol->io != NULL && vol->media_change_pending)
+      reset_media_mount(vol);
     if (vol->volume_node == NULL) {
       err = make_volume_node(vol);
       if (err != 0)
@@ -933,16 +943,54 @@ static LONG reidentify_media(struct FatsoVolume *vol) {
   if (err != 0)
     return err;
 
-  fatso_disk_close(vol);
-  vol->de_copy = vol->startup_de;
-  vol->de = &vol->de_copy;
-  memset(&vol->fatfs, 0, sizeof(vol->fatfs));
-  memset(&vol->fatfs_state, 0, sizeof(vol->fatfs_state));
+  reset_media_mount(vol);
 
   err = make_volume_node(vol);
   if (err != 0)
     return err;
   return fatso_ensure_mounted(vol);
+}
+
+static int packet_starts_fresh_access(const struct DosPacket *pkt) {
+  switch (pkt->dp_Type) {
+  case ACTION_CURRENT_VOLUME:
+  case ACTION_DISK_INFO:
+  case ACTION_RENAME_DISK:
+    return TRUE;
+  case ACTION_LOCATE_OBJECT:
+  case ACTION_CREATE_DIR:
+  case ACTION_DELETE_OBJECT:
+    return pkt->dp_Arg1 == 0;
+  case ACTION_FINDINPUT:
+  case ACTION_FINDOUTPUT:
+  case ACTION_FINDUPDATE:
+  case ACTION_SET_DATE:
+  case ACTION_SET_PROTECT:
+    return pkt->dp_Arg2 == 0;
+  case ACTION_RENAME_OBJECT:
+    return pkt->dp_Arg1 == 0 && pkt->dp_Arg3 == 0;
+  default:
+    return FALSE;
+  }
+}
+
+static int prepare_fresh_media_access(struct FatsoVolume *vol,
+                                      struct DosPacket *pkt) {
+  LONG err;
+
+  if (vol->io == NULL || !packet_starts_fresh_access(pkt))
+    return TRUE;
+
+  err = fatso_disk_check_media(vol);
+  if (err == 0 || !vol->media_change_pending)
+    return TRUE;
+
+  err = reidentify_media(vol);
+  if (err != 0) {
+    ReplyPkt(pkt, DOSFALSE, err);
+    return FALSE;
+  }
+  return TRUE;
 }
 
 static void handle_current_volume(struct FatsoVolume *vol,
@@ -982,6 +1030,11 @@ static void handle_info(struct FatsoVolume *vol, struct DosPacket *pkt) {
 
   if (info == NULL) {
     ReplyPkt(pkt, DOSFALSE, ERROR_BAD_NUMBER);
+    return;
+  }
+  if (pkt->dp_Type == ACTION_INFO &&
+      !fatso_lock_is_current(vol, (BPTR)pkt->dp_Arg1)) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_INVALID_LOCK);
     return;
   }
 
@@ -2005,6 +2058,8 @@ static void handle_packet(struct FatsoVolume *vol, struct DosPacket *pkt,
     ReplyPkt(pkt, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
     return;
   }
+  if (!prepare_fresh_media_access(vol, pkt))
+    return;
 
   switch (pkt->dp_Type) {
   case ACTION_STARTUP:

@@ -114,6 +114,17 @@ static struct FatsoLock *lock_from_bptr(struct FatsoVolume *vol, BPTR lock) {
                                                                      : NULL;
 }
 
+int fatso_lock_is_current(struct FatsoVolume *vol, BPTR lock) {
+  struct FatsoLock *wanted = (struct FatsoLock *)BADDR(lock);
+  struct FatsoLock *active;
+
+  for (active = vol->active_locks; active != NULL; active = active->next) {
+    if (active == wanted)
+      return object_epoch_is_current(vol, active->volume_node);
+  }
+  return FALSE;
+}
+
 static struct FatsoFile *file_from_bptr_any(struct FatsoVolume *vol,
                                             BPTR file) {
   struct FatsoFile *ff;

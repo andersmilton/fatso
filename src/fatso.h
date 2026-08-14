@@ -121,6 +121,7 @@ struct FatsoVolume {
     BYTE extended_write_support;
     BYTE extended_update_support;
     BYTE media_removable;
+    BYTE media_change_pending;
     BYTE mounted;
     BYTE inhibited;
     BYTE device_node_detached;
@@ -147,6 +148,7 @@ void fatso_notify_change(struct FatsoVolume *vol, const char *path);
 void fatso_release_object_epoch(struct FatsoVolume *vol,
                                 struct DosList *volume_node);
 void fatso_try_retired_volume_cleanup(struct FatsoVolume *vol);
+int fatso_lock_is_current(struct FatsoVolume *vol, BPTR lock);
 
 #ifdef FATSO_UNSAFE_DOS_LOG
 void fatso_log(const char *fmt, ...);

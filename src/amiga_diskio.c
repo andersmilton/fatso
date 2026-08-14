@@ -196,7 +196,13 @@ static void latch_media_error(struct FatsoVolume *vol, LONG error) {
     vol->status &= ~STA_NODISK;
 }
 
-static LONG classify_disk_changed(struct FatsoVolume *vol) {
+static void latch_media_change(struct FatsoVolume *vol, LONG error) {
+  vol->media_change_pending = TRUE;
+  latch_media_error(vol, error);
+}
+
+static LONG classify_disk_changed(struct FatsoVolume *vol,
+                                  int generation_changed) {
   ULONG absent;
   LONG io_error;
 
@@ -204,14 +210,20 @@ static LONG classify_disk_changed(struct FatsoVolume *vol) {
     io_error = query_media_value(vol, TD_CHANGESTATE, &absent);
     if (io_error == 0) {
       vol->change_state_support = FATSO_CAP_SUPPORTED;
-      latch_media_error(vol,
-                        absent != 0 ? ERROR_NO_DISK : ERROR_DISK_NOT_VALIDATED);
+      if (absent != 0 || generation_changed)
+        latch_media_change(vol, absent != 0 ? ERROR_NO_DISK
+                                            : ERROR_DISK_NOT_VALIDATED);
+      else
+        latch_media_error(vol, ERROR_DISK_NOT_VALIDATED);
       return vol->media_error;
     }
     if (vol->change_state_support == FATSO_CAP_UNKNOWN)
       vol->change_state_support = FATSO_CAP_UNSUPPORTED;
   }
-  latch_media_error(vol, ERROR_DISK_NOT_VALIDATED);
+  if (generation_changed)
+    latch_media_change(vol, ERROR_DISK_NOT_VALIDATED);
+  else
+    latch_media_error(vol, ERROR_DISK_NOT_VALIDATED);
   return vol->media_error;
 }
 
@@ -260,9 +272,12 @@ LONG fatso_disk_check_media(struct FatsoVolume *vol) {
   if (vol->media_error != 0) {
     if (vol->change_state_support == FATSO_CAP_SUPPORTED) {
       io_error = query_media_value(vol, TD_CHANGESTATE, &value);
-      if (io_error == 0)
-        latch_media_error(vol, value != 0 ? ERROR_NO_DISK
-                                          : ERROR_DISK_NOT_VALIDATED);
+      if (io_error == 0) {
+        if (value != 0)
+          latch_media_change(vol, ERROR_NO_DISK);
+        else
+          latch_media_error(vol, ERROR_DISK_NOT_VALIDATED);
+      }
     }
     return vol->media_error;
   }
@@ -270,10 +285,10 @@ LONG fatso_disk_check_media(struct FatsoVolume *vol) {
   if (vol->change_number_support == FATSO_CAP_SUPPORTED) {
     io_error = query_media_value(vol, TD_CHANGENUM, &value);
     if (io_error != 0) {
-      return classify_disk_changed(vol);
+      return classify_disk_changed(vol, FALSE);
     }
     if (value != vol->change_number) {
-      return classify_disk_changed(vol);
+      return classify_disk_changed(vol, TRUE);
     }
     return 0;
   }
@@ -286,7 +301,7 @@ LONG fatso_disk_check_media(struct FatsoVolume *vol) {
       return vol->media_error;
     }
     if (value != 0) {
-      latch_media_error(vol, ERROR_NO_DISK);
+      latch_media_change(vol, ERROR_NO_DISK);
       return vol->media_error;
     }
   }
@@ -610,6 +625,7 @@ void fatso_disk_close(struct FatsoVolume *vol) {
   vol->dirty = FALSE;
   vol->write_error = 0;
   vol->media_error = 0;
+  vol->media_change_pending = FALSE;
   vol->change_number = 0;
   vol->change_number_support = FATSO_CAP_UNKNOWN;
   vol->change_state_support = FATSO_CAP_UNKNOWN;
@@ -698,7 +714,7 @@ LONG fatso_disk_sync(struct FatsoVolume *vol) {
 #endif
 
   if (io->io_Error == TDERR_DiskChanged) {
-    vol->write_error = classify_disk_changed(vol);
+    vol->write_error = classify_disk_changed(vol, TRUE);
     return vol->write_error;
   }
   vol->write_error = ERROR_SEEK_ERROR;
@@ -823,7 +839,7 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
         return RES_WRPRT;
       }
       if (io->io_Error == TDERR_DiskChanged) {
-        classify_disk_changed(vol);
+        classify_disk_changed(vol, TRUE);
         vol->write_error = vol->media_error;
         return RES_NOTRDY;
       }

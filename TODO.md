@@ -126,7 +126,8 @@
 - [x] Add fail-stop media generation tracking with `TD_CHANGENUM`/`TD_CHANGESTATE`, `ETD_READ`/`ETD_WRITE`/`ETD_UPDATE` when available, precise no-disk/not-validated errors, and stale-object operation blocking.
 - [x] Add explicit replacement-media volume epochs: retire the removed medium's DOS volume node while stale objects reference it, publish a fresh node for each inserted medium, reject stale media operations, permit stale close/unlock without touching the replacement, and clean up the retired node after its final reference.
 - [x] Validate an A→empty→B epoch swap with Amiberry `trackdisk.device`, including repeated re-identification, distinct DOS volume nodes, replacement writes across stale close/unlock, and final retired-node removal.
-- [ ] Improve asynchronous disk-change notification and user-visible Workbench behavior.
+- [x] Add lazy access-triggered media re-identification for fresh device/root operations, including A→empty→B and direct A→B emulator coverage without explicit disk-change packets.
+- [ ] Add optional asynchronous disk-change notification and improve unsolicited Workbench behavior.
 - [x] Add guarded `fatso-probe dostest diskfull` regression coverage for short-write `ERROR_DISK_FULL` reporting, committed data, cleanup, free-space recovery, and subsequent writes on a disposable small FAT12 image.
 - [x] Validate read and mutation behavior on a write-protected hybrid image, including `Info()` state, open/create/delete/rename/metadata/format rejection, requester suppression, writable cleanup, and post-remount regression coverage.
 
