@@ -164,6 +164,7 @@ static void finish_immediate(struct IORequest *io) {
 static int command_is_extended(UWORD command) {
   switch (command) {
   case ETD_READ:
+  case ETD_CLEAR:
   case ETD_MOTOR:
   case ETD_SEEK:
   case ETD_UPDATE:
@@ -181,6 +182,8 @@ static int command_is_forwarded(UWORD command) {
   switch (command) {
   case CMD_READ:
   case ETD_READ:
+  case CMD_CLEAR:
+  case ETD_CLEAR:
   case ETD_UPDATE:
   case TD_GETDRIVETYPE:
   case TD_GETGEOMETRY:

@@ -301,6 +301,14 @@ int main(int argc, char **argv) {
     } else {
       printf("PASS future ETD_UPDATE unit=%ld\n", (LONG)unit);
     }
+    error =
+        extended_status_command(&units[unit], ETD_CLEAR, units[unit].change);
+    if (error != 0) {
+      printf("FAIL current ETD_CLEAR unit=%ld error=%ld\n", (LONG)unit, error);
+      failures++;
+    } else {
+      printf("PASS current ETD_CLEAR unit=%ld\n", (LONG)unit);
+    }
 
     if (test_stale) {
       error = read_with_command(&units[unit], ETD_READ, stale_maximum);
@@ -332,6 +340,21 @@ int main(int argc, char **argv) {
       failures++;
     } else {
       printf("PASS hidden ETD_UPDATE unit=%ld error=%ld\n", (LONG)unit, error);
+    }
+    error = extended_status_command(&units[unit], CMD_CLEAR, 0);
+    if (error != 0) {
+      printf("FAIL hidden CMD_CLEAR unit=%ld error=%ld\n", (LONG)unit, error);
+      failures++;
+    } else {
+      printf("PASS hidden CMD_CLEAR unit=%ld\n", (LONG)unit);
+    }
+    error =
+        extended_status_command(&units[unit], ETD_CLEAR, units[unit].change);
+    if (error != 0) {
+      printf("FAIL hidden ETD_CLEAR unit=%ld error=%ld\n", (LONG)unit, error);
+      failures++;
+    } else {
+      printf("PASS hidden ETD_CLEAR unit=%ld\n", (LONG)unit);
     }
     error = extended_status_command(&units[unit], ETD_MOTOR, 0);
     if (error != 0) {
