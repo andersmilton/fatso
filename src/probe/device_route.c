@@ -24,6 +24,8 @@
 #define ROUTE_NATIVE_VIEW 1
 #define SECTOR_SIZE 512
 
+static ULONG write_test_offset = 40UL * SECTOR_SIZE;
+
 struct RouteUnit {
   struct IOExtTD *io;
   UBYTE *buffer;
@@ -53,12 +55,31 @@ static LONG query_value(struct RouteUnit *unit, UWORD command, ULONG *value) {
   return unit->io->iotd_Req.io_Error;
 }
 
-static LONG read_with_command(struct RouteUnit *unit, UWORD command,
-                              ULONG maximum_change) {
-  prepare_command(unit->io, command, unit->buffer, SECTOR_SIZE, 0);
+static LONG sector_command(struct RouteUnit *unit, UWORD command, APTR buffer,
+                           ULONG offset, ULONG maximum_change) {
+  prepare_command(unit->io, command, buffer, SECTOR_SIZE, offset);
   unit->io->iotd_Count = maximum_change;
   DoIO((struct IORequest *)unit->io);
   return unit->io->iotd_Req.io_Error;
+}
+
+static LONG sector_read_with_retry(struct RouteUnit *unit, UWORD command,
+                                   APTR buffer, ULONG offset,
+                                   ULONG maximum_change) {
+  LONG error = TDERR_NotSpecified;
+  int attempt;
+
+  for (attempt = 0; attempt < 3; attempt++) {
+    error = sector_command(unit, command, buffer, offset, maximum_change);
+    if (error == 0 || error == TDERR_DiskChanged)
+      break;
+  }
+  return error;
+}
+
+static LONG read_with_command(struct RouteUnit *unit, UWORD command,
+                              ULONG maximum_change) {
+  return sector_command(unit, command, unit->buffer, 0, maximum_change);
 }
 
 static LONG read_visible_with_retry(struct RouteUnit *unit, UWORD command,
@@ -80,6 +101,314 @@ static LONG extended_status_command(struct RouteUnit *unit, UWORD command,
   unit->io->iotd_Count = maximum_change;
   DoIO((struct IORequest *)unit->io);
   return unit->io->iotd_Req.io_Error;
+}
+
+static void make_write_pattern(UBYTE *pattern, const UBYTE *original,
+                               UBYTE salt) {
+  ULONG offset;
+
+  for (offset = 0; offset < SECTOR_SIZE; offset++)
+    pattern[offset] = original[offset] ^ (UBYTE)(salt + offset * 37UL);
+}
+
+static int check_sector(const char *label, struct RouteUnit *unit,
+                        const UBYTE *expected) {
+  LONG error = sector_read_with_retry(unit, CMD_READ, unit->buffer,
+                                      write_test_offset, 0);
+
+  if (error != 0 || unit->io->iotd_Req.io_Actual != SECTOR_SIZE ||
+      memcmp(unit->buffer, expected, SECTOR_SIZE) != 0) {
+    printf("FAIL %s readback error=%ld actual=%lu match=%ld\n", label, error,
+           unit->io->iotd_Req.io_Actual,
+           (LONG)(memcmp(unit->buffer, expected, SECTOR_SIZE) == 0));
+    return 1;
+  }
+  printf("PASS %s readback\n", label);
+  return 0;
+}
+
+static int restore_sector(struct RouteUnit *unit, const UBYTE *original) {
+  LONG error = sector_command(unit, ETD_WRITE, (APTR)original,
+                              write_test_offset, unit->change);
+
+  if (error == 0)
+    error = extended_status_command(unit, ETD_UPDATE, unit->change);
+  if (error != 0) {
+    printf("FAIL restore test sector error=%ld\n", error);
+    return 1;
+  }
+  return check_sector("restored test sector", unit, original);
+}
+
+static int recover_changed_sector(const char *label, struct RouteUnit *unit,
+                                  const UBYTE *original) {
+  int failures = check_sector(label, unit, original);
+
+  if (failures != 0) {
+    printf("INFO attempting to restore unexpectedly changed test sector\n");
+    failures += restore_sector(unit, original);
+  }
+  return failures;
+}
+
+static int test_writable_commands(struct RouteUnit *unit, ULONG stale_maximum,
+                                  int test_stale) {
+  UBYTE *original;
+  UBYTE *pattern;
+  LONG error;
+  int modified = FALSE;
+  int failures = 0;
+
+  original = AllocVec(SECTOR_SIZE, MEMF_PUBLIC | MEMF_CHIP);
+  pattern = AllocVec(SECTOR_SIZE, MEMF_PUBLIC | MEMF_CHIP);
+  if (original == NULL || pattern == NULL) {
+    printf("FAIL write-test allocation\n");
+    failures++;
+    goto cleanup;
+  }
+
+  error =
+      sector_read_with_retry(unit, CMD_READ, original, write_test_offset, 0);
+  if (error != 0 || unit->io->iotd_Req.io_Actual != SECTOR_SIZE) {
+    printf("FAIL preserve test sector error=%ld actual=%lu\n", error,
+           unit->io->iotd_Req.io_Actual);
+    failures++;
+    goto cleanup;
+  }
+
+  make_write_pattern(pattern, original, 0x35);
+  modified = TRUE;
+  error = sector_command(unit, CMD_WRITE, pattern, write_test_offset, 0);
+  if (error != 0 || unit->io->iotd_Req.io_Actual != SECTOR_SIZE) {
+    printf("FAIL CMD_WRITE error=%ld actual=%lu\n", error,
+           unit->io->iotd_Req.io_Actual);
+    failures++;
+    goto cleanup;
+  }
+  error = extended_status_command(unit, CMD_UPDATE, 0);
+  if (error != 0) {
+    printf("FAIL CMD_UPDATE error=%ld\n", error);
+    failures++;
+  } else {
+    printf("PASS CMD_UPDATE\n");
+  }
+  failures += check_sector("CMD_WRITE", unit, pattern);
+  if (restore_sector(unit, original) == 0) {
+    modified = FALSE;
+  } else {
+    failures++;
+    goto cleanup;
+  }
+
+  make_write_pattern(pattern, original, 0xa7);
+  modified = TRUE;
+  error =
+      sector_command(unit, ETD_WRITE, pattern, write_test_offset, unit->change);
+  if (error != 0 || unit->io->iotd_Req.io_Actual != SECTOR_SIZE) {
+    printf("FAIL ETD_WRITE error=%ld actual=%lu\n", error,
+           unit->io->iotd_Req.io_Actual);
+    failures++;
+    goto cleanup;
+  }
+  error = extended_status_command(unit, ETD_UPDATE, unit->change);
+  if (error != 0) {
+    printf("FAIL ETD_UPDATE write flush error=%ld\n", error);
+    failures++;
+  } else {
+    printf("PASS ETD_UPDATE write flush\n");
+  }
+  failures += check_sector("ETD_WRITE", unit, pattern);
+  if (restore_sector(unit, original) == 0) {
+    modified = FALSE;
+  } else {
+    failures++;
+    goto cleanup;
+  }
+
+  if (test_stale) {
+    int unchanged;
+
+    make_write_pattern(pattern, original, 0x6d);
+    modified = TRUE;
+    error = sector_command(unit, ETD_WRITE, pattern, write_test_offset,
+                           stale_maximum);
+    if (error != TDERR_DiskChanged || unit->io->iotd_Req.io_Actual != 0) {
+      printf("FAIL stale ETD_WRITE error=%ld actual=%lu\n", error,
+             unit->io->iotd_Req.io_Actual);
+      failures++;
+    } else {
+      printf("PASS stale ETD_WRITE rejected error=%ld\n", error);
+    }
+    unchanged = check_sector("stale ETD_WRITE unchanged", unit, original);
+    failures += unchanged;
+    if (unchanged == 0) {
+      modified = FALSE;
+    } else if (restore_sector(unit, original) == 0) {
+      modified = FALSE;
+    } else {
+      failures++;
+    }
+  }
+
+cleanup:
+  if (modified && original != NULL)
+    failures += restore_sector(unit, original);
+  if (pattern != NULL)
+    FreeVec(pattern);
+  if (original != NULL)
+    FreeVec(original);
+  return failures;
+}
+
+static int test_protected_commands(struct RouteUnit *unit) {
+  UBYTE *original;
+  UBYTE *pattern;
+  LONG error;
+  int failures = 0;
+
+  original = AllocVec(SECTOR_SIZE, MEMF_PUBLIC | MEMF_CHIP);
+  pattern = AllocVec(SECTOR_SIZE, MEMF_PUBLIC | MEMF_CHIP);
+  if (original == NULL || pattern == NULL) {
+    printf("FAIL protected-write allocation\n");
+    failures++;
+    goto cleanup;
+  }
+  error =
+      sector_read_with_retry(unit, CMD_READ, original, write_test_offset, 0);
+  if (error != 0 || unit->io->iotd_Req.io_Actual != SECTOR_SIZE) {
+    printf("FAIL protected preserve error=%ld actual=%lu\n", error,
+           unit->io->iotd_Req.io_Actual);
+    failures++;
+    goto cleanup;
+  }
+
+  make_write_pattern(pattern, original, 0x59);
+  error = sector_command(unit, CMD_WRITE, pattern, write_test_offset, 0);
+  if (error == 0 && unit->io->iotd_Req.io_Actual == SECTOR_SIZE)
+    error = extended_status_command(unit, CMD_UPDATE, 0);
+  if (error != TDERR_WriteProt) {
+    printf("FAIL protected classic transaction error=%ld actual=%lu\n", error,
+           unit->io->iotd_Req.io_Actual);
+    failures++;
+  } else {
+    printf("PASS protected classic transaction error=%ld\n", error);
+  }
+  error = extended_status_command(unit, ETD_CLEAR, unit->change);
+  if (error != 0) {
+    printf("FAIL protected classic cache clear error=%ld\n", error);
+    failures++;
+  }
+  failures += recover_changed_sector("protected classic write unchanged", unit,
+                                     original);
+
+  error =
+      sector_command(unit, ETD_WRITE, pattern, write_test_offset, unit->change);
+  if (error == 0 && unit->io->iotd_Req.io_Actual == SECTOR_SIZE)
+    error = extended_status_command(unit, ETD_UPDATE, unit->change);
+  if (error != TDERR_WriteProt) {
+    printf("FAIL protected extended transaction error=%ld actual=%lu\n", error,
+           unit->io->iotd_Req.io_Actual);
+    failures++;
+  } else {
+    printf("PASS protected extended transaction error=%ld\n", error);
+  }
+  error = extended_status_command(unit, ETD_CLEAR, unit->change);
+  if (error != 0) {
+    printf("FAIL protected extended cache clear error=%ld\n", error);
+    failures++;
+  }
+  failures += recover_changed_sector("protected extended write unchanged", unit,
+                                     original);
+
+cleanup:
+  if (pattern != NULL)
+    FreeVec(pattern);
+  if (original != NULL)
+    FreeVec(original);
+  return failures;
+}
+
+static int verify_hidden_write_unchanged(const char *label,
+                                         struct RouteUnit *visible,
+                                         const UBYTE *original) {
+  LONG error;
+  int failures = check_sector(label, visible, original);
+
+  error = extended_status_command(visible, ETD_CLEAR, visible->change);
+  if (error != 0) {
+    printf("FAIL hidden-write cache clear error=%ld\n", error);
+    failures++;
+  }
+  failures += recover_changed_sector("hidden write unchanged after clear",
+                                     visible, original);
+  return failures;
+}
+
+static int test_hidden_write_commands(struct RouteUnit *visible,
+                                      struct RouteUnit *hidden) {
+  UBYTE *original;
+  ULONG protection = 0;
+  LONG error;
+  int failures = 0;
+
+  original = AllocVec(SECTOR_SIZE, MEMF_PUBLIC | MEMF_CHIP);
+  if (original == NULL) {
+    printf("FAIL hidden-write allocation\n");
+    return 1;
+  }
+  error =
+      sector_read_with_retry(visible, CMD_READ, original, write_test_offset, 0);
+  if (error != 0 || visible->io->iotd_Req.io_Actual != SECTOR_SIZE) {
+    printf("FAIL hidden-write preserve error=%ld actual=%lu\n", error,
+           visible->io->iotd_Req.io_Actual);
+    failures++;
+    goto cleanup;
+  }
+
+  error = query_value(hidden, TD_PROTSTATUS, &protection);
+  if (error != 0 || protection == 0) {
+    printf("FAIL hidden protection error=%ld actual=%lu\n", error, protection);
+    failures++;
+  } else {
+    printf("PASS hidden view reports protected\n");
+  }
+
+  memset(hidden->buffer, 0xa5, SECTOR_SIZE);
+  error =
+      sector_command(hidden, CMD_WRITE, hidden->buffer, write_test_offset, 0);
+  if (error != TDERR_DiskChanged || hidden->io->iotd_Req.io_Actual != 0) {
+    printf("FAIL hidden CMD_WRITE error=%ld actual=%lu\n", error,
+           hidden->io->iotd_Req.io_Actual);
+    failures++;
+  } else {
+    printf("PASS hidden CMD_WRITE rejected error=%ld\n", error);
+  }
+  failures += verify_hidden_write_unchanged("hidden CMD_WRITE unchanged",
+                                            visible, original);
+
+  error = sector_command(hidden, ETD_WRITE, hidden->buffer, write_test_offset,
+                         hidden->change);
+  if (error != TDERR_DiskChanged || hidden->io->iotd_Req.io_Actual != 0) {
+    printf("FAIL hidden ETD_WRITE error=%ld actual=%lu\n", error,
+           hidden->io->iotd_Req.io_Actual);
+    failures++;
+  } else {
+    printf("PASS hidden ETD_WRITE rejected error=%ld\n", error);
+  }
+  failures += verify_hidden_write_unchanged("hidden ETD_WRITE unchanged",
+                                            visible, original);
+
+  error = extended_status_command(hidden, CMD_UPDATE, 0);
+  if (error != TDERR_DiskChanged) {
+    printf("FAIL hidden CMD_UPDATE error=%ld\n", error);
+    failures++;
+  } else {
+    printf("PASS hidden CMD_UPDATE rejected error=%ld\n", error);
+  }
+
+cleanup:
+  FreeVec(original);
+  return failures;
 }
 
 static int expected_visible(const char *expected, int unit) {
@@ -147,6 +476,19 @@ static int test_change_lifecycle(struct RouteUnit *units) {
   return failures;
 }
 
+static int parse_ulong_argument(const char *text, ULONG *value) {
+  char *end;
+  ULONG parsed;
+
+  if (text == NULL || text[0] == '\0')
+    return FALSE;
+  parsed = strtoul(text, &end, 0);
+  if (*end != '\0')
+    return FALSE;
+  *value = parsed;
+  return TRUE;
+}
+
 int main(int argc, char **argv) {
   const char *device = "fatso.device";
   const char *expected;
@@ -156,13 +498,15 @@ int main(int argc, char **argv) {
   ULONG drive_number = 0;
   ULONG stale_maximum = 0;
   int test_stale = FALSE;
+  int test_writes = FALSE;
+  int expected_protection = FALSE;
   int failures = 0;
   int argument;
   int unit;
 
   if (argc < 2) {
     printf("usage: fatso-probe devroute [device] <fat|native|absent> "
-           "[stale-maximum] [drive=N]\n");
+           "[stale-maximum] [drive=N] [write|write-protected] [sector=N]\n");
     return RETURN_ERROR;
   }
   if (argc == 2) {
@@ -177,9 +521,30 @@ int main(int argc, char **argv) {
   }
   for (argument = 3; argument < argc; argument++) {
     if (strncmp(argv[argument], "drive=", 6) == 0) {
-      drive_number = strtoul(argv[argument] + 6, NULL, 0);
+      if (!parse_ulong_argument(argv[argument] + 6, &drive_number)) {
+        printf("invalid physical drive '%s'\n", argv[argument] + 6);
+        return RETURN_ERROR;
+      }
+    } else if (strcmp(argv[argument], "write") == 0) {
+      test_writes = TRUE;
+      expected_protection = FALSE;
+    } else if (strcmp(argv[argument], "write-protected") == 0) {
+      test_writes = TRUE;
+      expected_protection = TRUE;
+    } else if (strncmp(argv[argument], "sector=", 7) == 0) {
+      ULONG sector;
+
+      if (!parse_ulong_argument(argv[argument] + 7, &sector) ||
+          sector > 0x007fffffUL) {
+        printf("invalid write-test sector '%s'\n", argv[argument] + 7);
+        return RETURN_ERROR;
+      }
+      write_test_offset = sector * SECTOR_SIZE;
     } else if (!test_stale) {
-      stale_maximum = strtoul(argv[argument], NULL, 0);
+      if (!parse_ulong_argument(argv[argument], &stale_maximum)) {
+        printf("invalid stale maximum '%s'\n", argv[argument]);
+        return RETURN_ERROR;
+      }
       test_stale = TRUE;
     } else {
       printf("unexpected argument '%s'\n", argv[argument]);
@@ -199,6 +564,10 @@ int main(int argc, char **argv) {
          public_units[ROUTE_NATIVE_VIEW], expected);
   if (test_stale)
     printf(" stale-maximum=%lu", stale_maximum);
+  if (test_writes)
+    printf(" writes=%s sector=%lu",
+           expected_protection ? "protected" : "writable",
+           write_test_offset / SECTOR_SIZE);
   printf("\n");
 
   port = CreateMsgPort();
@@ -345,6 +714,35 @@ int main(int argc, char **argv) {
       } else {
         printf("PASS stale ETD_UPDATE unit=%ld error=%ld\n", (LONG)unit, error);
       }
+    }
+  }
+
+  if (test_writes) {
+    int visible_unit = expected_visible(expected, ROUTE_FAT_VIEW)
+                           ? ROUTE_FAT_VIEW
+                           : ROUTE_NATIVE_VIEW;
+    int hidden_unit =
+        visible_unit == ROUTE_FAT_VIEW ? ROUTE_NATIVE_VIEW : ROUTE_FAT_VIEW;
+    ULONG protection = 0;
+    LONG error = query_value(&units[visible_unit], TD_PROTSTATUS, &protection);
+
+    if (strcmp(expected, "absent") == 0) {
+      printf("FAIL write test requires visible media\n");
+      failures++;
+    } else if (error != 0 || ((protection != 0) != expected_protection)) {
+      printf("FAIL visible protection error=%ld actual=%lu expected=%ld\n",
+             error, protection, (LONG)expected_protection);
+      failures++;
+    } else {
+      printf("PASS visible protection reports %s\n",
+             expected_protection ? "protected" : "writable");
+      if (expected_protection)
+        failures += test_protected_commands(&units[visible_unit]);
+      else
+        failures += test_writable_commands(&units[visible_unit], stale_maximum,
+                                           test_stale);
+      failures +=
+          test_hidden_write_commands(&units[visible_unit], &units[hidden_unit]);
     }
   }
 

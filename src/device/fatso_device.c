@@ -31,7 +31,7 @@
 #include "version.h"
 
 #define FATSO_DEVICE_VERSION 0
-#define FATSO_DEVICE_REVISION 8
+#define FATSO_DEVICE_REVISION 9
 #define FATSO_PHYSICAL_DEVICE "trackdisk.device"
 #define FATSO_SECTOR_SIZE 512
 #define FATSO_CLASSIFY_ATTEMPTS 3
@@ -186,7 +186,7 @@ exec_cause_hook(register const struct Interrupt *interrupt __asm("a1"),
                 register struct ExecBase *exec_base __asm("a6"));
 
 static const char device_id[] =
-    "$VER: fatso.device 0.5 (14.08.2026) fatso " FATSO_VERSION;
+    "$VER: fatso.device 0.6 (14.08.2026) fatso " FATSO_VERSION;
 
 static const APTR device_vectors[]
     __attribute__((used)) = {(APTR)device_open,
@@ -246,9 +246,13 @@ static int command_is_forwarded(UWORD command) {
   switch (command) {
   case CMD_READ:
   case ETD_READ:
+  case CMD_WRITE:
+  case ETD_WRITE:
+  case CMD_UPDATE:
+  case ETD_UPDATE:
   case CMD_CLEAR:
   case ETD_CLEAR:
-  case ETD_UPDATE:
+  case TD_PROTSTATUS:
   case TD_GETDRIVETYPE:
   case TD_GETGEOMETRY:
   case TD_GETNUMTRACKS:
@@ -266,6 +270,9 @@ static int command_requires_visible_media(UWORD command) {
   switch (command) {
   case CMD_READ:
   case ETD_READ:
+  case CMD_WRITE:
+  case ETD_WRITE:
+  case CMD_UPDATE:
   case ETD_UPDATE:
   case TD_MOTOR:
   case ETD_MOTOR:
@@ -766,45 +773,71 @@ failed:
   return error;
 }
 
+static void validate_forwarded_protection(struct FatsoDrive *drive,
+                                          UWORD physical,
+                                          ULONG transition_serial,
+                                          struct IOStdReq *outer) {
+  ULONG protection;
+  ULONG physical_change;
+  LONG error;
+
+  if (physical != TD_PROTSTATUS || outer->io_Error != 0)
+    return;
+
+  protection = outer->io_Actual;
+  error = query_physical_value(drive, TD_CHANGENUM, &physical_change);
+  if (error != 0) {
+    outer->io_Error = error;
+    outer->io_Actual = 0;
+  } else if (physical_change != drive->physical_change ||
+             drive->transition_serial != transition_serial) {
+    drive->media_dirty = TRUE;
+    outer->io_Error = TDERR_DiskChanged;
+    outer->io_Actual = 0;
+  } else {
+    outer->io_Actual = protection;
+  }
+}
+
 static void forward_command(struct FatsoDrive *drive,
                             struct FatsoLogicalUnit *logical,
                             struct IOStdReq *outer) {
   struct IOStdReq *inner = drive->backing;
+  ULONG transition_serial = drive->transition_serial;
+  UWORD physical = hook_physical_command(outer->io_Command);
 
-  inner->io_Command =
-      outer->io_Command == CMD_READ ? ETD_READ : outer->io_Command;
-  inner->io_Flags = 0;
+  inner->io_Command = physical;
+  inner->io_Flags = outer->io_Flags & ~IOF_QUICK;
   inner->io_Error = 0;
   inner->io_Actual = 0;
   inner->io_Length = outer->io_Length;
   inner->io_Data = outer->io_Data;
   inner->io_Offset = outer->io_Offset;
 
-  if (outer->io_Command == CMD_READ) {
+  if (command_is_extended(physical)) {
     struct IOExtTD *inner_ext = (struct IOExtTD *)inner;
+    int motor_off = (physical == ETD_MOTOR && outer->io_Length == 0);
 
     inner_ext->iotd_Count = drive->physical_change;
     inner_ext->iotd_SecLabel = NULL;
-  } else if (command_is_extended(outer->io_Command)) {
-    struct IOExtTD *outer_ext = (struct IOExtTD *)outer;
-    struct IOExtTD *inner_ext = (struct IOExtTD *)inner;
-    int motor_off = (outer->io_Command == ETD_MOTOR && outer->io_Length == 0);
+    if (command_is_extended(outer->io_Command)) {
+      struct IOExtTD *outer_ext = (struct IOExtTD *)outer;
 
-    /* iotd_Count is the highest logical epoch the caller will accept. Epoch
-       wrap is intentionally fail-closed by skipping zero; reaching the next
-       wrap would require more than four billion physical media changes. */
-    if (!motor_off && logical->change_number > outer_ext->iotd_Count) {
-      outer->io_Error = TDERR_DiskChanged;
-      outer->io_Actual = 0;
-      return;
+      /* iotd_Count is the highest logical epoch the caller will accept. Epoch
+         wrap is intentionally fail-closed by skipping zero. */
+      if (!motor_off && logical->change_number > outer_ext->iotd_Count) {
+        outer->io_Error = TDERR_DiskChanged;
+        outer->io_Actual = 0;
+        return;
+      }
+      inner_ext->iotd_SecLabel = outer_ext->iotd_SecLabel;
     }
-    inner_ext->iotd_Count = drive->physical_change;
-    inner_ext->iotd_SecLabel = outer_ext->iotd_SecLabel;
   }
 
   DoIO((struct IORequest *)inner);
   outer->io_Error = inner->io_Error;
   outer->io_Actual = inner->io_Actual;
+  validate_forwarded_protection(drive, physical, transition_serial, outer);
 }
 
 static void fill_hook_status(struct FatsoDeviceBase *base,
@@ -1209,6 +1242,7 @@ finished:
 static void forward_hook_command(struct FatsoDrive *drive,
                                  struct IOStdReq *outer) {
   struct IOStdReq *inner = drive->backing;
+  ULONG transition_serial = drive->transition_serial;
   UWORD physical = hook_physical_command(outer->io_Command);
 
   inner->io_Command = physical;
@@ -1241,6 +1275,7 @@ static void forward_hook_command(struct FatsoDrive *drive,
   DoIO((struct IORequest *)inner);
   outer->io_Error = inner->io_Error;
   outer->io_Actual = inner->io_Actual;
+  validate_forwarded_protection(drive, physical, transition_serial, outer);
 }
 
 static void route_hook_command(struct FatsoDrive *drive, struct IORequest *io) {
@@ -1307,6 +1342,12 @@ static void route_command(struct FatsoDrive *drive, struct IORequest *io) {
   case TD_CHANGESTATE:
     outer->io_Actual = visible ? 0 : 1;
     return;
+  case TD_PROTSTATUS:
+    if (!visible) {
+      outer->io_Actual = 1;
+      return;
+    }
+    break;
   default:
     break;
   }
@@ -1719,16 +1760,10 @@ static void device_begin_io(register struct IORequest *io __asm("a1"),
     queue = TRUE;
   } else {
     switch (io->io_Command) {
-    case TD_PROTSTATUS:
-      std->io_Actual = 1;
-      break;
-    case CMD_UPDATE:
 #ifdef CMD_FLUSH
     case CMD_FLUSH:
-#endif
       break;
-    case CMD_WRITE:
-    case ETD_WRITE:
+#endif
     case TD_FORMAT:
 #ifdef ETD_FORMAT
     case ETD_FORMAT:

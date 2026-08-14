@@ -134,12 +134,22 @@ int main(int argc, char **argv) {
   int opened = 0;
   int failures = 0;
   int active_abort_requested = 0;
+  ULONG expected_protection = 0;
   int index;
 
   if (argc > 1)
     device = argv[1];
+  if (argc > 2) {
+    if (strcmp(argv[2], "protected") == 0)
+      expected_protection = 1;
+    else if (strcmp(argv[2], "writable") != 0) {
+      printf("usage: fatso-probe devqueue [device] [writable|protected]\n");
+      return RETURN_ERROR;
+    }
+  }
 
-  printf("device-queue probe device=%s unit=0\n", device);
+  printf("device-queue probe device=%s unit=0 expected=%s\n", device,
+         expected_protection ? "protected" : "writable");
   port = CreateMsgPort();
   if (port == NULL) {
     printf("FAIL CreateMsgPort\n");
@@ -262,13 +272,14 @@ int main(int argc, char **argv) {
   requests[0]->iotd_Req.io_Offset = 0;
   DoIO((struct IORequest *)requests[0]);
   if (requests[0]->iotd_Req.io_Error != 0 ||
-      requests[0]->iotd_Req.io_Actual != 1) {
+      ((requests[0]->iotd_Req.io_Actual != 0) != expected_protection)) {
     printf("FAIL protection status error=%ld actual=%lu\n",
            (LONG)requests[0]->iotd_Req.io_Error,
            requests[0]->iotd_Req.io_Actual);
     failures++;
   } else {
-    printf("PASS proxy reports write-protected\n");
+    printf("PASS proxy reports %s\n",
+           expected_protection ? "write-protected" : "writable");
   }
 
   failures += test_repeated_open_close(device, port);
