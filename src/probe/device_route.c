@@ -17,9 +17,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "device/fatso_device.h"
+
 #define ROUTE_UNIT_COUNT 2
-#define ROUTE_FAT_UNIT 0
-#define ROUTE_NATIVE_UNIT 1
+#define ROUTE_FAT_VIEW 0
+#define ROUTE_NATIVE_VIEW 1
 #define SECTOR_SIZE 512
 
 struct RouteUnit {
@@ -82,9 +84,9 @@ static LONG extended_status_command(struct RouteUnit *unit, UWORD command,
 
 static int expected_visible(const char *expected, int unit) {
   if (strcmp(expected, "fat") == 0)
-    return unit == ROUTE_FAT_UNIT;
+    return unit == ROUTE_FAT_VIEW;
   if (strcmp(expected, "native") == 0)
-    return unit == ROUTE_NATIVE_UNIT;
+    return unit == ROUTE_NATIVE_VIEW;
   return FALSE;
 }
 
@@ -150,14 +152,17 @@ int main(int argc, char **argv) {
   const char *expected;
   struct RouteUnit units[ROUTE_UNIT_COUNT];
   struct MsgPort *port;
+  ULONG public_units[ROUTE_UNIT_COUNT];
+  ULONG drive_number = 0;
   ULONG stale_maximum = 0;
   int test_stale = FALSE;
   int failures = 0;
+  int argument;
   int unit;
 
   if (argc < 2) {
     printf("usage: fatso-probe devroute [device] <fat|native|absent> "
-           "[stale-maximum]\n");
+           "[stale-maximum] [drive=N]\n");
     return RETURN_ERROR;
   }
   if (argc == 2) {
@@ -170,13 +175,28 @@ int main(int argc, char **argv) {
     printf("invalid expected class '%s'\n", expected);
     return RETURN_ERROR;
   }
-  if (argc > 3) {
-    stale_maximum = strtoul(argv[3], NULL, 0);
-    test_stale = TRUE;
+  for (argument = 3; argument < argc; argument++) {
+    if (strncmp(argv[argument], "drive=", 6) == 0) {
+      drive_number = strtoul(argv[argument] + 6, NULL, 0);
+    } else if (!test_stale) {
+      stale_maximum = strtoul(argv[argument], NULL, 0);
+      test_stale = TRUE;
+    } else {
+      printf("unexpected argument '%s'\n", argv[argument]);
+      return RETURN_ERROR;
+    }
   }
+  if (drive_number >= FATSO_DRIVE_COUNT) {
+    printf("invalid physical drive %lu\n", drive_number);
+    return RETURN_ERROR;
+  }
+  public_units[ROUTE_FAT_VIEW] = FATSO_FAT_UNIT_FIRST + drive_number;
+  public_units[ROUTE_NATIVE_VIEW] = FATSO_NATIVE_UNIT_FIRST + drive_number;
 
   memset(units, 0, sizeof(units));
-  printf("device-route probe device=%s expected=%s", device, expected);
+  printf("device-route probe device=%s drive=%lu units=%lu/%lu expected=%s",
+         device, drive_number, public_units[ROUTE_FAT_VIEW],
+         public_units[ROUTE_NATIVE_VIEW], expected);
   if (test_stale)
     printf(" stale-maximum=%lu", stale_maximum);
   printf("\n");
@@ -197,7 +217,7 @@ int main(int argc, char **argv) {
       failures++;
       goto cleanup;
     }
-    if (OpenDevice((CONST_STRPTR)device, unit,
+    if (OpenDevice((CONST_STRPTR)device, public_units[unit],
                    (struct IORequest *)units[unit].io, 0) != 0) {
       printf("FAIL OpenDevice unit=%ld\n", (LONG)unit);
       failures++;
@@ -208,7 +228,7 @@ int main(int argc, char **argv) {
 
   {
     ULONG ignored;
-    LONG error = query_value(&units[ROUTE_FAT_UNIT], TD_GETDRIVETYPE, &ignored);
+    LONG error = query_value(&units[ROUTE_FAT_VIEW], TD_GETDRIVETYPE, &ignored);
 
     if (error != 0) {
       printf("FAIL initial worker barrier error=%ld\n", error);

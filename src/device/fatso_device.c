@@ -3,9 +3,10 @@
  * Copyright (c) 2026 Anders Milton/UHC.
  * SPDX-License-Identifier: MIT
  *
- * Logical unit 0 exposes FAT/exFAT media and logical unit 1 exposes all other
- * media as the native/fallback view. Forwarded requests run in a dedicated
- * worker task so BeginIO never waits on the physical device.
+ * Public units 0..3 expose FAT/exFAT media from physical units 0..3, while
+ * public units 4..7 expose the corresponding native/fallback views. Forwarded
+ * requests run in a shared worker task so BeginIO never waits on a physical
+ * device.
  *
  * This proof deliberately keeps that worker and the backing device open until
  * reboot; production shutdown and expunge handling are not implemented yet.
@@ -30,11 +31,8 @@
 #include "version.h"
 
 #define FATSO_DEVICE_VERSION 0
-#define FATSO_DEVICE_REVISION 6
+#define FATSO_DEVICE_REVISION 7
 #define FATSO_PHYSICAL_DEVICE "trackdisk.device"
-#define FATSO_PHYSICAL_UNIT 0
-#define FATSO_DRIVE_COUNT 1
-#define FATSO_UNIT_COUNT 2
 #define FATSO_SECTOR_SIZE 512
 #define FATSO_CLASSIFY_ATTEMPTS 3
 #define FATSO_WORKER_STACK 8192
@@ -54,7 +52,11 @@ enum FatsoMediaClass {
 struct FatsoDeviceBase;
 struct FatsoDrive;
 
-enum FatsoLogicalView { FATSO_VIEW_FAT = 0, FATSO_VIEW_NATIVE };
+enum FatsoLogicalView {
+  FATSO_VIEW_FAT = 0,
+  FATSO_VIEW_NATIVE,
+  FATSO_VIEW_COUNT
+};
 
 struct FatsoLogicalUnit {
   struct Unit unit;
@@ -72,7 +74,7 @@ typedef void (*FatsoCauseVector)(const struct Interrupt *__asm("a1"),
 
 struct FatsoDrive {
   struct FatsoDeviceBase *base;
-  struct FatsoLogicalUnit logical[FATSO_UNIT_COUNT];
+  struct FatsoLogicalUnit logical[FATSO_VIEW_COUNT];
   struct List pending;
   struct List hook_pending;
   struct MsgPort *backing_port;
@@ -93,6 +95,9 @@ struct FatsoDrive {
   ULONG published_serial;
   enum FatsoMediaClass media_class;
   UBYTE physical_number;
+  volatile BYTE start_requested;
+  BYTE initialization_attempted;
+  BYTE initialized;
   BYTE failed;
   BYTE backing_open;
   BYTE change_backing_open;
@@ -178,7 +183,7 @@ exec_cause_hook(register const struct Interrupt *interrupt __asm("a1"),
                 register struct ExecBase *exec_base __asm("a6"));
 
 static const char device_id[] =
-    "$VER: fatso.device 0.3 (14.08.2026) fatso " FATSO_VERSION;
+    "$VER: fatso.device 0.4 (14.08.2026) fatso " FATSO_VERSION;
 
 static const APTR device_vectors[]
     __attribute__((used)) = {(APTR)device_open,
@@ -383,16 +388,61 @@ static void clear_bytes(UBYTE *bytes, ULONG length) {
     bytes[index] = 0;
 }
 
-static struct FatsoLogicalUnit *logical_from_io(struct FatsoDrive *drive,
-                                                struct IORequest *io) {
-  struct FatsoLogicalUnit *logical = (struct FatsoLogicalUnit *)io->io_Unit;
+static int map_public_unit(ULONG unit_number, ULONG *drive_number,
+                           enum FatsoLogicalView *view) {
+  if (unit_number <= FATSO_FAT_UNIT_LAST) {
+    *drive_number = unit_number - FATSO_FAT_UNIT_FIRST;
+    *view = FATSO_VIEW_FAT;
+  } else if (unit_number >= FATSO_NATIVE_UNIT_FIRST &&
+             unit_number <= FATSO_NATIVE_UNIT_LAST) {
+    *drive_number = unit_number - FATSO_NATIVE_UNIT_FIRST;
+    *view = FATSO_VIEW_NATIVE;
+  } else {
+    return FALSE;
+  }
+  return *drive_number < FATSO_DRIVE_COUNT;
+}
 
-  if ((logical == &drive->logical[FATSO_FAT_UNIT] ||
-       logical == &drive->logical[FATSO_NATIVE_UNIT]) &&
-      logical->drive == drive) {
-    return logical;
+static struct FatsoLogicalUnit *
+logical_from_public_unit(struct FatsoDeviceBase *base, ULONG unit_number) {
+  enum FatsoLogicalView view;
+  ULONG drive_number;
+
+  if (!map_public_unit(unit_number, &drive_number, &view))
+    return NULL;
+  return &base->drives[drive_number].logical[view];
+}
+
+static struct FatsoLogicalUnit *logical_from_unit(struct FatsoDeviceBase *base,
+                                                  const struct Unit *unit) {
+  ULONG drive_number;
+  ULONG view;
+
+  if (unit == NULL)
+    return NULL;
+  for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
+    struct FatsoDrive *drive = &base->drives[drive_number];
+
+    for (view = 0; view < FATSO_VIEW_COUNT; view++) {
+      struct FatsoLogicalUnit *logical = &drive->logical[view];
+
+      if (unit == &logical->unit && logical->drive == drive &&
+          logical->view == (enum FatsoLogicalView)view)
+        return logical;
+    }
   }
   return NULL;
+}
+
+static struct FatsoDrive *
+drive_from_io(struct FatsoDeviceBase *base, const struct IORequest *io,
+              struct FatsoLogicalUnit **logical_result) {
+  struct FatsoLogicalUnit *logical =
+      io != NULL ? logical_from_unit(base, io->io_Unit) : NULL;
+
+  if (logical_result != NULL)
+    *logical_result = logical;
+  return logical != NULL ? logical->drive : NULL;
 }
 
 static int logical_media_visible(const struct FatsoLogicalUnit *logical,
@@ -405,7 +455,7 @@ static int logical_media_visible(const struct FatsoLogicalUnit *logical,
 static void bump_logical_epochs(struct FatsoDrive *drive) {
   ULONG index;
 
-  for (index = 0; index < FATSO_UNIT_COUNT; index++) {
+  for (index = 0; index < FATSO_VIEW_COUNT; index++) {
     drive->logical[index].change_number++;
     if (drive->logical[index].change_number == 0)
       drive->logical[index].change_number++;
@@ -429,7 +479,7 @@ static int remove_change_waiter(struct FatsoLogicalUnit *logical,
 static void fail_change_waiters(struct FatsoDrive *drive, BYTE error) {
   ULONG unit;
 
-  for (unit = 0; unit < FATSO_UNIT_COUNT; unit++) {
+  for (unit = 0; unit < FATSO_VIEW_COUNT; unit++) {
     struct IORequest *io;
 
     for (;;) {
@@ -447,7 +497,7 @@ static void fail_change_waiters(struct FatsoDrive *drive, BYTE error) {
 static void cause_change_waiters(struct FatsoDrive *drive) {
   ULONG unit;
 
-  for (unit = 0; unit < FATSO_UNIT_COUNT; unit++) {
+  for (unit = 0; unit < FATSO_VIEW_COUNT; unit++) {
     struct Node *node;
 
     for (node = drive->logical[unit].change_waiters.lh_Head;
@@ -746,14 +796,14 @@ static void forward_command(struct FatsoDrive *drive,
 }
 
 static void fill_hook_status(struct FatsoDeviceBase *base,
+                             struct FatsoDrive *drive,
                              struct FatsoHookStatus *status) {
-  struct FatsoDrive *drive = &base->drives[0];
   ULONG flags = 0;
 
   Disable();
-  if (drive->backing_open && drive->change_ready)
+  if (drive->initialized && drive->backing_open && drive->change_ready)
     flags |= FATSO_HOOKF_READY;
-  if (base->hook.installed)
+  if (drive->physical_number == 0 && base->hook.installed)
     flags |= FATSO_HOOKF_INSTALLED;
   if (base->hook.cause_installed)
     flags |= FATSO_HOOKF_CAUSE_HOOK;
@@ -761,7 +811,7 @@ static void fill_hook_status(struct FatsoDeviceBase *base,
     flags |= FATSO_HOOKF_NATIVE_TARGET;
   if (drive->pending_native_interrupt != NULL)
     flags |= FATSO_HOOKF_NATIVE_PENDING;
-  if (base->hook.failed)
+  if (drive->failed || (drive->physical_number == 0 && base->hook.failed))
     flags |= FATSO_HOOKF_FAILED;
   if (drive->media_valid)
     flags |= FATSO_HOOKF_MEDIA_VALID;
@@ -773,7 +823,7 @@ static void fill_hook_status(struct FatsoDeviceBase *base,
   status->flags = flags;
   status->media_class = drive->media_class;
   status->physical_change = drive->physical_change;
-  status->native_change = drive->logical[FATSO_NATIVE_UNIT].change_number;
+  status->native_change = drive->logical[FATSO_VIEW_NATIVE].change_number;
   status->native_interrupt = (APTR)drive->native_change_interrupt;
   Enable();
 }
@@ -963,17 +1013,17 @@ static LONG install_trackdisk_hook(struct FatsoDeviceBase *base) {
   {
     ULONG next_epoch = drive->physical_change;
 
-    if (next_epoch < drive->logical[FATSO_FAT_UNIT].change_number)
-      next_epoch = drive->logical[FATSO_FAT_UNIT].change_number;
-    if (next_epoch < drive->logical[FATSO_NATIVE_UNIT].change_number)
-      next_epoch = drive->logical[FATSO_NATIVE_UNIT].change_number;
+    if (next_epoch < drive->logical[FATSO_VIEW_FAT].change_number)
+      next_epoch = drive->logical[FATSO_VIEW_FAT].change_number;
+    if (next_epoch < drive->logical[FATSO_VIEW_NATIVE].change_number)
+      next_epoch = drive->logical[FATSO_VIEW_NATIVE].change_number;
     if (next_epoch == 0xffffffffUL) {
       base->hook.failed = TRUE;
       goto finished;
     }
     next_epoch++;
-    drive->logical[FATSO_FAT_UNIT].change_number = next_epoch;
-    drive->logical[FATSO_NATIVE_UNIT].change_number = next_epoch;
+    drive->logical[FATSO_VIEW_FAT].change_number = next_epoch;
+    drive->logical[FATSO_VIEW_NATIVE].change_number = next_epoch;
   }
 
   hook_device = base;
@@ -1034,7 +1084,7 @@ static void forward_hook_command(struct FatsoDrive *drive,
     if (command_is_extended(outer->io_Command)) {
       struct IOExtTD *outer_ext = (struct IOExtTD *)outer;
 
-      if (!motor_off && drive->logical[FATSO_NATIVE_UNIT].change_number >
+      if (!motor_off && drive->logical[FATSO_VIEW_NATIVE].change_number >
                             outer_ext->iotd_Count) {
         outer->io_Error = TDERR_DiskChanged;
         outer->io_Actual = 0;
@@ -1059,10 +1109,10 @@ static void route_hook_command(struct FatsoDrive *drive, struct IORequest *io) {
     return;
   }
 
-  visible = logical_media_visible(&drive->logical[FATSO_NATIVE_UNIT],
+  visible = logical_media_visible(&drive->logical[FATSO_VIEW_NATIVE],
                                   drive->media_class);
   if (io->io_Command == TD_CHANGENUM) {
-    outer->io_Actual = drive->logical[FATSO_NATIVE_UNIT].change_number;
+    outer->io_Actual = drive->logical[FATSO_VIEW_NATIVE].change_number;
     return;
   }
   if (io->io_Command == TD_CHANGESTATE) {
@@ -1084,16 +1134,20 @@ static void route_hook_command(struct FatsoDrive *drive, struct IORequest *io) {
 }
 
 static void route_command(struct FatsoDrive *drive, struct IORequest *io) {
-  struct FatsoLogicalUnit *logical = logical_from_io(drive, io);
+  struct FatsoLogicalUnit *logical = NULL;
   struct IOStdReq *outer = (struct IOStdReq *)io;
   LONG error;
   int visible;
 
-  if (logical == NULL) {
+  if (drive_from_io(drive->base, io, &logical) != drive) {
     io->io_Error = IOERR_OPENFAIL;
     return;
   }
   if (io->io_Command == FATSO_CMD_INSTALL_HOOK) {
+    if (drive->physical_number != 0) {
+      io->io_Error = IOERR_NOCMD;
+      return;
+    }
     error = refresh_media(drive);
     io->io_Error = error != 0 ? error : install_trackdisk_hook(drive->base);
     return;
@@ -1163,55 +1217,39 @@ static void fail_request_list(struct List *list, BYTE error) {
   }
 }
 
-static void fail_pending_requests(struct FatsoDrive *drive, BYTE error) {
-  fail_request_list(&drive->pending, error);
-  fail_request_list(&drive->hook_pending, error);
-}
-
-static void signal_worker(struct FatsoDrive *drive) {
+static void signal_worker(struct FatsoDeviceBase *base) {
   struct Task *worker;
 
   Disable();
-  worker = drive->base->worker.task;
+  worker = base->worker.task;
   Enable();
   if (worker != NULL)
     Signal(worker, FATSO_WORK_SIGNAL);
 }
 
 static int start_worker(struct FatsoDeviceBase *base) {
-  struct FatsoDrive *drive = &base->drives[0];
   struct Task *worker;
-  int create = FALSE;
 
-  Disable();
+  /* Serialize the static task-entry handoff. Forbid also prevents the newly
+     created worker from running until its pointer has been published. */
+  Forbid();
   worker = base->worker.task;
-  if (worker == NULL && !base->worker.starting && !base->worker.failed &&
-      !drive->failed) {
+  if (worker == NULL && !base->worker.failed) {
     base->worker.starting = TRUE;
-    create = TRUE;
-  }
-  Enable();
-
-  if (create) {
     worker_device = base;
     worker =
         CreateTask((CONST_STRPTR) "fatso.device worker", FATSO_WORKER_PRIORITY,
                    (APTR)device_worker, FATSO_WORKER_STACK);
-    Disable();
-    if (worker != NULL) {
+    if (worker != NULL)
       base->worker.task = worker;
-    } else {
+    else
       base->worker.failed = TRUE;
-      drive->failed = TRUE;
-    }
     base->worker.starting = FALSE;
-    Enable();
-    if (worker == NULL)
-      fail_pending_requests(drive, IOERR_OPENFAIL);
   }
+  Permit();
 
-  signal_worker(drive);
-  return worker != NULL && !base->worker.failed && !drive->failed;
+  signal_worker(base);
+  return worker != NULL && !base->worker.failed;
 }
 
 static void free_failed_backing(struct FatsoDrive *drive) {
@@ -1231,17 +1269,15 @@ static void free_failed_backing(struct FatsoDrive *drive) {
     DeleteMsgPort(drive->backing_port);
     drive->backing_port = NULL;
   }
+  if (drive->physical_number == 0 &&
+      drive->base->hook.physical_device != NULL) {
+    drive->base->hook.physical_device = NULL;
+  }
+  drive->physical_unit = NULL;
 }
 
-static void device_worker(void) {
-  struct FatsoDeviceBase *base = worker_device;
-  struct FatsoDrive *drive = &base->drives[0];
-  struct IORequest *outer;
-
-  Disable();
-  base->worker.task = FindTask(NULL);
-  Enable();
-
+static void initialize_drive(struct FatsoDrive *drive) {
+  drive->initialization_attempted = TRUE;
   drive->backing_port = CreateMsgPort();
   if (drive->backing_port != NULL) {
     drive->backing = (struct IOStdReq *)CreateIORequest(drive->backing_port,
@@ -1251,8 +1287,9 @@ static void device_worker(void) {
       OpenDevice((CONST_STRPTR)FATSO_PHYSICAL_DEVICE, drive->physical_number,
                  (struct IORequest *)drive->backing, 0) == 0) {
     drive->backing_open = TRUE;
-    base->hook.physical_device = drive->backing->io_Device;
     drive->physical_unit = drive->backing->io_Unit;
+    if (drive->physical_number == 0)
+      drive->base->hook.physical_device = drive->backing->io_Device;
     drive->sector = AllocMem(FATSO_SECTOR_SIZE, MEMF_PUBLIC | MEMF_CHIP);
   }
   if (!drive->backing_open || drive->sector == NULL) {
@@ -1260,28 +1297,49 @@ static void device_worker(void) {
     drive->failed = TRUE;
     drive->change_failed = TRUE;
     fail_change_waiters(drive, IOERR_OPENFAIL);
-  } else {
-    setup_physical_change_monitor(drive);
+    return;
   }
 
+  setup_physical_change_monitor(drive);
+  drive->initialized = TRUE;
+}
+
+static void device_worker(void) {
+  struct FatsoDeviceBase *base = worker_device;
+  struct IORequest *outer;
+  ULONG drive_number;
+
+  Disable();
+  base->worker.task = FindTask(NULL);
+  Enable();
+
   for (;;) {
-    if (!drive->failed && drive->media_dirty)
-      refresh_media(drive);
-    while ((outer = claim_request(&drive->pending, &drive->active_outer)) !=
-           NULL) {
-      if (drive->failed)
-        outer->io_Error = IOERR_OPENFAIL;
-      else
-        route_command(drive, outer);
-      complete_claimed_request(outer, &drive->active_outer);
-    }
-    while ((outer = claim_request(&drive->hook_pending, &drive->active_hook)) !=
-           NULL) {
-      if (drive->failed)
-        outer->io_Error = IOERR_OPENFAIL;
-      else
-        route_hook_command(drive, outer);
-      complete_claimed_request(outer, &drive->active_hook);
+    for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
+      struct FatsoDrive *drive = &base->drives[drive_number];
+
+      if (drive->start_requested && !drive->initialization_attempted)
+        initialize_drive(drive);
+      if (!drive->failed && drive->initialized && drive->media_dirty)
+        refresh_media(drive);
+      if (!drive->initialized && !drive->failed)
+        continue;
+
+      while ((outer = claim_request(&drive->pending, &drive->active_outer)) !=
+             NULL) {
+        if (drive->failed)
+          outer->io_Error = IOERR_OPENFAIL;
+        else
+          route_command(drive, outer);
+        complete_claimed_request(outer, &drive->active_outer);
+      }
+      while ((outer = claim_request(&drive->hook_pending,
+                                    &drive->active_hook)) != NULL) {
+        if (drive->failed)
+          outer->io_Error = IOERR_OPENFAIL;
+        else
+          route_hook_command(drive, outer);
+        complete_claimed_request(outer, &drive->active_hook);
+      }
     }
     Wait(FATSO_WORK_SIGNAL);
   }
@@ -1291,8 +1349,8 @@ static struct FatsoDeviceBase *
 device_init(register struct FatsoDeviceBase *base __asm("d0"),
             register BPTR seg_list __asm("a0"),
             register struct ExecBase *exec_base __asm("a6")) {
-  struct FatsoDrive *drive = &base->drives[0];
-  ULONG index;
+  ULONG drive_number;
+  ULONG view;
 
   SysBase = exec_base;
   base->seg_list = seg_list;
@@ -1310,45 +1368,55 @@ device_init(register struct FatsoDeviceBase *base __asm("d0"),
   base->hook.cause_installed = FALSE;
   base->hook.failed = FALSE;
 
-  drive->base = base;
-  drive->physical_number = FATSO_PHYSICAL_UNIT;
-  NewList(&drive->pending);
-  NewList(&drive->hook_pending);
-  drive->backing_port = NULL;
-  drive->backing = NULL;
-  drive->change_port = NULL;
-  drive->change_request = NULL;
-  drive->active_outer = NULL;
-  drive->active_hook = NULL;
-  drive->physical_unit = NULL;
-  drive->native_change_interrupt = NULL;
-  drive->pending_native_interrupt = NULL;
-  drive->cause_trace.version = FATSO_CAUSE_TRACE_VERSION;
-  drive->cause_trace.size = sizeof(drive->cause_trace);
-  drive->cause_trace.total = 0;
-  drive->cause_trace.count = 0;
-  drive->sector = NULL;
-  drive->physical_change = 0;
-  drive->cause_window_change = 0;
-  drive->transition_serial = 0;
-  drive->published_serial = 0;
-  drive->media_class = FATSO_MEDIA_UNKNOWN;
-  drive->failed = FALSE;
-  drive->backing_open = FALSE;
-  drive->change_backing_open = FALSE;
-  drive->change_active = FALSE;
-  drive->change_failed = FALSE;
-  drive->change_ready = FALSE;
-  drive->cause_window_monitor_seen = FALSE;
-  drive->media_valid = FALSE;
-  drive->media_dirty = TRUE;
-  for (index = 0; index < FATSO_UNIT_COUNT; index++) {
-    NewList(&drive->logical[index].change_waiters);
-    drive->logical[index].change_number = 0;
-    drive->logical[index].drive = drive;
-    drive->logical[index].view =
-        index == FATSO_FAT_UNIT ? FATSO_VIEW_FAT : FATSO_VIEW_NATIVE;
-    drive->logical[index].number = index;
+  for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
+    struct FatsoDrive *drive = &base->drives[drive_number];
+
+    drive->base = base;
+    drive->physical_number = drive_number;
+    NewList(&drive->pending);
+    NewList(&drive->hook_pending);
+    drive->backing_port = NULL;
+    drive->backing = NULL;
+    drive->change_port = NULL;
+    drive->change_request = NULL;
+    drive->active_outer = NULL;
+    drive->active_hook = NULL;
+    drive->physical_unit = NULL;
+    drive->native_change_interrupt = NULL;
+    drive->pending_native_interrupt = NULL;
+    drive->cause_trace.version = FATSO_CAUSE_TRACE_VERSION;
+    drive->cause_trace.size = sizeof(drive->cause_trace);
+    drive->cause_trace.total = 0;
+    drive->cause_trace.count = 0;
+    drive->sector = NULL;
+    drive->physical_change = 0;
+    drive->cause_window_change = 0;
+    drive->transition_serial = 0;
+    drive->published_serial = 0;
+    drive->media_class = FATSO_MEDIA_UNKNOWN;
+    drive->start_requested = FALSE;
+    drive->initialization_attempted = FALSE;
+    drive->initialized = FALSE;
+    drive->failed = FALSE;
+    drive->backing_open = FALSE;
+    drive->change_backing_open = FALSE;
+    drive->change_active = FALSE;
+    drive->change_failed = FALSE;
+    drive->change_ready = FALSE;
+    drive->cause_window_monitor_seen = FALSE;
+    drive->media_valid = FALSE;
+    drive->media_dirty = TRUE;
+    for (view = 0; view < FATSO_VIEW_COUNT; view++) {
+      struct FatsoLogicalUnit *logical = &drive->logical[view];
+
+      NewList(&logical->change_waiters);
+      logical->change_number = 0;
+      logical->drive = drive;
+      logical->view = (enum FatsoLogicalView)view;
+      logical->number = view == FATSO_VIEW_FAT
+                            ? FATSO_FAT_UNIT_FIRST + drive_number
+                            : FATSO_NATIVE_UNIT_FIRST + drive_number;
+    }
   }
   return base;
 }
@@ -1357,19 +1425,35 @@ static LONG device_open(register struct IORequest *io __asm("a1"),
                         register ULONG unit_number __asm("d0"),
                         register ULONG flags __asm("d1"),
                         register struct FatsoDeviceBase *base __asm("a6")) {
+  struct FatsoDrive *drive;
   struct FatsoLogicalUnit *logical;
+  int failed;
 
   (void)flags;
-  if (unit_number >= FATSO_UNIT_COUNT ||
-      io->io_Message.mn_Length < sizeof(struct IOStdReq) ||
-      !start_worker(base)) {
+  logical = logical_from_public_unit(base, unit_number);
+  if (logical == NULL || unit_number >= FATSO_PUBLIC_UNIT_COUNT ||
+      io->io_Message.mn_Length < sizeof(struct IOStdReq)) {
     io->io_Device = NULL;
     io->io_Unit = NULL;
     io->io_Error = IOERR_OPENFAIL;
     return IOERR_OPENFAIL;
   }
 
-  logical = &base->drives[0].logical[unit_number];
+  drive = logical->drive;
+  Disable();
+  failed = drive->failed || base->worker.failed;
+  if (!failed)
+    drive->start_requested = TRUE;
+  Enable();
+  if (failed || !start_worker(base)) {
+    io->io_Device = NULL;
+    io->io_Unit = NULL;
+    io->io_Error = IOERR_OPENFAIL;
+    return IOERR_OPENFAIL;
+  }
+
+  /* Physical initialization stays asynchronous. Once a public unit has been
+     accepted, any missing-drive failure is reported by its I/O requests. */
   base->device.dd_Library.lib_OpenCnt++;
   logical->unit.unit_OpenCnt++;
   io->io_Unit = &logical->unit;
@@ -1381,14 +1465,16 @@ static LONG device_open(register struct IORequest *io __asm("a1"),
 
 static BPTR device_close(register struct IORequest *io __asm("a1"),
                          register struct FatsoDeviceBase *base __asm("a6")) {
-  struct FatsoLogicalUnit *logical = logical_from_io(&base->drives[0], io);
+  struct FatsoLogicalUnit *logical = logical_from_unit(base, io->io_Unit);
 
   io->io_Unit = NULL;
   io->io_Device = NULL;
-  if (logical != NULL && logical->unit.unit_OpenCnt != 0)
-    logical->unit.unit_OpenCnt--;
-  if (base->device.dd_Library.lib_OpenCnt != 0)
-    base->device.dd_Library.lib_OpenCnt--;
+  if (logical != NULL) {
+    if (logical->unit.unit_OpenCnt != 0)
+      logical->unit.unit_OpenCnt--;
+    if (base->device.dd_Library.lib_OpenCnt != 0)
+      base->device.dd_Library.lib_OpenCnt--;
+  }
   if (base->device.dd_Library.lib_OpenCnt == 0 &&
       (base->device.dd_Library.lib_Flags & LIBF_DELEXP)) {
     return device_expunge(base);
@@ -1420,7 +1506,7 @@ static ULONG device_reserved(void) { return 0; }
 
 static void device_begin_io(register struct IORequest *io __asm("a1"),
                             register struct FatsoDeviceBase *base __asm("a6")) {
-  struct FatsoDrive *drive = &base->drives[0];
+  struct FatsoDrive *drive;
   struct FatsoLogicalUnit *logical;
   struct IOStdReq *std;
   int queue = FALSE;
@@ -1434,8 +1520,8 @@ static void device_begin_io(register struct IORequest *io __asm("a1"),
   }
   std = (struct IOStdReq *)io;
   std->io_Actual = 0;
-  logical = logical_from_io(drive, io);
-  if (io->io_Device != (struct Device *)base || logical == NULL) {
+  drive = drive_from_io(base, io, &logical);
+  if (io->io_Device != (struct Device *)base || drive == NULL) {
     io->io_Error = IOERR_OPENFAIL;
     finish_immediate(io);
     return;
@@ -1451,7 +1537,7 @@ static void device_begin_io(register struct IORequest *io __asm("a1"),
         std->io_Length < sizeof(struct FatsoHookStatus)) {
       io->io_Error = IOERR_BADLENGTH;
     } else {
-      fill_hook_status(base, (struct FatsoHookStatus *)std->io_Data);
+      fill_hook_status(base, drive, (struct FatsoHookStatus *)std->io_Data);
       std->io_Actual = sizeof(struct FatsoHookStatus);
     }
     finish_immediate(io);
@@ -1491,6 +1577,11 @@ static void device_begin_io(register struct IORequest *io __asm("a1"),
     return;
   }
 
+  if (io->io_Command == FATSO_CMD_INSTALL_HOOK && drive->physical_number != 0) {
+    io->io_Error = IOERR_NOCMD;
+    finish_immediate(io);
+    return;
+  }
   if (command_is_forwarded(io->io_Command) ||
       io->io_Command == FATSO_CMD_INSTALL_HOOK) {
     queue = TRUE;
@@ -1539,7 +1630,7 @@ static void device_begin_io(register struct IORequest *io __asm("a1"),
   }
   AddTail(&drive->pending, &io->io_Message.mn_Node);
   Enable();
-  signal_worker(drive);
+  signal_worker(base);
 }
 
 static void
@@ -1612,14 +1703,14 @@ trackdisk_begin_io_hook(register struct IORequest *io __asm("a1"),
     return;
   }
   if (io->io_Command == TD_CHANGENUM) {
-    std->io_Actual = drive->logical[FATSO_NATIVE_UNIT].change_number;
+    std->io_Actual = drive->logical[FATSO_VIEW_NATIVE].change_number;
     finish_immediate(io);
     return;
   }
   if (io->io_Command == TD_CHANGESTATE) {
     std->io_Actual =
         drive->media_valid && !drive->media_dirty &&
-                logical_media_visible(&drive->logical[FATSO_NATIVE_UNIT],
+                logical_media_visible(&drive->logical[FATSO_VIEW_NATIVE],
                                       drive->media_class)
             ? 0
             : 1;
@@ -1637,7 +1728,7 @@ trackdisk_begin_io_hook(register struct IORequest *io __asm("a1"),
   }
   AddTail(&drive->hook_pending, &io->io_Message.mn_Node);
   Enable();
-  signal_worker(drive);
+  signal_worker(base);
 }
 
 static void
@@ -1685,8 +1776,8 @@ trackdisk_abort_io_hook(register struct IORequest *io __asm("a1"),
 
 static void device_abort_io(register struct IORequest *io __asm("a1"),
                             register struct FatsoDeviceBase *base __asm("a6")) {
-  struct FatsoDrive *drive = &base->drives[0];
-  struct FatsoLogicalUnit *logical = logical_from_io(drive, io);
+  struct FatsoLogicalUnit *logical;
+  struct FatsoDrive *drive = drive_from_io(base, io, &logical);
   struct Node *node;
   int queued = FALSE;
 

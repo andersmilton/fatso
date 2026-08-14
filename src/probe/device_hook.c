@@ -12,6 +12,7 @@
 #include <exec/memory.h>
 #include <proto/exec.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "device/fatso_device.h"
@@ -107,7 +108,7 @@ cleanup:
   return result;
 }
 
-static int scan_physical_pending(void) {
+static int scan_physical_pending(ULONG drive_number) {
   struct ChangeScanEntry *entries;
   struct MsgPort *port = NULL;
   struct IOExtTD *io = NULL;
@@ -134,7 +135,8 @@ static int scan_physical_pending(void) {
     printf("FAIL physical scan CreateIORequest\n");
     goto cleanup;
   }
-  error = OpenDevice((CONST_STRPTR)TD_NAME, 0, (struct IORequest *)io, 0);
+  error = OpenDevice((CONST_STRPTR)TD_NAME, drive_number,
+                     (struct IORequest *)io, 0);
   if (error != 0) {
     printf("FAIL physical scan OpenDevice error=%ld\n", error);
     goto cleanup;
@@ -199,6 +201,7 @@ static void prepare_command(struct IOExtTD *io, UWORD command, APTR data,
 int main(int argc, char **argv) {
   const char *device = FATSO_DEVICE_NAME;
   const char *action;
+  ULONG drive_number = 0;
   struct FatsoHookStatus status;
   struct MsgPort *port = NULL;
   struct IOExtTD *io = NULL;
@@ -211,14 +214,27 @@ int main(int argc, char **argv) {
   } else if (argc == 3) {
     device = argv[1];
     action = argv[2];
+  } else if (argc == 4) {
+    device = argv[1];
+    action = argv[2];
+    drive_number = strtoul(argv[3], NULL, 0);
   } else {
     printf("usage: fatso-probe devhook [fatso.device] "
-           "<install|status|trace|scan>\n");
+           "<install|status|trace|scan> [drive]\n");
     return RETURN_ERROR;
   }
   if (strcmp(action, "install") != 0 && strcmp(action, "status") != 0 &&
       strcmp(action, "trace") != 0 && strcmp(action, "scan") != 0) {
     printf("unknown devhook action '%s'\n", action);
+    return RETURN_ERROR;
+  }
+  if (drive_number >= FATSO_DRIVE_COUNT) {
+    printf("invalid physical drive %lu\n", drive_number);
+    return RETURN_ERROR;
+  }
+  if (strcmp(action, "install") == 0 && drive_number != 0) {
+    printf("hook install for physical drive %lu is not enabled yet\n",
+           drive_number);
     return RETURN_ERROR;
   }
 
@@ -232,7 +248,7 @@ int main(int argc, char **argv) {
     printf("FAIL CreateIORequest\n");
     goto cleanup;
   }
-  error = OpenDevice((CONST_STRPTR)device, FATSO_FAT_UNIT,
+  error = OpenDevice((CONST_STRPTR)device, FATSO_FAT_UNIT_FIRST + drive_number,
                      (struct IORequest *)io, 0);
   if (error != 0) {
     printf("FAIL OpenDevice %s error=%ld\n", device, error);
@@ -241,7 +257,8 @@ int main(int argc, char **argv) {
   opened = TRUE;
 
   if (strcmp(action, "install") == 0) {
-    printf("Installing experimental trackdisk.device unit-0 hook.\n");
+    printf("Installing experimental trackdisk.device unit-%lu hook.\n",
+           drive_number);
     printf("The hook remains installed until the next reboot.\n");
     prepare_command(io, FATSO_CMD_INSTALL_HOOK, NULL, 0);
     DoIO((struct IORequest *)io);
@@ -264,10 +281,10 @@ int main(int argc, char **argv) {
     goto cleanup;
   }
 
-  printf("hook ready=%ld installed=%ld cause=%ld target=%08lx pending=%ld "
-         "failed=%ld media=%s dirty=%ld physical-change=%lu "
+  printf("hook drive=%lu ready=%ld installed=%ld cause=%ld target=%08lx "
+         "pending=%ld failed=%ld media=%s dirty=%ld physical-change=%lu "
          "native-change=%lu\n",
-         (LONG)((status.flags & FATSO_HOOKF_READY) != 0),
+         drive_number, (LONG)((status.flags & FATSO_HOOKF_READY) != 0),
          (LONG)((status.flags & FATSO_HOOKF_INSTALLED) != 0),
          (LONG)((status.flags & FATSO_HOOKF_CAUSE_HOOK) != 0),
          (ULONG)status.native_interrupt,
@@ -287,7 +304,7 @@ int main(int argc, char **argv) {
   else
     result = RETURN_OK;
   if (result == RETURN_OK && strcmp(action, "scan") == 0)
-    result = scan_physical_pending();
+    result = scan_physical_pending(drive_number);
 
 cleanup:
   if (opened)
