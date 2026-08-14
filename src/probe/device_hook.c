@@ -232,11 +232,6 @@ int main(int argc, char **argv) {
     printf("invalid physical drive %lu\n", drive_number);
     return RETURN_ERROR;
   }
-  if (strcmp(action, "install") == 0 && drive_number != 0) {
-    printf("hook install for physical drive %lu is not enabled yet\n",
-           drive_number);
-    return RETURN_ERROR;
-  }
 
   port = CreateMsgPort();
   if (port == NULL) {
@@ -264,7 +259,7 @@ int main(int argc, char **argv) {
     DoIO((struct IORequest *)io);
     if (io->iotd_Req.io_Error != 0) {
       printf("FAIL hook install error=%ld\n", (LONG)io->iotd_Req.io_Error);
-      printf("Install requires an empty DF0:. Eject the disk and retry.\n");
+      printf("Install requires the selected physical drive to be empty.\n");
       goto cleanup;
     }
   }

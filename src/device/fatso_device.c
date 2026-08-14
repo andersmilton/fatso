@@ -31,7 +31,7 @@
 #include "version.h"
 
 #define FATSO_DEVICE_VERSION 0
-#define FATSO_DEVICE_REVISION 7
+#define FATSO_DEVICE_REVISION 8
 #define FATSO_PHYSICAL_DEVICE "trackdisk.device"
 #define FATSO_SECTOR_SIZE 512
 #define FATSO_CLASSIFY_ATTEMPTS 3
@@ -99,6 +99,7 @@ struct FatsoDrive {
   BYTE initialization_attempted;
   BYTE initialized;
   BYTE failed;
+  BYTE hook_failed;
   BYTE backing_open;
   BYTE change_backing_open;
   BYTE change_active;
@@ -122,6 +123,7 @@ struct FatsoHookState {
   FatsoCauseVector original_cause;
   const struct Interrupt *candidate_native_interrupt;
   APTR candidate_native_caller;
+  struct FatsoDrive *candidate_native_drive;
   ULONG active_mask;
   BYTE installed;
   BYTE cause_installed;
@@ -184,7 +186,7 @@ exec_cause_hook(register const struct Interrupt *interrupt __asm("a1"),
                 register struct ExecBase *exec_base __asm("a6"));
 
 static const char device_id[] =
-    "$VER: fatso.device 0.4 (14.08.2026) fatso " FATSO_VERSION;
+    "$VER: fatso.device 0.5 (14.08.2026) fatso " FATSO_VERSION;
 
 static const APTR device_vectors[]
     __attribute__((used)) = {(APTR)device_open,
@@ -683,6 +685,15 @@ static LONG refresh_media(struct FatsoDrive *drive) {
         first_change == drive->physical_change) {
       return 0;
     }
+    if (!drive->media_valid || first_change != drive->physical_change) {
+      /* Do not rely on a DOS handler to invalidate trackdisk's cached track.
+         A drive without an active FDn: client must still classify replacement
+         media from the newly inserted disk rather than the previous sector 0.
+       */
+      error = physical_command(drive, CMD_CLEAR, NULL, 0, 0);
+      if (error != 0)
+        goto failed;
+    }
 
     error = query_physical_value(drive, TD_CHANGESTATE, &absent);
     if (error != 0)
@@ -812,7 +823,7 @@ static void fill_hook_status(struct FatsoDeviceBase *base,
     flags |= FATSO_HOOKF_NATIVE_TARGET;
   if (drive->pending_native_interrupt != NULL)
     flags |= FATSO_HOOKF_NATIVE_PENDING;
-  if (drive->failed || (drive->physical_number == 0 && base->hook.failed))
+  if (drive->failed || drive->hook_failed || base->hook.failed)
     flags |= FATSO_HOOKF_FAILED;
   if (drive->media_valid)
     flags |= FATSO_HOOKF_MEDIA_VALID;
@@ -841,7 +852,20 @@ static void
 exec_cause_hook(register const struct Interrupt *interrupt __asm("a1"),
                 register struct ExecBase *exec_base __asm("a6")) {
   struct FatsoDeviceBase *base = hook_device;
+  struct FatsoDrive *drive = NULL;
+  struct FatsoDrive *monitor_drive = NULL;
+  struct FatsoDrive *native_drive = NULL;
+  struct FatsoDrive *eligible_drive = NULL;
+  const struct Interrupt *release_candidate = NULL;
   FatsoCauseVector original;
+  APTR caller = __builtin_return_address(0);
+  ULONG physical_change = 0;
+  ULONG drive_number;
+  UBYTE trace_flags = 0;
+  int transitioning_count = 0;
+  int eligible_count = 0;
+  int identity_ambiguous = FALSE;
+  int had_candidate;
   int suppress = FALSE;
 
   if (base == NULL)
@@ -853,32 +877,84 @@ exec_cause_hook(register const struct Interrupt *interrupt __asm("a1"),
   /* Experimental proof only: the NDK documents direct tdu_Counter access for
      stopped units. Amiberry keeps this atomic while running, but a documented
      transition gate is required before enabling this hook on real hardware. */
-  if (base->drives[0].physical_unit != NULL &&
-      ((struct TDU_PublicUnit *)base->drives[0].physical_unit)->tdu_Counter !=
-          base->drives[0].physical_change) {
-    struct FatsoDrive *drive = &base->drives[0];
-    struct FatsoCauseTrace *trace = &drive->cause_trace;
-    struct FatsoCauseTraceEntry *entry;
-    const struct Interrupt *release_candidate = NULL;
-    APTR caller = __builtin_return_address(0);
-    ULONG physical_change;
-    ULONG index;
-    UBYTE trace_flags = 0;
+  Disable();
+  had_candidate = base->hook.candidate_native_interrupt != NULL;
+  for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
+    struct FatsoDrive *candidate = &base->drives[drive_number];
+    ULONG running_change;
 
-    Disable();
-    physical_change =
-        ((struct TDU_PublicUnit *)drive->physical_unit)->tdu_Counter;
+    if (!(base->hook.active_mask & (1UL << drive_number)))
+      continue;
+    if (interrupt == &candidate->change_interrupt) {
+      if (monitor_drive != NULL)
+        identity_ambiguous = TRUE;
+      monitor_drive = candidate;
+    }
+    if (interrupt != NULL && interrupt == candidate->native_change_interrupt) {
+      if (native_drive != NULL)
+        identity_ambiguous = TRUE;
+      native_drive = candidate;
+    }
+    if (candidate->physical_unit == NULL)
+      continue;
+    running_change =
+        ((struct TDU_PublicUnit *)candidate->physical_unit)->tdu_Counter;
+    if (running_change == candidate->physical_change)
+      continue;
+    transitioning_count++;
+    if (candidate->cause_window_change != running_change) {
+      candidate->cause_window_change = running_change;
+      candidate->cause_window_monitor_seen = FALSE;
+    }
+    if (candidate->native_change_interrupt == NULL &&
+        !candidate->cause_window_monitor_seen) {
+      eligible_drive = candidate;
+      eligible_count++;
+    }
+  }
+
+  if (transitioning_count != 1 || identity_ambiguous ||
+      (monitor_drive != NULL && native_drive != NULL)) {
+    if (had_candidate)
+      release_candidate = base->hook.candidate_native_interrupt;
+    if (monitor_drive != NULL) {
+      drive = monitor_drive;
+      if (drive->physical_unit != NULL)
+        physical_change =
+            ((struct TDU_PublicUnit *)drive->physical_unit)->tdu_Counter;
+      trace_flags |= FATSO_CAUSEF_PHYSICAL_MONITOR;
+    } else if (native_drive != NULL) {
+      drive = native_drive;
+      if (drive->physical_unit != NULL)
+        physical_change =
+            ((struct TDU_PublicUnit *)drive->physical_unit)->tdu_Counter;
+    }
+  } else if (monitor_drive != NULL) {
+    drive = monitor_drive;
+    if (drive->physical_unit != NULL)
+      physical_change =
+          ((struct TDU_PublicUnit *)drive->physical_unit)->tdu_Counter;
     if (physical_change != drive->physical_change) {
-      if (drive->cause_window_change != physical_change) {
-        drive->cause_window_change = physical_change;
-        drive->cause_window_monitor_seen = FALSE;
-      }
+      drive->cause_window_monitor_seen = TRUE;
+      trace_flags |= FATSO_CAUSEF_PHYSICAL_MONITOR;
+      if (had_candidate) {
+        int owned_elsewhere = FALSE;
 
-      if (interrupt == &drive->change_interrupt) {
-        drive->cause_window_monitor_seen = TRUE;
-        trace_flags |= FATSO_CAUSEF_PHYSICAL_MONITOR;
-        if (base->hook.candidate_native_interrupt != NULL) {
-          if (cause_callers_match(base->hook.candidate_native_caller, caller)) {
+        if (base->hook.candidate_native_drive == drive &&
+            cause_callers_match(base->hook.candidate_native_caller, caller)) {
+          for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT;
+               drive_number++) {
+            struct FatsoDrive *owner = &base->drives[drive_number];
+
+            if (owner != drive &&
+                (base->hook.active_mask & (1UL << drive_number)) &&
+                owner->native_change_interrupt ==
+                    base->hook.candidate_native_interrupt) {
+              owned_elsewhere = TRUE;
+              break;
+            }
+          }
+          if (!owned_elsewhere) {
             drive->native_change_interrupt =
                 base->hook.candidate_native_interrupt;
             drive->pending_native_interrupt =
@@ -886,50 +962,79 @@ exec_cause_hook(register const struct Interrupt *interrupt __asm("a1"),
           } else {
             release_candidate = base->hook.candidate_native_interrupt;
           }
-          base->hook.candidate_native_interrupt = NULL;
-          base->hook.candidate_native_caller = NULL;
+        } else {
+          release_candidate = base->hook.candidate_native_interrupt;
         }
-      } else if (interrupt == drive->native_change_interrupt) {
+      }
+    } else {
+      if (had_candidate)
+        release_candidate = base->hook.candidate_native_interrupt;
+      drive = NULL;
+    }
+  } else {
+    if (had_candidate)
+      release_candidate = base->hook.candidate_native_interrupt;
+    if (native_drive != NULL) {
+      drive = native_drive;
+      if (drive->physical_unit != NULL)
+        physical_change =
+            ((struct TDU_PublicUnit *)drive->physical_unit)->tdu_Counter;
+      if (physical_change != drive->physical_change) {
         drive->pending_native_interrupt = interrupt;
         suppress = TRUE;
         trace_flags |= FATSO_CAUSEF_NATIVE_CANDIDATE | FATSO_CAUSEF_SUPPRESSED;
-      } else if (drive->native_change_interrupt == NULL &&
-                 base->hook.candidate_native_interrupt == NULL &&
-                 !drive->cause_window_monitor_seen && interrupt != NULL &&
-                 interrupt->is_Node.ln_Type == NT_INTERRUPT &&
-                 interrupt->is_Node.ln_Pri == 0 &&
-                 interrupt->is_Node.ln_Name == NULL) {
-        /* Confirm the unnamed priority-zero candidate only when our known
-           monitor follows from the same small trackdisk call site. A mismatch
-           is released immediately and leaves routing fail-open. */
-        base->hook.candidate_native_interrupt = interrupt;
-        base->hook.candidate_native_caller = caller;
-        suppress = TRUE;
-        trace_flags |= FATSO_CAUSEF_NATIVE_CANDIDATE | FATSO_CAUSEF_SUPPRESSED;
+      } else {
+        drive = NULL;
       }
-
-      index = trace->total & (FATSO_CAUSE_TRACE_MAX - 1);
-      entry = &trace->entries[index];
-      entry->interrupt = (APTR)interrupt;
-      entry->code = interrupt != NULL ? (APTR)interrupt->is_Code : NULL;
-      entry->data = interrupt != NULL ? interrupt->is_Data : NULL;
-      entry->name = interrupt != NULL ? (APTR)interrupt->is_Node.ln_Name : NULL;
-      entry->caller = caller;
-      entry->physical_change = physical_change;
-      entry->published_change = drive->physical_change;
-      entry->transition_serial = drive->transition_serial;
-      entry->priority = interrupt != NULL ? interrupt->is_Node.ln_Pri : 0;
-      entry->node_type = interrupt != NULL ? interrupt->is_Node.ln_Type : 0;
-      entry->flags = trace_flags;
-      entry->reserved = 0;
-      trace->total++;
-      if (trace->count < FATSO_CAUSE_TRACE_MAX)
-        trace->count++;
-      if (release_candidate != NULL)
-        original(release_candidate, exec_base);
+    } else if (!had_candidate && transitioning_count == 1 &&
+               eligible_count == 1 && interrupt != NULL &&
+               interrupt->is_Node.ln_Type == NT_INTERRUPT &&
+               interrupt->is_Node.ln_Pri == 0 &&
+               interrupt->is_Node.ln_Name == NULL) {
+      /* Confirm the unnamed priority-zero candidate only when the one expected
+         drive's known monitor follows from the same small trackdisk call site.
+       */
+      drive = eligible_drive;
+      physical_change =
+          ((struct TDU_PublicUnit *)drive->physical_unit)->tdu_Counter;
+      base->hook.candidate_native_interrupt = interrupt;
+      base->hook.candidate_native_caller = caller;
+      base->hook.candidate_native_drive = drive;
+      suppress = TRUE;
+      trace_flags |= FATSO_CAUSEF_NATIVE_CANDIDATE | FATSO_CAUSEF_SUPPRESSED;
     }
-    Enable();
   }
+
+  if (had_candidate) {
+    base->hook.candidate_native_interrupt = NULL;
+    base->hook.candidate_native_caller = NULL;
+    base->hook.candidate_native_drive = NULL;
+  }
+  if (drive != NULL) {
+    struct FatsoCauseTrace *trace = &drive->cause_trace;
+    struct FatsoCauseTraceEntry *entry;
+    ULONG index = trace->total & (FATSO_CAUSE_TRACE_MAX - 1);
+
+    entry = &trace->entries[index];
+    entry->interrupt = (APTR)interrupt;
+    entry->code = interrupt != NULL ? (APTR)interrupt->is_Code : NULL;
+    entry->data = interrupt != NULL ? interrupt->is_Data : NULL;
+    entry->name = interrupt != NULL ? (APTR)interrupt->is_Node.ln_Name : NULL;
+    entry->caller = caller;
+    entry->physical_change = physical_change;
+    entry->published_change = drive->physical_change;
+    entry->transition_serial = drive->transition_serial;
+    entry->priority = interrupt != NULL ? interrupt->is_Node.ln_Pri : 0;
+    entry->node_type = interrupt != NULL ? interrupt->is_Node.ln_Type : 0;
+    entry->flags = trace_flags;
+    entry->reserved = 0;
+    trace->total++;
+    if (trace->count < FATSO_CAUSE_TRACE_MAX)
+      trace->count++;
+  }
+  if (release_candidate != NULL)
+    original(release_candidate, exec_base);
+  Enable();
 
   if (!suppress)
     original(interrupt, exec_base);
@@ -971,46 +1076,78 @@ static void fill_cause_trace(struct FatsoDrive *drive,
   Enable();
 }
 
-static LONG install_trackdisk_hook(struct FatsoDeviceBase *base) {
-  struct FatsoDrive *drive = &base->drives[0];
+static LONG install_trackdisk_hook(struct FatsoDrive *drive) {
+  struct FatsoDeviceBase *base = drive->base;
+  struct Device *physical_device;
   FatsoDeviceIOVector old_begin;
   FatsoDeviceIOVector old_abort;
   FatsoCauseVector old_cause;
+  ULONG drive_number;
+  ULONG active_bit = 1UL << drive->physical_number;
   LONG result = IOERR_OPENFAIL;
 
-  if (base->hook.installed)
+  if (base->hook.active_mask & active_bit)
     return 0;
   if (!drive->media_valid || drive->media_dirty ||
       drive->media_class != FATSO_MEDIA_ABSENT)
     return TDERR_DiskChanged;
-  if (base->hook.failed || !drive->backing_open || !drive->change_ready ||
-      drive->backing == NULL || drive->change_request == NULL ||
-      drive->backing->io_Device == NULL || drive->backing->io_Unit == NULL ||
+  if (base->hook.failed)
+    return IOERR_OPENFAIL;
+  if (drive->hook_failed || !drive->initialized || !drive->backing_open ||
+      !drive->change_ready || drive->backing == NULL ||
+      drive->change_request == NULL || drive->backing->io_Device == NULL ||
+      drive->backing->io_Unit == NULL ||
+      drive->physical_unit != drive->backing->io_Unit ||
       drive->change_request->io_Device != drive->backing->io_Device ||
       drive->change_request->io_Unit != drive->backing->io_Unit ||
       !same_name(drive->backing->io_Device->dd_Library.lib_Node.ln_Name,
                  FATSO_PHYSICAL_DEVICE)) {
-    base->hook.failed = TRUE;
+    drive->hook_failed = TRUE;
     return IOERR_OPENFAIL;
   }
-
-  base->hook.physical_device = drive->backing->io_Device;
-  drive->physical_unit = drive->backing->io_Unit;
+  physical_device = drive->backing->io_Device;
+  if (base->hook.installed && physical_device != base->hook.physical_device) {
+    drive->hook_failed = TRUE;
+    return IOERR_OPENFAIL;
+  }
+  for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
+    if ((base->hook.active_mask & (1UL << drive_number)) &&
+        base->drives[drive_number].physical_unit == drive->physical_unit) {
+      drive->hook_failed = TRUE;
+      return IOERR_OPENFAIL;
+    }
+  }
 
   Forbid();
   Disable();
-  /* Close the gap between the worker's classification and vector publication.
-     A pending hardware insertion interrupt will run after publication and is
-     therefore safe; an already-observed transition makes this attempt fail. */
+  if (base->hook.active_mask & active_bit) {
+    result = 0;
+    goto finished;
+  }
+  /* Close the gap between the worker's classification and activation. A
+     pending insertion interrupt runs after publication; an already-observed
+     transition makes only this drive's attempt fail. */
   if (!drive->media_valid || drive->media_dirty ||
       drive->media_class != FATSO_MEDIA_ABSENT) {
     result = TDERR_DiskChanged;
     goto finished;
   }
+  if (base->hook.failed)
+    goto finished;
+  if (base->hook.installed && physical_device != base->hook.physical_device) {
+    drive->hook_failed = TRUE;
+    goto finished;
+  }
+  for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
+    if ((base->hook.active_mask & (1UL << drive_number)) &&
+        base->drives[drive_number].physical_unit == drive->physical_unit) {
+      drive->hook_failed = TRUE;
+      goto finished;
+    }
+  }
 
-  /* Existing physical clients may have cached any value up to the current
-     physical epoch. Start both virtual views strictly above every current
-     epoch so no pre-hook ETD request can become valid for a later disk. */
+  /* Existing physical clients may have cached any value up to this drive's
+     current physical epoch. Seed only the selected virtual views above it. */
   {
     ULONG next_epoch = drive->physical_change;
 
@@ -1019,7 +1156,7 @@ static LONG install_trackdisk_hook(struct FatsoDeviceBase *base) {
     if (next_epoch < drive->logical[FATSO_VIEW_NATIVE].change_number)
       next_epoch = drive->logical[FATSO_VIEW_NATIVE].change_number;
     if (next_epoch == 0xffffffffUL) {
-      base->hook.failed = TRUE;
+      drive->hook_failed = TRUE;
       goto finished;
     }
     next_epoch++;
@@ -1027,36 +1164,41 @@ static LONG install_trackdisk_hook(struct FatsoDeviceBase *base) {
     drive->logical[FATSO_VIEW_NATIVE].change_number = next_epoch;
   }
 
-  hook_device = base;
-  old_begin = (FatsoDeviceIOVector)SetFunction(
-      &base->hook.physical_device->dd_Library, DEV_BEGINIO,
-      (ULONG (*)())trackdisk_begin_io_hook);
-  base->hook.original_begin_io = old_begin;
-  old_abort = (FatsoDeviceIOVector)SetFunction(
-      &base->hook.physical_device->dd_Library, DEV_ABORTIO,
-      (ULONG (*)())trackdisk_abort_io_hook);
-  base->hook.original_abort_io = old_abort;
-  old_cause = (FatsoCauseVector)SetFunction(
-      (struct Library *)SysBase, FATSO_LVO_CAUSE, (ULONG (*)())exec_cause_hook);
-  base->hook.original_cause = old_cause;
-  if (old_begin != NULL && old_abort != NULL && old_cause != NULL) {
+  if (!base->hook.installed) {
+    base->hook.physical_device = physical_device;
+    hook_device = base;
+    old_begin = (FatsoDeviceIOVector)SetFunction(
+        &physical_device->dd_Library, DEV_BEGINIO,
+        (ULONG (*)())trackdisk_begin_io_hook);
+    base->hook.original_begin_io = old_begin;
+    old_abort = (FatsoDeviceIOVector)SetFunction(
+        &physical_device->dd_Library, DEV_ABORTIO,
+        (ULONG (*)())trackdisk_abort_io_hook);
+    base->hook.original_abort_io = old_abort;
+    old_cause = (FatsoCauseVector)SetFunction((struct Library *)SysBase,
+                                              FATSO_LVO_CAUSE,
+                                              (ULONG (*)())exec_cause_hook);
+    base->hook.original_cause = old_cause;
+    if (old_begin == NULL || old_abort == NULL || old_cause == NULL) {
+      SetFunction((struct Library *)SysBase, FATSO_LVO_CAUSE,
+                  (ULONG (*)())old_cause);
+      SetFunction(&physical_device->dd_Library, DEV_ABORTIO,
+                  (ULONG (*)())old_abort);
+      SetFunction(&physical_device->dd_Library, DEV_BEGINIO,
+                  (ULONG (*)())old_begin);
+      base->hook.original_begin_io = NULL;
+      base->hook.original_abort_io = NULL;
+      base->hook.original_cause = NULL;
+      base->hook.physical_device = NULL;
+      hook_device = NULL;
+      base->hook.failed = TRUE;
+      goto finished;
+    }
     base->hook.installed = TRUE;
     base->hook.cause_installed = TRUE;
-    base->hook.active_mask |= 1UL << drive->physical_number;
-    result = 0;
-  } else {
-    SetFunction((struct Library *)SysBase, FATSO_LVO_CAUSE,
-                (ULONG (*)())old_cause);
-    SetFunction(&base->hook.physical_device->dd_Library, DEV_ABORTIO,
-                (ULONG (*)())old_abort);
-    SetFunction(&base->hook.physical_device->dd_Library, DEV_BEGINIO,
-                (ULONG (*)())old_begin);
-    base->hook.original_begin_io = NULL;
-    base->hook.original_abort_io = NULL;
-    base->hook.original_cause = NULL;
-    hook_device = NULL;
-    base->hook.failed = TRUE;
   }
+  base->hook.active_mask |= active_bit;
+  result = 0;
 
 finished:
   Enable();
@@ -1146,12 +1288,8 @@ static void route_command(struct FatsoDrive *drive, struct IORequest *io) {
     return;
   }
   if (io->io_Command == FATSO_CMD_INSTALL_HOOK) {
-    if (drive->physical_number != 0) {
-      io->io_Error = IOERR_NOCMD;
-      return;
-    }
     error = refresh_media(drive);
-    io->io_Error = error != 0 ? error : install_trackdisk_hook(drive->base);
+    io->io_Error = error != 0 ? error : install_trackdisk_hook(drive);
     return;
   }
 
@@ -1271,10 +1409,6 @@ static void free_failed_backing(struct FatsoDrive *drive) {
     DeleteMsgPort(drive->backing_port);
     drive->backing_port = NULL;
   }
-  if (drive->physical_number == 0 &&
-      drive->base->hook.physical_device != NULL) {
-    drive->base->hook.physical_device = NULL;
-  }
   drive->physical_unit = NULL;
 }
 
@@ -1290,8 +1424,6 @@ static void initialize_drive(struct FatsoDrive *drive) {
                  (struct IORequest *)drive->backing, 0) == 0) {
     drive->backing_open = TRUE;
     drive->physical_unit = drive->backing->io_Unit;
-    if (drive->physical_number == 0)
-      drive->base->hook.physical_device = drive->backing->io_Device;
     drive->sector = AllocMem(FATSO_SECTOR_SIZE, MEMF_PUBLIC | MEMF_CHIP);
   }
   if (!drive->backing_open || drive->sector == NULL) {
@@ -1366,6 +1498,7 @@ device_init(register struct FatsoDeviceBase *base __asm("d0"),
   base->hook.original_cause = NULL;
   base->hook.candidate_native_interrupt = NULL;
   base->hook.candidate_native_caller = NULL;
+  base->hook.candidate_native_drive = NULL;
   base->hook.active_mask = 0;
   base->hook.installed = FALSE;
   base->hook.cause_installed = FALSE;
@@ -1401,6 +1534,7 @@ device_init(register struct FatsoDeviceBase *base __asm("d0"),
     drive->initialization_attempted = FALSE;
     drive->initialized = FALSE;
     drive->failed = FALSE;
+    drive->hook_failed = FALSE;
     drive->backing_open = FALSE;
     drive->change_backing_open = FALSE;
     drive->change_active = FALSE;
@@ -1580,11 +1714,6 @@ static void device_begin_io(register struct IORequest *io __asm("a1"),
     return;
   }
 
-  if (io->io_Command == FATSO_CMD_INSTALL_HOOK && drive->physical_number != 0) {
-    io->io_Error = IOERR_NOCMD;
-    finish_immediate(io);
-    return;
-  }
   if (command_is_forwarded(io->io_Command) ||
       io->io_Command == FATSO_CMD_INSTALL_HOOK) {
     queue = TRUE;
@@ -1666,31 +1795,33 @@ trackdisk_begin_io_hook(register struct IORequest *io __asm("a1"),
   if (base->hook.original_begin_io == NULL)
     return;
   drive = active_drive_from_physical_io(base, device, io);
+  if (device == base->hook.physical_device && io != NULL &&
+      io->io_Device == device && io->io_Command == TD_REMCHANGEINT &&
+      io->io_Message.mn_Length >= sizeof(struct IOStdReq)) {
+    APTR removed = ((struct IOStdReq *)io)->io_Data;
+
+    /* A provisional candidate has no proven unit ownership. Serialize its
+       revocation, confirmed-target removal, and the physical removal itself. */
+    Disable();
+    if (removed == base->hook.candidate_native_interrupt) {
+      base->hook.candidate_native_interrupt = NULL;
+      base->hook.candidate_native_caller = NULL;
+      base->hook.candidate_native_drive = NULL;
+    }
+    if (drive != NULL && removed == drive->native_change_interrupt) {
+      drive->native_change_interrupt = NULL;
+      drive->pending_native_interrupt = NULL;
+    }
+    base->hook.original_begin_io(io, device);
+    Enable();
+    return;
+  }
   if (drive == NULL || io == (struct IORequest *)drive->backing ||
       io == (struct IORequest *)drive->change_request) {
     base->hook.original_begin_io(io, device);
     return;
   }
   if (hook_command_is_direct(io->io_Command)) {
-    if (io->io_Command == TD_REMCHANGEINT &&
-        io->io_Message.mn_Length >= sizeof(struct IOStdReq)) {
-      APTR removed = ((struct IOStdReq *)io)->io_Data;
-
-      /* Keep removal and any deferred Cause delivery mutually exclusive. The
-         physical BeginIO is nonblocking and TD_REMCHANGEINT is safe here. */
-      Disable();
-      if (removed == drive->native_change_interrupt) {
-        drive->native_change_interrupt = NULL;
-        drive->pending_native_interrupt = NULL;
-      }
-      if (removed == base->hook.candidate_native_interrupt) {
-        base->hook.candidate_native_interrupt = NULL;
-        base->hook.candidate_native_caller = NULL;
-      }
-      base->hook.original_begin_io(io, device);
-      Enable();
-      return;
-    }
     base->hook.original_begin_io(io, device);
     return;
   }

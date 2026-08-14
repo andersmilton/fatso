@@ -1,0 +1,19 @@
+/* Experimental Fatso view of physical DF3:. Not release-packaged yet. */
+FileSystem  = L:fatso
+Device      = fatso.device
+Unit        = 3
+Flags       = 0
+Surfaces    = 2
+SectorsPerTrack = 11
+SectorSize  = 512
+Reserved    = 1
+Interleave  = 0
+LowCyl      = 0
+HighCyl     = 79
+Buffers     = 5
+BufMemType  = 0
+StackSize   = 16384
+Priority    = 10
+GlobVec     = -1
+DosType     = 0x4d534400
+Activate    = 1

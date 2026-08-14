@@ -1,0 +1,36 @@
+Experimental fatso.device floppy views
+=======================================
+
+These DOSDrivers are intentionally excluded from release packaging.
+
+Public mapping:
+
+  FD0: -> fatso.device unit 0 -> physical trackdisk.device unit 0
+  FD1: -> fatso.device unit 1 -> physical trackdisk.device unit 1
+  FD2: -> fatso.device unit 2 -> physical trackdisk.device unit 2
+  FD3: -> fatso.device unit 3 -> physical trackdisk.device unit 3
+
+The diagnostic native views are fatso.device units 4 through 7. Normal Amiga
+media continues to use the ROM DF0: through DF3: handlers.
+
+Emulator proof procedure:
+
+1. Copy build/fatso.device to DEVS:fatso.device, build/fatso to L:fatso, and
+   build/fatso-probe to C:fatso-probe.
+2. Copy the desired FDn files to DEVS:DOSDrivers and boot with those physical
+   drives empty.
+3. Install each desired reboot-scoped hook while its drive is empty:
+
+     fatso-probe devhook fatso.device install 0
+     fatso-probe devhook fatso.device install 1
+     fatso-probe devhook fatso.device install 2
+     fatso-probe devhook fatso.device install 3
+
+4. Insert media. FAT/exFAT media appears through FDn:; native media appears
+   through DFn:. Unknown or ambiguous transitions fail open to native handling.
+
+The hooks remain installed until reboot. This proof globally patches
+trackdisk.device BeginIO/AbortIO and exec.library Cause. It also observes the
+running trackdisk public change counter, which is outside the NDK's documented
+stopped-unit access contract. Keep it emulator-only until that transition gate
+is replaced or validated on controlled real hardware.
