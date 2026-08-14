@@ -31,7 +31,7 @@
 #include "version.h"
 
 #define FATSO_DEVICE_VERSION 0
-#define FATSO_DEVICE_REVISION 9
+#define FATSO_DEVICE_REVISION 10
 #define FATSO_PHYSICAL_DEVICE "trackdisk.device"
 #define FATSO_SECTOR_SIZE 512
 #define FATSO_CLASSIFY_ATTEMPTS 3
@@ -51,6 +51,7 @@ enum FatsoMediaClass {
 
 struct FatsoDeviceBase;
 struct FatsoDrive;
+struct FatsoCauseGate;
 
 enum FatsoLogicalView {
   FATSO_VIEW_FAT = 0,
@@ -81,6 +82,8 @@ struct FatsoDrive {
   struct IOStdReq *backing;
   struct MsgPort *change_port;
   struct IOStdReq *change_request;
+  struct MsgPort *quick_port;
+  struct IOStdReq *quick_request;
   struct Interrupt change_interrupt;
   struct IORequest *active_outer;
   struct IORequest *active_hook;
@@ -90,7 +93,6 @@ struct FatsoDrive {
   struct FatsoCauseTrace cause_trace;
   UBYTE *sector;
   ULONG physical_change;
-  ULONG cause_window_change;
   volatile ULONG transition_serial;
   ULONG published_serial;
   enum FatsoMediaClass media_class;
@@ -102,10 +104,12 @@ struct FatsoDrive {
   BYTE hook_failed;
   BYTE backing_open;
   BYTE change_backing_open;
+  BYTE quick_open;
+  volatile BYTE quick_inflight;
+  BYTE quick_failed;
   BYTE change_active;
   BYTE change_failed;
   BYTE change_ready;
-  BYTE cause_window_monitor_seen;
   BYTE media_valid;
   volatile BYTE media_dirty;
 };
@@ -116,17 +120,25 @@ struct FatsoWorkerState {
   BYTE failed;
 };
 
+struct FatsoCauseGate {
+  struct Interrupt interrupt;
+  struct FatsoDeviceBase *base;
+  const struct Interrupt *candidate;
+  APTR caller;
+  volatile BYTE active;
+};
+
 struct FatsoHookState {
   struct Device *physical_device;
   FatsoDeviceIOVector original_begin_io;
   FatsoDeviceIOVector original_abort_io;
   FatsoCauseVector original_cause;
-  const struct Interrupt *candidate_native_interrupt;
-  APTR candidate_native_caller;
-  struct FatsoDrive *candidate_native_drive;
+  struct FatsoCauseGate gate;
+  APTR monitor_caller;
   ULONG active_mask;
   BYTE installed;
   BYTE cause_installed;
+  BYTE unknown_armed;
   BYTE failed;
 };
 
@@ -147,6 +159,11 @@ struct FatsoInitTable {
 
 union FatsoInterruptCode {
   ULONG (*typed)(struct FatsoDrive *drive);
+  void (*exec)(void);
+};
+
+union FatsoGateInterruptCode {
+  ULONG (*typed)(struct FatsoCauseGate *gate);
   void (*exec)(void);
 };
 
@@ -175,6 +192,7 @@ static void __attribute__((noinline, used))
 device_abort_io(register struct IORequest *io __asm("a1"),
                 register struct FatsoDeviceBase *base __asm("a6"));
 static void __attribute__((noinline, used)) device_worker(void);
+static void signal_worker(struct FatsoDeviceBase *base);
 static void __attribute__((noinline, used))
 trackdisk_begin_io_hook(register struct IORequest *io __asm("a1"),
                         register struct Device *device __asm("a6"));
@@ -184,9 +202,11 @@ trackdisk_abort_io_hook(register struct IORequest *io __asm("a1"),
 static void __attribute__((noinline, used))
 exec_cause_hook(register const struct Interrupt *interrupt __asm("a1"),
                 register struct ExecBase *exec_base __asm("a6"));
+static ULONG __attribute__((noinline, used))
+cause_gate_interrupt(register struct FatsoCauseGate *gate __asm("a1"));
 
 static const char device_id[] =
-    "$VER: fatso.device 0.6 (14.08.2026) fatso " FATSO_VERSION;
+    "$VER: fatso.device 0.7 (14.08.2026) fatso " FATSO_VERSION;
 
 static const APTR device_vectors[]
     __attribute__((used)) = {(APTR)device_open,
@@ -607,6 +627,55 @@ static void discard_inactive_change_monitor(struct FatsoDrive *drive) {
   }
 }
 
+static void setup_quick_change_query(struct FatsoDrive *drive) {
+  drive->quick_port = CreateMsgPort();
+  if (drive->quick_port != NULL) {
+    drive->quick_request = (struct IOStdReq *)CreateIORequest(
+        drive->quick_port, sizeof(struct IOExtTD));
+  }
+  if (drive->quick_request != NULL &&
+      OpenDevice((CONST_STRPTR)FATSO_PHYSICAL_DEVICE, drive->physical_number,
+                 (struct IORequest *)drive->quick_request, 0) == 0) {
+    drive->quick_open = TRUE;
+  }
+  if (drive->quick_open &&
+      drive->quick_request->io_Device == drive->backing->io_Device &&
+      drive->quick_request->io_Unit == drive->physical_unit)
+    return;
+
+  if (drive->quick_open) {
+    CloseDevice((struct IORequest *)drive->quick_request);
+    drive->quick_open = FALSE;
+  }
+  if (drive->quick_request != NULL) {
+    DeleteIORequest((struct IORequest *)drive->quick_request);
+    drive->quick_request = NULL;
+  }
+  if (drive->quick_port != NULL) {
+    DeleteMsgPort(drive->quick_port);
+    drive->quick_port = NULL;
+  }
+  drive->quick_failed = TRUE;
+  drive->hook_failed = TRUE;
+}
+
+static void recover_async_quick_query(struct FatsoDrive *drive) {
+  int inflight;
+
+  Disable();
+  inflight = drive->quick_inflight;
+  Enable();
+  if (!inflight)
+    return;
+
+  WaitIO((struct IORequest *)drive->quick_request);
+  Disable();
+  drive->quick_inflight = FALSE;
+  drive->quick_failed = TRUE;
+  drive->hook_failed = TRUE;
+  Enable();
+}
+
 static void setup_physical_change_monitor(struct FatsoDrive *drive) {
   union FatsoInterruptCode code;
   ULONG ignored;
@@ -746,6 +815,8 @@ static LONG refresh_media(struct FatsoDrive *drive) {
       drive->media_valid = TRUE;
       drive->published_serial = observed_serial;
       drive->media_dirty = FALSE;
+      if (drive->base->hook.monitor_caller != NULL)
+        drive->base->hook.unknown_armed = TRUE;
       if (drive->pending_native_interrupt != NULL) {
         if (native_was_visible || media_class == FATSO_MEDIA_NATIVE)
           deferred_native = drive->pending_native_interrupt;
@@ -846,7 +917,8 @@ static void fill_hook_status(struct FatsoDeviceBase *base,
   ULONG flags = 0;
 
   Disable();
-  if (drive->initialized && drive->backing_open && drive->change_ready)
+  if (drive->initialized && drive->backing_open && drive->change_ready &&
+      drive->quick_open && !drive->quick_failed)
     flags |= FATSO_HOOKF_READY;
   if (base->hook.active_mask & (1UL << drive->physical_number))
     flags |= FATSO_HOOKF_INSTALLED;
@@ -881,25 +953,213 @@ static int cause_callers_match(APTR candidate, APTR monitor) {
   return (left & 0xffff0000UL) == (right & 0xffff0000UL) && distance <= 256;
 }
 
+static void record_cause_trace(struct FatsoDrive *drive,
+                               const struct Interrupt *interrupt, APTR caller,
+                               ULONG physical_change, UBYTE flags) {
+  struct FatsoCauseTrace *trace;
+  struct FatsoCauseTraceEntry *entry;
+  ULONG index;
+
+  if (drive == NULL)
+    return;
+  Disable();
+  trace = &drive->cause_trace;
+  index = trace->total & (FATSO_CAUSE_TRACE_MAX - 1);
+  entry = &trace->entries[index];
+  entry->interrupt = (APTR)interrupt;
+  entry->code = interrupt != NULL ? (APTR)interrupt->is_Code : NULL;
+  entry->data = interrupt != NULL ? interrupt->is_Data : NULL;
+  entry->name = interrupt != NULL ? (APTR)interrupt->is_Node.ln_Name : NULL;
+  entry->caller = caller;
+  entry->physical_change = physical_change;
+  entry->published_change = drive->physical_change;
+  entry->transition_serial = drive->transition_serial;
+  entry->priority = interrupt != NULL ? interrupt->is_Node.ln_Pri : 0;
+  entry->node_type = interrupt != NULL ? interrupt->is_Node.ln_Type : 0;
+  entry->flags = flags;
+  entry->reserved = 0;
+  trace->total++;
+  if (trace->count < FATSO_CAUSE_TRACE_MAX)
+    trace->count++;
+  Enable();
+}
+
+static int quick_change_number(struct FatsoDrive *drive, ULONG *value) {
+  struct FatsoDeviceBase *base = drive->base;
+  struct IOStdReq *io = drive->quick_request;
+
+  Disable();
+  if (!drive->quick_open || drive->quick_failed || drive->quick_inflight ||
+      io == NULL || base->hook.physical_device == NULL) {
+    Enable();
+    return FALSE;
+  }
+  drive->quick_inflight = TRUE;
+  Enable();
+
+  io->io_Message.mn_Node.ln_Type = NT_MESSAGE;
+  io->io_Command = TD_CHANGENUM;
+  io->io_Flags = IOF_QUICK;
+  io->io_Error = 0;
+  io->io_Actual = 0;
+  io->io_Length = 0;
+  io->io_Data = NULL;
+  io->io_Offset = 0;
+  /* TD_CHANGENUM explicitly supports quick I/O from a trackdisk change
+     software interrupt. The BeginIO hook recognizes this dedicated request and
+     forwards it without routing or queuing. */
+  BeginIO((struct IORequest *)io);
+  if (!(io->io_Flags & IOF_QUICK)) {
+    signal_worker(base);
+    return FALSE;
+  }
+
+  Disable();
+  drive->quick_inflight = FALSE;
+  Enable();
+  if (io->io_Error != 0)
+    return FALSE;
+  *value = io->io_Actual;
+  return TRUE;
+}
+
+static int native_candidate_owned_elsewhere(struct FatsoDeviceBase *base,
+                                            struct FatsoDrive *drive,
+                                            const struct Interrupt *candidate) {
+  ULONG drive_number;
+
+  for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
+    struct FatsoDrive *owner = &base->drives[drive_number];
+
+    if (owner != drive && (base->hook.active_mask & (1UL << drive_number)) &&
+        owner->native_change_interrupt == candidate)
+      return TRUE;
+  }
+  return FALSE;
+}
+
+static ULONG __attribute__((noinline, used))
+cause_gate_interrupt(register struct FatsoCauseGate *gate __asm("a1")) {
+  struct FatsoDeviceBase *base;
+  struct FatsoDrive *changed_drive = NULL;
+  const struct Interrupt *candidate;
+  FatsoCauseVector original;
+  APTR caller;
+  ULONG changes[FATSO_DRIVE_COUNT];
+  ULONG verification[FATSO_DRIVE_COUNT];
+  ULONG serials[FATSO_DRIVE_COUNT];
+  ULONG active_mask;
+  ULONG queried_mask = 0;
+  ULONG drive_number;
+  int changed_count = 0;
+  int query_failed = FALSE;
+  int suppress = FALSE;
+
+  if (gate == NULL || gate->base == NULL)
+    return 0;
+  base = gate->base;
+  candidate = gate->candidate;
+  caller = gate->caller;
+  original = base->hook.original_cause;
+  active_mask = base->hook.active_mask;
+  if (candidate == NULL || original == NULL)
+    goto finished;
+
+  for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
+    struct FatsoDrive *drive = &base->drives[drive_number];
+
+    changes[drive_number] = drive->physical_change;
+    verification[drive_number] = drive->physical_change;
+    serials[drive_number] = drive->transition_serial;
+  }
+  for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
+    if (!(active_mask & (1UL << drive_number)))
+      continue;
+    if (!quick_change_number(&base->drives[drive_number],
+                             &changes[drive_number])) {
+      query_failed = TRUE;
+      break;
+    }
+  }
+  for (drive_number = 0; !query_failed && drive_number < FATSO_DRIVE_COUNT;
+       drive_number++) {
+    struct FatsoDrive *drive = &base->drives[drive_number];
+
+    if (!(active_mask & (1UL << drive_number)))
+      continue;
+    if (!quick_change_number(drive, &verification[drive_number]) ||
+        verification[drive_number] != changes[drive_number] ||
+        drive->transition_serial != serials[drive_number]) {
+      query_failed = TRUE;
+      break;
+    }
+    queried_mask |= 1UL << drive_number;
+    if (changes[drive_number] != drive->physical_change) {
+      changed_drive = drive;
+      changed_count++;
+    }
+  }
+
+  if (!query_failed && changed_count == 1 && changed_drive != NULL) {
+    Disable();
+    if (gate->active && gate->candidate == candidate &&
+        base->hook.active_mask == active_mask &&
+        changed_drive->transition_serial ==
+            serials[changed_drive->physical_number] &&
+        !native_candidate_owned_elsewhere(base, changed_drive, candidate) &&
+        (changed_drive->native_change_interrupt == NULL ||
+         changed_drive->native_change_interrupt == candidate)) {
+      changed_drive->native_change_interrupt = candidate;
+      changed_drive->pending_native_interrupt = candidate;
+      changed_drive->media_dirty = TRUE;
+      suppress = TRUE;
+      record_cause_trace(changed_drive, candidate, caller,
+                         changes[changed_drive->physical_number],
+                         FATSO_CAUSEF_NATIVE_CANDIDATE |
+                             FATSO_CAUSEF_SUPPRESSED | FATSO_CAUSEF_GATED);
+    }
+    Enable();
+    if (suppress)
+      signal_worker(base);
+  }
+
+  if (!suppress) {
+    Disable();
+    if (gate->active && gate->candidate == candidate) {
+      for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
+        struct FatsoDrive *drive = &base->drives[drive_number];
+
+        if ((queried_mask & (1UL << drive_number)) &&
+            changes[drive_number] != drive->physical_change) {
+          record_cause_trace(drive, candidate, caller, changes[drive_number],
+                             FATSO_CAUSEF_GATED | FATSO_CAUSEF_GATE_FAILED);
+        }
+      }
+      original(candidate, SysBase);
+    }
+    Enable();
+  }
+
+finished:
+  Disable();
+  gate->candidate = NULL;
+  gate->caller = NULL;
+  gate->active = FALSE;
+  Enable();
+  return 0;
+}
+
 static void
 exec_cause_hook(register const struct Interrupt *interrupt __asm("a1"),
                 register struct ExecBase *exec_base __asm("a6")) {
   struct FatsoDeviceBase *base = hook_device;
-  struct FatsoDrive *drive = NULL;
   struct FatsoDrive *monitor_drive = NULL;
   struct FatsoDrive *native_drive = NULL;
-  struct FatsoDrive *eligible_drive = NULL;
-  const struct Interrupt *release_candidate = NULL;
+  struct FatsoCauseGate *gate;
   FatsoCauseVector original;
   APTR caller = __builtin_return_address(0);
-  ULONG physical_change = 0;
   ULONG drive_number;
-  UBYTE trace_flags = 0;
-  int transitioning_count = 0;
-  int eligible_count = 0;
-  int identity_ambiguous = FALSE;
-  int had_candidate;
-  int suppress = FALSE;
+  int candidate_signature;
 
   if (base == NULL)
     return;
@@ -907,170 +1167,55 @@ exec_cause_hook(register const struct Interrupt *interrupt __asm("a1"),
   if (original == NULL)
     return;
 
-  /* Experimental proof only: the NDK documents direct tdu_Counter access for
-     stopped units. Amiberry keeps this atomic while running, but a documented
-     transition gate is required before enabling this hook on real hardware. */
   Disable();
-  had_candidate = base->hook.candidate_native_interrupt != NULL;
   for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
-    struct FatsoDrive *candidate = &base->drives[drive_number];
-    ULONG running_change;
+    struct FatsoDrive *drive = &base->drives[drive_number];
 
     if (!(base->hook.active_mask & (1UL << drive_number)))
       continue;
-    if (interrupt == &candidate->change_interrupt) {
-      if (monitor_drive != NULL)
-        identity_ambiguous = TRUE;
-      monitor_drive = candidate;
-    }
-    if (interrupt != NULL && interrupt == candidate->native_change_interrupt) {
-      if (native_drive != NULL)
-        identity_ambiguous = TRUE;
-      native_drive = candidate;
-    }
-    if (candidate->physical_unit == NULL)
-      continue;
-    running_change =
-        ((struct TDU_PublicUnit *)candidate->physical_unit)->tdu_Counter;
-    if (running_change == candidate->physical_change)
-      continue;
-    transitioning_count++;
-    if (candidate->cause_window_change != running_change) {
-      candidate->cause_window_change = running_change;
-      candidate->cause_window_monitor_seen = FALSE;
-    }
-    if (candidate->native_change_interrupt == NULL &&
-        !candidate->cause_window_monitor_seen) {
-      eligible_drive = candidate;
-      eligible_count++;
-    }
+    if (interrupt == &drive->change_interrupt)
+      monitor_drive = drive;
+    if (interrupt != NULL && interrupt == drive->native_change_interrupt)
+      native_drive = drive;
   }
-
-  if (transitioning_count != 1 || identity_ambiguous ||
-      (monitor_drive != NULL && native_drive != NULL)) {
-    if (had_candidate)
-      release_candidate = base->hook.candidate_native_interrupt;
-    if (monitor_drive != NULL) {
-      drive = monitor_drive;
-      if (drive->physical_unit != NULL)
-        physical_change =
-            ((struct TDU_PublicUnit *)drive->physical_unit)->tdu_Counter;
-      trace_flags |= FATSO_CAUSEF_PHYSICAL_MONITOR;
-    } else if (native_drive != NULL) {
-      drive = native_drive;
-      if (drive->physical_unit != NULL)
-        physical_change =
-            ((struct TDU_PublicUnit *)drive->physical_unit)->tdu_Counter;
-    }
-  } else if (monitor_drive != NULL) {
-    drive = monitor_drive;
-    if (drive->physical_unit != NULL)
-      physical_change =
-          ((struct TDU_PublicUnit *)drive->physical_unit)->tdu_Counter;
-    if (physical_change != drive->physical_change) {
-      drive->cause_window_monitor_seen = TRUE;
-      trace_flags |= FATSO_CAUSEF_PHYSICAL_MONITOR;
-      if (had_candidate) {
-        int owned_elsewhere = FALSE;
-
-        if (base->hook.candidate_native_drive == drive &&
-            cause_callers_match(base->hook.candidate_native_caller, caller)) {
-          for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT;
-               drive_number++) {
-            struct FatsoDrive *owner = &base->drives[drive_number];
-
-            if (owner != drive &&
-                (base->hook.active_mask & (1UL << drive_number)) &&
-                owner->native_change_interrupt ==
-                    base->hook.candidate_native_interrupt) {
-              owned_elsewhere = TRUE;
-              break;
-            }
-          }
-          if (!owned_elsewhere) {
-            drive->native_change_interrupt =
-                base->hook.candidate_native_interrupt;
-            drive->pending_native_interrupt =
-                base->hook.candidate_native_interrupt;
-          } else {
-            release_candidate = base->hook.candidate_native_interrupt;
-          }
-        } else {
-          release_candidate = base->hook.candidate_native_interrupt;
-        }
-      }
-    } else {
-      if (had_candidate)
-        release_candidate = base->hook.candidate_native_interrupt;
-      drive = NULL;
-    }
-  } else {
-    if (had_candidate)
-      release_candidate = base->hook.candidate_native_interrupt;
-    if (native_drive != NULL) {
-      drive = native_drive;
-      if (drive->physical_unit != NULL)
-        physical_change =
-            ((struct TDU_PublicUnit *)drive->physical_unit)->tdu_Counter;
-      if (physical_change != drive->physical_change) {
-        drive->pending_native_interrupt = interrupt;
-        suppress = TRUE;
-        trace_flags |= FATSO_CAUSEF_NATIVE_CANDIDATE | FATSO_CAUSEF_SUPPRESSED;
-      } else {
-        drive = NULL;
-      }
-    } else if (!had_candidate && transitioning_count == 1 &&
-               eligible_count == 1 && interrupt != NULL &&
-               interrupt->is_Node.ln_Type == NT_INTERRUPT &&
-               interrupt->is_Node.ln_Pri == 0 &&
-               interrupt->is_Node.ln_Name == NULL) {
-      /* Confirm the unnamed priority-zero candidate only when the one expected
-         drive's known monitor follows from the same small trackdisk call site.
-       */
-      drive = eligible_drive;
-      physical_change =
-          ((struct TDU_PublicUnit *)drive->physical_unit)->tdu_Counter;
-      base->hook.candidate_native_interrupt = interrupt;
-      base->hook.candidate_native_caller = caller;
-      base->hook.candidate_native_drive = drive;
-      suppress = TRUE;
-      trace_flags |= FATSO_CAUSEF_NATIVE_CANDIDATE | FATSO_CAUSEF_SUPPRESSED;
-    }
-  }
-
-  if (had_candidate) {
-    base->hook.candidate_native_interrupt = NULL;
-    base->hook.candidate_native_caller = NULL;
-    base->hook.candidate_native_drive = NULL;
-  }
-  if (drive != NULL) {
-    struct FatsoCauseTrace *trace = &drive->cause_trace;
-    struct FatsoCauseTraceEntry *entry;
-    ULONG index = trace->total & (FATSO_CAUSE_TRACE_MAX - 1);
-
-    entry = &trace->entries[index];
-    entry->interrupt = (APTR)interrupt;
-    entry->code = interrupt != NULL ? (APTR)interrupt->is_Code : NULL;
-    entry->data = interrupt != NULL ? interrupt->is_Data : NULL;
-    entry->name = interrupt != NULL ? (APTR)interrupt->is_Node.ln_Name : NULL;
-    entry->caller = caller;
-    entry->physical_change = physical_change;
-    entry->published_change = drive->physical_change;
-    entry->transition_serial = drive->transition_serial;
-    entry->priority = interrupt != NULL ? interrupt->is_Node.ln_Pri : 0;
-    entry->node_type = interrupt != NULL ? interrupt->is_Node.ln_Type : 0;
-    entry->flags = trace_flags;
-    entry->reserved = 0;
-    trace->total++;
-    if (trace->count < FATSO_CAUSE_TRACE_MAX)
-      trace->count++;
-  }
-  if (release_candidate != NULL)
-    original(release_candidate, exec_base);
+  if (monitor_drive != NULL)
+    base->hook.monitor_caller = caller;
   Enable();
 
-  if (!suppress)
+  if (monitor_drive != NULL) {
+    record_cause_trace(monitor_drive, interrupt, caller,
+                       monitor_drive->physical_change,
+                       FATSO_CAUSEF_PHYSICAL_MONITOR);
     original(interrupt, exec_base);
+    return;
+  }
+
+  candidate_signature =
+      interrupt != NULL && interrupt->is_Node.ln_Type == NT_INTERRUPT &&
+      interrupt->is_Node.ln_Pri == 0 && interrupt->is_Node.ln_Name == NULL;
+  if (native_drive == NULL &&
+      (!candidate_signature || !base->hook.unknown_armed ||
+       base->hook.monitor_caller == NULL ||
+       !cause_callers_match(caller, base->hook.monitor_caller))) {
+    original(interrupt, exec_base);
+    return;
+  }
+
+  gate = &base->hook.gate;
+  Disable();
+  if (gate->active) {
+    int coalesced = gate->candidate == interrupt;
+
+    Enable();
+    if (!coalesced)
+      original(interrupt, exec_base);
+    return;
+  }
+  gate->candidate = interrupt;
+  gate->caller = caller;
+  gate->active = TRUE;
+  Enable();
+  original(&gate->interrupt, exec_base);
 }
 
 static void fill_cause_trace(struct FatsoDrive *drive,
@@ -1127,12 +1272,15 @@ static LONG install_trackdisk_hook(struct FatsoDrive *drive) {
   if (base->hook.failed)
     return IOERR_OPENFAIL;
   if (drive->hook_failed || !drive->initialized || !drive->backing_open ||
-      !drive->change_ready || drive->backing == NULL ||
-      drive->change_request == NULL || drive->backing->io_Device == NULL ||
+      !drive->change_ready || !drive->quick_open || drive->quick_failed ||
+      drive->backing == NULL || drive->change_request == NULL ||
+      drive->quick_request == NULL || drive->backing->io_Device == NULL ||
       drive->backing->io_Unit == NULL ||
       drive->physical_unit != drive->backing->io_Unit ||
       drive->change_request->io_Device != drive->backing->io_Device ||
       drive->change_request->io_Unit != drive->backing->io_Unit ||
+      drive->quick_request->io_Device != drive->backing->io_Device ||
+      drive->quick_request->io_Unit != drive->backing->io_Unit ||
       !same_name(drive->backing->io_Device->dd_Library.lib_Node.ln_Name,
                  FATSO_PHYSICAL_DEVICE)) {
     drive->hook_failed = TRUE;
@@ -1475,6 +1623,7 @@ static void initialize_drive(struct FatsoDrive *drive) {
     return;
   }
 
+  setup_quick_change_query(drive);
   setup_physical_change_monitor(drive);
   drive->initialized = TRUE;
 }
@@ -1494,6 +1643,8 @@ static void device_worker(void) {
 
       if (drive->start_requested && !drive->initialization_attempted)
         initialize_drive(drive);
+      if (drive->quick_inflight)
+        recover_async_quick_query(drive);
       if (!drive->failed && drive->initialized && drive->media_dirty)
         refresh_media(drive);
       if (!drive->initialized && !drive->failed)
@@ -1524,6 +1675,7 @@ static struct FatsoDeviceBase *
 device_init(register struct FatsoDeviceBase *base __asm("d0"),
             register BPTR seg_list __asm("a0"),
             register struct ExecBase *exec_base __asm("a6")) {
+  union FatsoGateInterruptCode gate_code;
   ULONG drive_number;
   ULONG view;
 
@@ -1537,12 +1689,21 @@ device_init(register struct FatsoDeviceBase *base __asm("d0"),
   base->hook.original_begin_io = NULL;
   base->hook.original_abort_io = NULL;
   base->hook.original_cause = NULL;
-  base->hook.candidate_native_interrupt = NULL;
-  base->hook.candidate_native_caller = NULL;
-  base->hook.candidate_native_drive = NULL;
+  gate_code.typed = cause_gate_interrupt;
+  base->hook.gate.interrupt.is_Node.ln_Type = NT_INTERRUPT;
+  base->hook.gate.interrupt.is_Node.ln_Pri = 32;
+  base->hook.gate.interrupt.is_Node.ln_Name = (char *)"fatso.device cause gate";
+  base->hook.gate.interrupt.is_Data = &base->hook.gate;
+  base->hook.gate.interrupt.is_Code = gate_code.exec;
+  base->hook.gate.base = base;
+  base->hook.gate.candidate = NULL;
+  base->hook.gate.caller = NULL;
+  base->hook.gate.active = FALSE;
+  base->hook.monitor_caller = NULL;
   base->hook.active_mask = 0;
   base->hook.installed = FALSE;
   base->hook.cause_installed = FALSE;
+  base->hook.unknown_armed = FALSE;
   base->hook.failed = FALSE;
 
   for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
@@ -1556,6 +1717,8 @@ device_init(register struct FatsoDeviceBase *base __asm("d0"),
     drive->backing = NULL;
     drive->change_port = NULL;
     drive->change_request = NULL;
+    drive->quick_port = NULL;
+    drive->quick_request = NULL;
     drive->active_outer = NULL;
     drive->active_hook = NULL;
     drive->physical_unit = NULL;
@@ -1567,7 +1730,6 @@ device_init(register struct FatsoDeviceBase *base __asm("d0"),
     drive->cause_trace.count = 0;
     drive->sector = NULL;
     drive->physical_change = 0;
-    drive->cause_window_change = 0;
     drive->transition_serial = 0;
     drive->published_serial = 0;
     drive->media_class = FATSO_MEDIA_UNKNOWN;
@@ -1578,10 +1740,12 @@ device_init(register struct FatsoDeviceBase *base __asm("d0"),
     drive->hook_failed = FALSE;
     drive->backing_open = FALSE;
     drive->change_backing_open = FALSE;
+    drive->quick_open = FALSE;
+    drive->quick_inflight = FALSE;
+    drive->quick_failed = FALSE;
     drive->change_active = FALSE;
     drive->change_failed = FALSE;
     drive->change_ready = FALSE;
-    drive->cause_window_monitor_seen = FALSE;
     drive->media_valid = FALSE;
     drive->media_dirty = TRUE;
     for (view = 0; view < FATSO_VIEW_COUNT; view++) {
@@ -1835,24 +1999,30 @@ trackdisk_begin_io_hook(register struct IORequest *io __asm("a1"),
       io->io_Message.mn_Length >= sizeof(struct IOStdReq)) {
     APTR removed = ((struct IOStdReq *)io)->io_Data;
 
-    /* A provisional candidate has no proven unit ownership. Serialize its
-       revocation, confirmed-target removal, and the physical removal itself. */
+    /* Revoke every delayed reference before the owner may reclaim its
+       Interrupt structure, then serialize that revocation with removal. */
     Disable();
-    if (removed == base->hook.candidate_native_interrupt) {
-      base->hook.candidate_native_interrupt = NULL;
-      base->hook.candidate_native_caller = NULL;
-      base->hook.candidate_native_drive = NULL;
-    }
-    if (drive != NULL && removed == drive->native_change_interrupt) {
-      drive->native_change_interrupt = NULL;
-      drive->pending_native_interrupt = NULL;
+    if (removed == base->hook.gate.candidate)
+      base->hook.gate.candidate = NULL;
+    {
+      ULONG drive_number;
+
+      for (drive_number = 0; drive_number < FATSO_DRIVE_COUNT; drive_number++) {
+        struct FatsoDrive *owner = &base->drives[drive_number];
+
+        if (removed == owner->native_change_interrupt) {
+          owner->native_change_interrupt = NULL;
+          owner->pending_native_interrupt = NULL;
+        }
+      }
     }
     base->hook.original_begin_io(io, device);
     Enable();
     return;
   }
   if (drive == NULL || io == (struct IORequest *)drive->backing ||
-      io == (struct IORequest *)drive->change_request) {
+      io == (struct IORequest *)drive->change_request ||
+      io == (struct IORequest *)drive->quick_request) {
     base->hook.original_begin_io(io, device);
     return;
   }
@@ -1930,7 +2100,8 @@ trackdisk_abort_io_hook(register struct IORequest *io __asm("a1"),
     return;
   drive = active_drive_from_physical_io(base, device, io);
   if (drive == NULL || io == (struct IORequest *)drive->backing ||
-      io == (struct IORequest *)drive->change_request) {
+      io == (struct IORequest *)drive->change_request ||
+      io == (struct IORequest *)drive->quick_request) {
     base->hook.original_abort_io(io, device);
     return;
   }
