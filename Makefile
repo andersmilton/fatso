@@ -14,7 +14,9 @@ CFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) -std=c99 -Os
 ASFLAGS ?= $(CPUFLAGS)
 LDFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) $(LTO_LINKERFLAGS) -s
 HANDLER_LDFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) $(LTO_LINKERFLAGS) -nostartfiles -s \
-	-Wl,-T,tools/fatso-gcc.ld
+		-Wl,-T,tools/fatso-gcc.ld
+DEVICE_LDFLAGS ?= $(CPUFLAGS) $(CRTFLAGS) $(LTOFLAGS) $(LTO_LINKERFLAGS) \
+		-nostartfiles -s -Wl,-e,_start
 REQUIRE_LTO ?= 1
 DEBUG_BREAKPOINT ?= 1
 DEBUG_DOS_TYPE ?= 0x44424730
@@ -71,10 +73,13 @@ OBJS = \
 	build/ffunicode.o
 
 HANDLER_STARTUP_OBJ = build/handler_startup.o
+DEVICE_STARTUP_OBJ = build/fatso_device_startup.o
+DEVICE_OBJ = build/fatso_device.o
 
 PROBE_OBJS = \
 	build/probe_dispatch.o \
 	build/probe_io.o \
+	build/probe_device_queue.o \
 	build/probe_fatfs.o \
 	build/probe_partscan.o \
 	build/probe_rdbscan.o \
@@ -86,7 +91,7 @@ PROBE_OBJS = \
 	build/probe_wbtrace.o
 
 .PHONY: all check-fatfs-submodule check-overflow clean release diag debug \
-	debug-break debug-break-image test-images test-images-repro unsafe-log
+	debug-break debug-break-image device-proof test-images test-images-repro unsafe-log
 
 all: check-fatfs-submodule build/fatso build/fatso-probe build/fatso-format build/fatso-mount build/fatso-disco
 
@@ -163,12 +168,26 @@ $(HANDLER_STARTUP_OBJ): src/handler_startup.S | build
 build/fatso: $(HANDLER_STARTUP_OBJ) $(OBJS) tools/fatso-gcc.ld
 	$(CC) $(HANDLER_LDFLAGS) $(HANDLER_STARTUP_OBJ) $(OBJS) -o $@
 
+$(DEVICE_STARTUP_OBJ): src/device/fatso_device_startup.S | build
+	$(CC) $(CPPFLAGS) $(ASFLAGS) -c $< -o $@
+
+$(DEVICE_OBJ): src/device/fatso_device.c build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+build/fatso.device: $(DEVICE_STARTUP_OBJ) $(DEVICE_OBJ)
+	$(CC) $(DEVICE_LDFLAGS) $(DEVICE_STARTUP_OBJ) $(DEVICE_OBJ) -o $@
+
+device-proof: build/fatso.device
+
 
 build/probe_dispatch.o: src/probe/probe_dispatch.c $(FATSO_HEADER_DEPS) build/version.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/probe/probe_dispatch.c -o $@
 
 build/probe_io.o: src/probe/probe.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_io_main -c src/probe/probe.c -o $@
+
+build/probe_device_queue.o: src/probe/device_queue.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_device_queue_main -c $< -o $@
 
 build/probe_fatfs.o: src/probe/fatfs_probe.c $(FATSO_HEADER_DEPS) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_fatfs_main -c src/probe/fatfs_probe.c -o $@
