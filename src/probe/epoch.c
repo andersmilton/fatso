@@ -60,6 +60,26 @@ static int volume_node_is_listed(struct DosList *wanted) {
   return found;
 }
 
+static struct DosList *current_volume_for_task(struct MsgPort *task,
+                                               struct DosList *exclude) {
+  struct DosList *list;
+  struct DosList *entry;
+  struct DosList *found = NULL;
+
+  list = LockDosList(LDF_VOLUMES | LDF_READ);
+  if (list == NULL)
+    return NULL;
+  for (entry = NextDosEntry(list, LDF_VOLUMES); entry != NULL;
+       entry = NextDosEntry(entry, LDF_VOLUMES)) {
+    if (entry != exclude && entry->dol_Task == task) {
+      found = entry;
+      break;
+    }
+  }
+  UnLockDosList(LDF_VOLUMES | LDF_READ);
+  return found;
+}
+
 int main(int argc, char **argv) {
   const char *volume;
   const char *eject_signal;
@@ -67,6 +87,7 @@ int main(int argc, char **argv) {
   char path[256];
   char new_path[256];
   struct FileLock *public;
+  struct DosList *async_node;
   struct MsgPort *task;
   struct FileHandle *fh;
   struct Process *process;
@@ -81,6 +102,7 @@ int main(int argc, char **argv) {
   LONG result;
   LONG error;
   int automatic;
+  int async_mode;
   int direct_swap;
   int failed = 0;
 
@@ -89,7 +111,11 @@ int main(int argc, char **argv) {
   if (process != NULL)
     process->pr_WindowPtr = (APTR)-1;
 
-  if (argc > 1 && strcmp(argv[1], "reidentify") == 0) {
+  if (argc > 1 &&
+      (strcmp(argv[1], "reidentify") == 0 || strcmp(argv[1], "inhibit") == 0 ||
+       strcmp(argv[1], "die") == 0)) {
+    const char *command = argv[1];
+
     volume = argc > 2 ? argv[2] : "FAT0:";
     task = DeviceProc((STRPTR)volume);
     if (task == NULL) {
@@ -98,14 +124,29 @@ int main(int argc, char **argv) {
         process->pr_WindowPtr = old_window;
       return RETURN_FAIL;
     }
-    error = force_reidentify(task);
+    if (strcmp(command, "reidentify") == 0) {
+      error = force_reidentify(task);
+    } else {
+      LONG argument = strcmp(command, "inhibit") == 0 &&
+                              !(argc > 3 && strcmp(argv[3], "off") == 0)
+                          ? DOSTRUE
+                          : DOSFALSE;
+      result =
+          DoPkt(task, strcmp(command, "die") == 0 ? ACTION_DIE : ACTION_INHIBIT,
+                argument, 0, 0, 0, 0);
+      error = result != 0 ? 0 : IoErr();
+      printf("ACTION_%s result=%ld IoErr=%ld\n",
+             strcmp(command, "die") == 0 ? "DIE" : "INHIBIT", result, error);
+    }
     if (process != NULL)
       process->pr_WindowPtr = old_window;
     return error == 0 ? RETURN_OK : RETURN_FAIL;
   }
 
+  async_mode = argc > 1 && strcmp(argv[1], "async") == 0;
   direct_swap = argc > 1 && strcmp(argv[1], "auto-direct") == 0;
-  automatic = direct_swap || (argc > 1 && strcmp(argv[1], "auto") == 0);
+  automatic =
+      async_mode || direct_swap || (argc > 1 && strcmp(argv[1], "auto") == 0);
   if (automatic) {
     volume = argc > 2 ? argv[2] : "FAT0:";
     eject_signal = argc > 3 ? argv[3] : "Share:fatso/build/epoch-eject.go";
@@ -161,7 +202,14 @@ int main(int argc, char **argv) {
       failed++;
   }
 
-  if (automatic && !direct_swap) {
+  if (async_mode) {
+    async_node = (struct DosList *)BADDR(old_volume);
+    result = volume_node_is_listed(async_node);
+    printf("async retired old listed=%ld task=%lx\n", result,
+           (ULONG)async_node->dol_Task);
+    if (result != 1 || async_node->dol_Task != NULL)
+      failed++;
+  } else if (automatic && !direct_swap) {
     new_lock = Lock((STRPTR)volume, ACCESS_READ);
     error = IoErr();
     printf("lazy empty lock=%lx IoErr=%ld\n", (ULONG)new_lock, error);
@@ -208,6 +256,12 @@ int main(int argc, char **argv) {
       printf("FAIL insertion reidentify error=%ld\n", error);
       failed++;
     }
+  } else if (async_mode) {
+    async_node =
+        current_volume_for_task(task, (struct DosList *)BADDR(old_volume));
+    printf("async replacement node=%lx\n", (ULONG)async_node);
+    if (async_node == NULL)
+      failed++;
   }
 
   new_lock = Lock((STRPTR)volume, ACCESS_READ);

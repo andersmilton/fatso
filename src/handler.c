@@ -799,6 +799,7 @@ LONG fatso_ensure_mounted(struct FatsoVolume *vol) {
   }
 
   vol->mounted = TRUE;
+  fatso_disk_note_reidentify(vol);
 #if FF_USE_LABEL
   {
     char label[FF_MAX_LFN + 1];
@@ -853,7 +854,7 @@ LONG fatso_unmount(struct FatsoVolume *vol) {
     vol->mounted = FALSE;
   }
   fatso_disk_close(vol);
-  return 0;
+  return fatso_disk_stop_change_monitor(vol);
 }
 
 static void handle_inhibit(struct FatsoVolume *vol, struct DosPacket *pkt) {
@@ -916,11 +917,18 @@ static void reset_media_mount(struct FatsoVolume *vol) {
   memset(&vol->fatfs_state, 0, sizeof(vol->fatfs_state));
 }
 
-static LONG reidentify_media(struct FatsoVolume *vol) {
+static LONG reidentify_media(struct FatsoVolume *vol, int change_notified) {
   LONG err;
 
   if (vol->io != NULL)
     fatso_disk_check_media(vol);
+  if (change_notified && vol->media_error == 0 &&
+      (vol->io == NULL || !fatso_disk_has_change_number(vol)) &&
+      (vol->mounted || vol->volume_in_list) && vol->volume_node != NULL) {
+    vol->media_error = ERROR_DISK_NOT_VALIDATED;
+    vol->media_change_pending = TRUE;
+    vol->status |= STA_NOINIT;
+  }
   if (vol->media_error == 0)
     return fatso_ensure_mounted(vol);
 
@@ -929,8 +937,10 @@ static LONG reidentify_media(struct FatsoVolume *vol) {
      generation for every explicit re-identification request. */
   if (vol->volume_node == NULL ||
       (!vol->mounted && !vol->volume_in_list && vol->volume_root_lock == 0)) {
-    if (vol->io != NULL && vol->media_change_pending)
+    if (vol->io != NULL && vol->media_change_pending) {
       reset_media_mount(vol);
+      fatso_disk_note_reidentify(vol);
+    }
     if (vol->volume_node == NULL) {
       err = make_volume_node(vol);
       if (err != 0)
@@ -942,6 +952,7 @@ static LONG reidentify_media(struct FatsoVolume *vol) {
   err = retire_current_volume(vol);
   if (err != 0)
     return err;
+  fatso_disk_note_reidentify(vol);
 
   reset_media_mount(vol);
 
@@ -985,12 +996,24 @@ static int prepare_fresh_media_access(struct FatsoVolume *vol,
   if (err == 0 || !vol->media_change_pending)
     return TRUE;
 
-  err = reidentify_media(vol);
+  err = reidentify_media(vol, FALSE);
   if (err != 0) {
     ReplyPkt(pkt, DOSFALSE, err);
     return FALSE;
   }
   return TRUE;
+}
+
+static void process_async_media_change(struct FatsoVolume *vol) {
+  LONG err;
+
+  if (!fatso_disk_take_change(vol))
+    return;
+
+  err = reidentify_media(vol, TRUE);
+  fatso_log("async disk change err=%ld", err);
+  try_pending_volume_register(vol);
+  fatso_try_retired_volume_cleanup(vol);
 }
 
 static void handle_current_volume(struct FatsoVolume *vol,
@@ -2242,7 +2265,7 @@ static void handle_packet(struct FatsoVolume *vol, struct DosPacket *pkt,
     break;
 
   case ACTION_DISK_CHANGE: {
-    LONG err = reidentify_media(vol);
+    LONG err = reidentify_media(vol, FALSE);
 
     fatso_log("wb disk_change arg1=%ld arg2=%ld arg3=%ld arg4=%ld err=%ld",
               pkt->dp_Arg1, pkt->dp_Arg2, pkt->dp_Arg3, pkt->dp_Arg4, err);
@@ -2385,8 +2408,12 @@ static int __attribute__((noinline)) run_handler(struct FatsoVolume *vol) {
 
   while (!done) {
     struct Message *msg;
+    ULONG signal_mask = 1UL << port->mp_SigBit;
 
-    WaitPort(port);
+    process_async_media_change(vol);
+    signal_mask |= fatso_disk_change_signal_mask(vol);
+    Wait(signal_mask);
+    process_async_media_change(vol);
     while ((msg = GetMsg(port)) != NULL) {
       struct DosPacket *pkt = message_to_packet(msg);
       if (pkt != NULL) {
@@ -2395,6 +2422,7 @@ static int __attribute__((noinline)) run_handler(struct FatsoVolume *vol) {
         if (!done) {
           try_pending_volume_register(vol);
           fatso_try_retired_volume_cleanup(vol);
+          process_async_media_change(vol);
         }
       } else {
         handle_replied_notify_message(vol, msg);

@@ -8,6 +8,7 @@
 
 #include <devices/trackdisk.h>
 #include <exec/errors.h>
+#include <exec/interrupts.h>
 #include <exec/memory.h>
 #include <exec/semaphores.h>
 #include <exec/tasks.h>
@@ -25,6 +26,20 @@ struct FatsoTaskBinding {
   struct FatsoVolume *volume;
 };
 
+struct FatsoChangeMonitor {
+  struct MsgPort *port;
+  struct IOStdReq *io;
+  struct Interrupt interrupt;
+  struct Task *task;
+  volatile ULONG transition_serial;
+  volatile ULONG notified_serial;
+  volatile BYTE pending;
+  volatile BYTE stopping;
+  BYTE active;
+  BYTE opened;
+  BYTE remove_safe;
+};
+
 static struct FatsoTaskBinding *fatso_task_bindings;
 
 /* RDB partitions can have separate handler tasks while sharing the same
@@ -37,6 +52,31 @@ static BYTE fatso_io_semaphore_ready = FALSE;
 #define FATSO_CAP_SUPPORTED 1
 #define FATSO_CAP_UNSUPPORTED 2
 
+static ULONG __attribute__((noinline, used)) fatso_change_interrupt(
+    register struct FatsoChangeMonitor *monitor __asm("a1")) {
+  if (monitor != NULL && !monitor->stopping) {
+    monitor->notified_serial = monitor->transition_serial;
+    monitor->pending = TRUE;
+    Signal(monitor->task, 1UL << monitor->port->mp_SigBit);
+  }
+  return 0;
+}
+
+static void free_change_monitor(struct FatsoVolume *vol) {
+  struct FatsoChangeMonitor *monitor = vol->change_monitor;
+
+  if (monitor == NULL)
+    return;
+  vol->change_monitor = NULL;
+  if (monitor->opened)
+    CloseDevice((struct IORequest *)monitor->io);
+  if (monitor->io != NULL)
+    DeleteIORequest((struct IORequest *)monitor->io);
+  if (monitor->port != NULL)
+    DeleteMsgPort(monitor->port);
+  FreeVec(monitor);
+}
+
 static void fatso_do_io(struct IORequest *request) {
   Forbid();
   if (!fatso_io_semaphore_ready) {
@@ -48,6 +88,91 @@ static void fatso_do_io(struct IORequest *request) {
   ObtainSemaphore(&fatso_io_semaphore);
   DoIO(request);
   ReleaseSemaphore(&fatso_io_semaphore);
+}
+
+int fatso_disk_has_change_number(struct FatsoVolume *vol) {
+  return vol->change_number_support == FATSO_CAP_SUPPORTED;
+}
+
+ULONG fatso_disk_change_signal_mask(struct FatsoVolume *vol) {
+  struct FatsoChangeMonitor *monitor = vol->change_monitor;
+
+  return monitor != NULL && monitor->active ? 1UL << monitor->port->mp_SigBit
+                                            : 0;
+}
+
+int fatso_disk_take_change(struct FatsoVolume *vol) {
+  struct FatsoChangeMonitor *monitor = vol->change_monitor;
+  BYTE pending;
+  BYTE current;
+
+  if (monitor == NULL)
+    return FALSE;
+
+  Disable();
+  pending = monitor->pending;
+  current = monitor->notified_serial == monitor->transition_serial;
+  if (!vol->inhibited)
+    monitor->pending = FALSE;
+  Enable();
+
+  if (monitor->active && CheckIO((struct IORequest *)monitor->io) != NULL) {
+    WaitIO((struct IORequest *)monitor->io);
+    monitor->active = FALSE;
+    free_change_monitor(vol);
+  }
+  return !vol->inhibited && pending != FALSE && current != FALSE;
+}
+
+void fatso_disk_note_reidentify(struct FatsoVolume *vol) {
+  struct FatsoChangeMonitor *monitor = vol->change_monitor;
+
+  if (monitor == NULL)
+    return;
+  Disable();
+  monitor->transition_serial++;
+  Enable();
+}
+
+LONG fatso_disk_stop_change_monitor(struct FatsoVolume *vol) {
+  struct FatsoChangeMonitor *monitor = vol->change_monitor;
+  struct IORequest *request;
+  int completed;
+
+  if (monitor == NULL)
+    return 0;
+  request = (struct IORequest *)monitor->io;
+
+  Disable();
+  completed = monitor->active && CheckIO(request) != NULL;
+  if (completed) {
+    monitor->active = FALSE;
+  } else if (monitor->active && monitor->remove_safe) {
+    monitor->stopping = TRUE;
+    monitor->io->io_Command = TD_REMCHANGEINT;
+    monitor->io->io_Flags = 0;
+    monitor->io->io_Data = &monitor->interrupt;
+    monitor->io->io_Length = sizeof(monitor->interrupt);
+    monitor->io->io_Offset = 0;
+    monitor->io->io_Actual = 0;
+  }
+  Enable();
+
+  if (completed) {
+    WaitIO(request);
+  } else if (monitor->active) {
+    if (!monitor->remove_safe)
+      return ERROR_OBJECT_IN_USE;
+    fatso_do_io(request);
+    if (monitor->io->io_Error != 0) {
+      monitor->stopping = FALSE;
+      return ERROR_OBJECT_IN_USE;
+    }
+    monitor->active = FALSE;
+  }
+
+  free_change_monitor(vol);
+  return 0;
 }
 
 static struct FatsoTaskBinding *find_task_binding(struct Task *task) {
@@ -378,6 +503,88 @@ static void probe_device_flags(struct FatsoVolume *vol) {
 #endif
 }
 
+static int complete_change_monitor_barrier(struct FatsoVolume *vol) {
+  struct IOStdReq *io = vol->io;
+  ULONG state;
+  LONG err;
+
+  err = query_media_value(vol, TD_CHANGESTATE, &state);
+  if (err != IOERR_NOCMD)
+    return TRUE;
+
+  io->io_Command = CMD_UPDATE;
+  io->io_Flags = 0;
+  io->io_Data = NULL;
+  io->io_Length = 0;
+  io->io_Offset = 0;
+  io->io_Actual = 0;
+  fatso_do_io((struct IORequest *)io);
+  return io->io_Error != IOERR_NOCMD;
+}
+
+static void start_change_monitor(struct FatsoVolume *vol) {
+  struct FatsoChangeMonitor *monitor;
+
+  if (vol->change_monitor != NULL || !vol->media_removable ||
+      vol->handler_port == NULL ||
+      !same_device_name(vol->device_name, "trackdisk.device")) {
+    return;
+  }
+
+  monitor = AllocVec(sizeof(*monitor), MEMF_PUBLIC | MEMF_CLEAR);
+  if (monitor == NULL)
+    return;
+  vol->change_monitor = monitor;
+
+  monitor->port = CreateMsgPort();
+  if (monitor->port == NULL) {
+    free_change_monitor(vol);
+    return;
+  }
+  monitor->io =
+      (struct IOStdReq *)CreateIORequest(monitor->port, sizeof(struct IOExtTD));
+  if (monitor->io == NULL) {
+    free_change_monitor(vol);
+    return;
+  }
+  if (OpenDevice((CONST_STRPTR)vol->device_name, vol->unit,
+                 (struct IORequest *)monitor->io, vol->flags) != 0) {
+    free_change_monitor(vol);
+    return;
+  }
+  monitor->opened = TRUE;
+  monitor->task = FindTask(NULL);
+  if (monitor->task == NULL) {
+    free_change_monitor(vol);
+    return;
+  }
+
+  monitor->interrupt.is_Node.ln_Type = NT_INTERRUPT;
+  monitor->interrupt.is_Node.ln_Pri = 0;
+  monitor->interrupt.is_Node.ln_Name = (char *)"fatso change";
+  monitor->interrupt.is_Data = monitor;
+  monitor->interrupt.is_Code = (void (*)())fatso_change_interrupt;
+
+  monitor->io->io_Command = TD_ADDCHANGEINT;
+  monitor->io->io_Flags = 0;
+  monitor->io->io_Data = &monitor->interrupt;
+  monitor->io->io_Length = sizeof(monitor->interrupt);
+  monitor->io->io_Offset = 0;
+  monitor->io->io_Actual = 0;
+  monitor->active = TRUE;
+  SendIO((struct IORequest *)monitor->io);
+
+  /* TD_ADDCHANGEINT remained racy with an immediate remove before V47. A
+     completed queued command on the same device guarantees that the add was
+     processed before a later TD_REMCHANGEINT reuses this request. */
+  monitor->remove_safe = complete_change_monitor_barrier(vol);
+  if (CheckIO((struct IORequest *)monitor->io) != NULL) {
+    WaitIO((struct IORequest *)monitor->io);
+    monitor->active = FALSE;
+    free_change_monitor(vol);
+  }
+}
+
 static LONG query_device_geometry(struct FatsoVolume *vol) {
 #ifdef TD_GETGEOMETRY
   struct DriveGeometry dg;
@@ -594,6 +801,7 @@ LONG fatso_disk_open(struct FatsoVolume *vol) {
     fatso_disk_close(vol);
     return err;
   }
+  start_change_monitor(vol);
 
   vol->status = 0;
   err = initialize_media_tracking(vol);

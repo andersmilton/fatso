@@ -63,6 +63,7 @@
 struct FatsoFile;
 struct FatsoLock;
 struct FatsoNotify;
+struct FatsoChangeMonitor;
 
 struct FatsoRetiredVolume {
     struct FatsoRetiredVolume *next;
@@ -74,6 +75,7 @@ struct FatsoRetiredVolume {
 struct FatsoVolume {
     struct MsgPort *io_port;
     struct IOStdReq *io;
+    struct FatsoChangeMonitor *change_monitor;
     struct DosEnvec *de;
     struct DosEnvec startup_de;
     struct DosEnvec de_copy;
@@ -135,6 +137,11 @@ LONG fatso_disk_open(struct FatsoVolume *vol);
 void fatso_disk_close(struct FatsoVolume *vol);
 LONG fatso_disk_sync(struct FatsoVolume *vol);
 LONG fatso_disk_check_media(struct FatsoVolume *vol);
+int fatso_disk_has_change_number(struct FatsoVolume *vol);
+ULONG fatso_disk_change_signal_mask(struct FatsoVolume *vol);
+int fatso_disk_take_change(struct FatsoVolume *vol);
+void fatso_disk_note_reidentify(struct FatsoVolume *vol);
+LONG fatso_disk_stop_change_monitor(struct FatsoVolume *vol);
 LONG fatso_current_media_error(void);
 
 /* handler.c */
