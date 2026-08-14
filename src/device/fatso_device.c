@@ -14,6 +14,7 @@
 #include <devices/trackdisk.h>
 #include <exec/devices.h>
 #include <exec/errors.h>
+#include <exec/interrupts.h>
 #include <exec/io.h>
 #include <exec/libraries.h>
 #include <exec/lists.h>
@@ -29,7 +30,7 @@
 
 #define FATSO_DEVICE_NAME "fatso.device"
 #define FATSO_DEVICE_VERSION 0
-#define FATSO_DEVICE_REVISION 3
+#define FATSO_DEVICE_REVISION 4
 #define FATSO_PHYSICAL_DEVICE "trackdisk.device"
 #define FATSO_PHYSICAL_UNIT 0
 #define FATSO_FAT_UNIT 0
@@ -52,6 +53,7 @@ enum FatsoMediaClass {
 
 struct FatsoLogicalUnit {
   struct Unit unit;
+  struct List change_waiters;
   ULONG change_number;
   UBYTE number;
 };
@@ -61,15 +63,24 @@ struct FatsoProxy {
   struct Task *worker;
   struct MsgPort *backing_port;
   struct IOStdReq *backing;
+  struct MsgPort *change_port;
+  struct IOStdReq *change_request;
+  struct Interrupt change_interrupt;
   struct IORequest *active_outer;
   UBYTE *sector;
   ULONG physical_change;
+  volatile ULONG transition_serial;
+  ULONG published_serial;
   enum FatsoMediaClass media_class;
   BYTE starting;
   BYTE failed;
   BYTE backing_open;
+  BYTE change_backing_open;
+  BYTE change_active;
+  BYTE change_failed;
+  BYTE change_ready;
   BYTE media_valid;
-  BYTE media_dirty;
+  volatile BYTE media_dirty;
 };
 
 struct FatsoDeviceBase {
@@ -84,6 +95,11 @@ struct FatsoInitTable {
   APTR function_table;
   APTR data_table;
   APTR init_routine;
+};
+
+union FatsoInterruptCode {
+  ULONG (*typed)(struct FatsoDeviceBase *base);
+  void (*exec)(void);
 };
 
 static struct FatsoDeviceBase *worker_device;
@@ -166,8 +182,6 @@ static int command_is_forwarded(UWORD command) {
   case CMD_READ:
   case ETD_READ:
   case ETD_UPDATE:
-  case TD_CHANGENUM:
-  case TD_CHANGESTATE:
   case TD_GETDRIVETYPE:
   case TD_GETGEOMETRY:
   case TD_GETNUMTRACKS:
@@ -231,6 +245,105 @@ static void bump_logical_epochs(struct FatsoDeviceBase *base) {
   }
 }
 
+static int remove_change_waiter(struct FatsoLogicalUnit *logical,
+                                struct IORequest *io) {
+  struct Node *node;
+
+  for (node = logical->change_waiters.lh_Head; node->ln_Succ != NULL;
+       node = node->ln_Succ) {
+    if (node == &io->io_Message.mn_Node) {
+      Remove(node);
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+static void fail_change_waiters(struct FatsoDeviceBase *base, BYTE error) {
+  ULONG unit;
+
+  for (unit = 0; unit < FATSO_UNIT_COUNT; unit++) {
+    struct IORequest *io;
+
+    for (;;) {
+      Disable();
+      io = (struct IORequest *)RemHead(&base->logical[unit].change_waiters);
+      Enable();
+      if (io == NULL)
+        break;
+      io->io_Error = error;
+      ReplyMsg(&io->io_Message);
+    }
+  }
+}
+
+static void cause_change_waiters(struct FatsoDeviceBase *base) {
+  ULONG unit;
+
+  for (unit = 0; unit < FATSO_UNIT_COUNT; unit++) {
+    struct Node *node;
+
+    for (node = base->logical[unit].change_waiters.lh_Head;
+         node->ln_Succ != NULL; node = node->ln_Succ) {
+      struct IOStdReq *io = (struct IOStdReq *)node;
+      struct Interrupt *interrupt = (struct Interrupt *)io->io_Data;
+
+      if (interrupt != NULL)
+        Cause(interrupt);
+    }
+  }
+}
+
+static ULONG __attribute__((noinline, used))
+device_change_interrupt(register struct FatsoDeviceBase *base __asm("a1")) {
+  struct FatsoProxy *proxy = &base->proxy;
+
+  proxy->media_dirty = TRUE;
+  proxy->transition_serial++;
+  bump_logical_epochs(base);
+  if (proxy->worker != NULL)
+    Signal(proxy->worker, FATSO_WORK_SIGNAL);
+  cause_change_waiters(base);
+  return 0;
+}
+
+static void register_change_waiter(struct FatsoDeviceBase *base,
+                                   struct FatsoLogicalUnit *logical,
+                                   struct IORequest *io) {
+  struct FatsoProxy *proxy = &base->proxy;
+  struct IOStdReq *request = (struct IOStdReq *)io;
+  int failed;
+
+  if (request->io_Data == NULL ||
+      request->io_Length < sizeof(struct Interrupt)) {
+    io->io_Error = IOERR_BADLENGTH;
+    finish_immediate(io);
+    return;
+  }
+
+  io->io_Flags &= ~IOF_QUICK;
+  Disable();
+  failed = proxy->failed || proxy->change_failed;
+  if (!failed)
+    AddTail(&logical->change_waiters, &io->io_Message.mn_Node);
+  Enable();
+  if (failed) {
+    io->io_Error = IOERR_NOCMD;
+    ReplyMsg(&io->io_Message);
+  }
+}
+
+static void unregister_change_waiter(struct FatsoLogicalUnit *logical,
+                                     struct IORequest *io) {
+  int removed;
+
+  Disable();
+  removed = remove_change_waiter(logical, io);
+  Enable();
+  io->io_Error = removed ? 0 : IOERR_NOCMD;
+  finish_immediate(io);
+}
+
 static LONG physical_command(struct FatsoProxy *proxy, UWORD command, APTR data,
                              ULONG length, ULONG offset) {
   struct IOStdReq *inner = proxy->backing;
@@ -255,6 +368,73 @@ static LONG query_physical_value(struct FatsoProxy *proxy, UWORD command,
   return error;
 }
 
+static void discard_inactive_change_monitor(struct FatsoProxy *proxy) {
+  if (proxy->change_backing_open) {
+    CloseDevice((struct IORequest *)proxy->change_request);
+    proxy->change_backing_open = FALSE;
+  }
+  if (proxy->change_request != NULL) {
+    DeleteIORequest((struct IORequest *)proxy->change_request);
+    proxy->change_request = NULL;
+  }
+  if (proxy->change_port != NULL) {
+    DeleteMsgPort(proxy->change_port);
+    proxy->change_port = NULL;
+  }
+}
+
+static void setup_physical_change_monitor(struct FatsoDeviceBase *base) {
+  struct FatsoProxy *proxy = &base->proxy;
+  union FatsoInterruptCode code;
+  ULONG ignored;
+
+  proxy->change_port = CreateMsgPort();
+  if (proxy->change_port != NULL) {
+    proxy->change_request = (struct IOStdReq *)CreateIORequest(
+        proxy->change_port, sizeof(struct IOExtTD));
+  }
+  if (proxy->change_request != NULL &&
+      OpenDevice((CONST_STRPTR)FATSO_PHYSICAL_DEVICE, FATSO_PHYSICAL_UNIT,
+                 (struct IORequest *)proxy->change_request, 0) == 0) {
+    proxy->change_backing_open = TRUE;
+  }
+  if (!proxy->change_backing_open)
+    goto failed;
+
+  proxy->change_interrupt.is_Node.ln_Type = NT_INTERRUPT;
+  proxy->change_interrupt.is_Node.ln_Pri = 0;
+  proxy->change_interrupt.is_Node.ln_Name = (char *)"fatso.device change";
+  proxy->change_interrupt.is_Data = base;
+  code.typed = device_change_interrupt;
+  proxy->change_interrupt.is_Code = code.exec;
+
+  proxy->change_request->io_Command = TD_ADDCHANGEINT;
+  proxy->change_request->io_Flags = 0;
+  proxy->change_request->io_Error = 0;
+  proxy->change_request->io_Actual = 0;
+  proxy->change_request->io_Data = &proxy->change_interrupt;
+  proxy->change_request->io_Length = sizeof(proxy->change_interrupt);
+  proxy->change_request->io_Offset = 0;
+  proxy->change_active = TRUE;
+  SendIO((struct IORequest *)proxy->change_request);
+
+  /* A completed command on the same physical unit is a barrier proving that
+     trackdisk has processed the persistent registration. */
+  query_physical_value(proxy, TD_CHANGESTATE, &ignored);
+  if (CheckIO((struct IORequest *)proxy->change_request) == NULL) {
+    proxy->change_ready = TRUE;
+    return;
+  }
+
+  WaitIO((struct IORequest *)proxy->change_request);
+  proxy->change_active = FALSE;
+
+failed:
+  discard_inactive_change_monitor(proxy);
+  proxy->change_failed = TRUE;
+  fail_change_waiters(base, IOERR_NOCMD);
+}
+
 static LONG read_classification_sector(struct FatsoProxy *proxy) {
   LONG error = TDERR_NotSpecified;
   int attempt;
@@ -273,26 +453,27 @@ static LONG read_classification_sector(struct FatsoProxy *proxy) {
 
 static LONG refresh_media(struct FatsoDeviceBase *base) {
   struct FatsoProxy *proxy = &base->proxy;
-  ULONG first_change = 0;
-  ULONG second_change = 0;
-  ULONG absent = 0;
+  ULONG first_change;
+  ULONG second_change;
+  ULONG observed_serial;
+  ULONG absent;
   enum FatsoMediaClass media_class;
   LONG error;
   int attempt;
 
-  error = query_physical_value(proxy, TD_CHANGENUM, &first_change);
-  if (error != 0)
-    return error;
-  if (proxy->media_valid && !proxy->media_dirty &&
-      first_change == proxy->physical_change) {
-    return 0;
-  }
-
   for (attempt = 0; attempt < FATSO_CLASSIFY_ATTEMPTS; attempt++) {
+    observed_serial = proxy->transition_serial;
+    error = query_physical_value(proxy, TD_CHANGENUM, &first_change);
+    if (error != 0)
+      return error;
+    if (proxy->media_valid && !proxy->media_dirty &&
+        first_change == proxy->physical_change) {
+      return 0;
+    }
+
     error = query_physical_value(proxy, TD_CHANGESTATE, &absent);
     if (error != 0)
       return error;
-
     if (absent != 0) {
       media_class = FATSO_MEDIA_ABSENT;
     } else {
@@ -306,19 +487,38 @@ static LONG refresh_media(struct FatsoDeviceBase *base) {
     error = query_physical_value(proxy, TD_CHANGENUM, &second_change);
     if (error != 0)
       return error;
-    if (first_change == second_change) {
-      if (!proxy->media_valid || proxy->physical_change != second_change)
+    if (first_change != second_change)
+      continue;
+
+    Disable();
+    if (proxy->transition_serial != observed_serial) {
+      Enable();
+      continue;
+    }
+    {
+      int physical_changed =
+          !proxy->media_valid || proxy->physical_change != second_change;
+      int notify = proxy->media_dirty ||
+                   proxy->published_serial != observed_serial ||
+                   physical_changed;
+
+      /* The physical callback already advances logical epochs. Lazy changes
+         without a callback, plus initial classification, advance them here.
+       */
+      if (physical_changed && proxy->published_serial == observed_serial)
         bump_logical_epochs(base);
       proxy->physical_change = second_change;
       proxy->media_class = media_class;
       proxy->media_valid = TRUE;
+      proxy->published_serial = observed_serial;
       proxy->media_dirty = FALSE;
-      return 0;
+      if (notify)
+        cause_change_waiters(base);
     }
-    first_change = second_change;
+    Enable();
+    return 0;
   }
 
-  proxy->media_valid = FALSE;
   proxy->media_dirty = TRUE;
   return TDERR_DiskChanged;
 }
@@ -508,9 +708,15 @@ static void device_worker(void) {
   if (!proxy->backing_open || proxy->sector == NULL) {
     free_failed_backing(proxy);
     proxy->failed = TRUE;
+    proxy->change_failed = TRUE;
+    fail_change_waiters(base, IOERR_OPENFAIL);
+  } else {
+    setup_physical_change_monitor(base);
   }
 
   for (;;) {
+    if (!proxy->failed && proxy->media_dirty)
+      refresh_media(base);
     while ((outer = dequeue_request(proxy)) != NULL) {
       if (proxy->failed) {
         outer->io_Error = IOERR_OPENFAIL;
@@ -542,16 +748,25 @@ device_init(register struct FatsoDeviceBase *base __asm("d0"),
   base->proxy.worker = NULL;
   base->proxy.backing_port = NULL;
   base->proxy.backing = NULL;
+  base->proxy.change_port = NULL;
+  base->proxy.change_request = NULL;
   base->proxy.active_outer = NULL;
   base->proxy.sector = NULL;
   base->proxy.physical_change = 0;
+  base->proxy.transition_serial = 0;
+  base->proxy.published_serial = 0;
   base->proxy.media_class = FATSO_MEDIA_UNKNOWN;
   base->proxy.starting = FALSE;
   base->proxy.failed = FALSE;
   base->proxy.backing_open = FALSE;
+  base->proxy.change_backing_open = FALSE;
+  base->proxy.change_active = FALSE;
+  base->proxy.change_failed = FALSE;
+  base->proxy.change_ready = FALSE;
   base->proxy.media_valid = FALSE;
   base->proxy.media_dirty = TRUE;
   for (index = 0; index < FATSO_UNIT_COUNT; index++) {
+    NewList(&base->logical[index].change_waiters);
     base->logical[index].change_number = 0;
     base->logical[index].number = index;
   }
@@ -652,6 +867,28 @@ static void device_begin_io(register struct IORequest *io __asm("a1"),
     return;
   }
 
+  if (io->io_Command == TD_CHANGENUM) {
+    std->io_Actual = logical->change_number;
+    finish_immediate(io);
+    return;
+  }
+  if (io->io_Command == TD_CHANGESTATE) {
+    std->io_Actual = proxy->media_valid && !proxy->media_dirty &&
+                             logical_media_visible(logical, proxy->media_class)
+                         ? 0
+                         : 1;
+    finish_immediate(io);
+    return;
+  }
+  if (io->io_Command == TD_ADDCHANGEINT) {
+    register_change_waiter(base, logical, io);
+    return;
+  }
+  if (io->io_Command == TD_REMCHANGEINT) {
+    unregister_change_waiter(logical, io);
+    return;
+  }
+
   if (command_is_forwarded(io->io_Command)) {
     queue = TRUE;
   } else {
@@ -705,16 +942,18 @@ static void device_begin_io(register struct IORequest *io __asm("a1"),
 static void device_abort_io(register struct IORequest *io __asm("a1"),
                             register struct FatsoDeviceBase *base __asm("a6")) {
   struct FatsoProxy *proxy = &base->proxy;
+  struct FatsoLogicalUnit *logical = logical_from_io(base, io);
   struct Node *node;
   int queued = FALSE;
 
-  if (io->io_Device != (struct Device *)base ||
-      logical_from_io(base, io) == NULL) {
+  if (io->io_Device != (struct Device *)base || logical == NULL)
     return;
-  }
 
   Disable();
-  for (node = proxy->pending.lh_Head; node->ln_Succ != NULL;
+  if (remove_change_waiter(logical, io)) {
+    queued = TRUE;
+  }
+  for (node = proxy->pending.lh_Head; !queued && node->ln_Succ != NULL;
        node = node->ln_Succ) {
     if (node == &io->io_Message.mn_Node) {
       Remove(node);
@@ -728,6 +967,7 @@ static void device_abort_io(register struct IORequest *io __asm("a1"),
     io->io_Error = IOERR_ABORTED;
     ReplyMsg(&io->io_Message);
   }
-  /* Active physical I/O is allowed to complete normally. AbortIO is a request,
-     not a guarantee, and this avoids aborting a reused backing request. */
+  /* Active physical I/O is allowed to complete normally. AbortIO is a
+     request, not a guarantee, and this avoids aborting a reused backing
+     request. */
 }

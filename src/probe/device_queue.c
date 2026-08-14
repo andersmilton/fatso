@@ -32,8 +32,8 @@ static void prepare_read(struct IOExtTD *io, APTR buffer) {
   io->iotd_SecLabel = NULL;
 }
 
-static void prepare_change_number(struct IOExtTD *io) {
-  io->iotd_Req.io_Command = TD_CHANGENUM;
+static void prepare_forwarded_status(struct IOExtTD *io) {
+  io->iotd_Req.io_Command = TD_GETDRIVETYPE;
   io->iotd_Req.io_Flags = 0;
   io->iotd_Req.io_Error = 0;
   io->iotd_Req.io_Actual = 0;
@@ -163,7 +163,7 @@ int main(int argc, char **argv) {
       goto cleanup;
     }
     opened++;
-    prepare_change_number(requests[index]);
+    prepare_forwarded_status(requests[index]);
   }
 
   self = FindTask(NULL);
@@ -195,23 +195,23 @@ int main(int argc, char **argv) {
              (LONG)requests[index]->iotd_Req.io_Error);
       failures++;
     } else {
-      printf("PASS concurrent status index=%ld change=%lu\n", (LONG)index,
+      printf("PASS concurrent status index=%ld value=%lu\n", (LONG)index,
              requests[index]->iotd_Req.io_Actual);
     }
   }
   if (requests[0]->iotd_Req.io_Actual != requests[2]->iotd_Req.io_Actual) {
-    printf("FAIL concurrent change numbers differ first=%lu second=%lu\n",
+    printf("FAIL concurrent status values differ first=%lu second=%lu\n",
            requests[0]->iotd_Req.io_Actual, requests[2]->iotd_Req.io_Actual);
     failures++;
   } else {
-    printf("PASS concurrent change numbers match\n");
+    printf("PASS concurrent status values match\n");
   }
 
-  prepare_change_number(requests[1]);
+  prepare_forwarded_status(requests[1]);
   DoIO((struct IORequest *)requests[1]);
   if (requests[1]->iotd_Req.io_Error != 0 ||
       requests[1]->iotd_Req.io_Actual != requests[0]->iotd_Req.io_Actual) {
-    printf("FAIL aborted request reuse error=%ld change=%lu\n",
+    printf("FAIL aborted request reuse error=%ld value=%lu\n",
            (LONG)requests[1]->iotd_Req.io_Error,
            requests[1]->iotd_Req.io_Actual);
     failures++;
@@ -242,14 +242,14 @@ int main(int argc, char **argv) {
     printf("PASS active-abort request completed normally\n");
   }
 
-  prepare_change_number(requests[1]);
+  prepare_forwarded_status(requests[1]);
   DoIO((struct IORequest *)requests[1]);
   if (requests[1]->iotd_Req.io_Error != 0) {
     printf("FAIL active-abort request reuse error=%ld\n",
            (LONG)requests[1]->iotd_Req.io_Error);
     failures++;
   } else {
-    printf("PASS active-abort request reuse change=%lu\n",
+    printf("PASS active-abort request reuse value=%lu\n",
            requests[1]->iotd_Req.io_Actual);
   }
 

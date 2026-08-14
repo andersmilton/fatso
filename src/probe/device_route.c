@@ -8,6 +8,8 @@
 
 #include <devices/trackdisk.h>
 #include <dos/dos.h>
+#include <exec/errors.h>
+#include <exec/interrupts.h>
 #include <exec/io.h>
 #include <exec/memory.h>
 #include <proto/exec.h>
@@ -91,6 +93,58 @@ static int valid_expected_class(const char *expected) {
          strcmp(expected, "absent") == 0;
 }
 
+static ULONG route_change_callback(void) { return 0; }
+
+static int test_change_lifecycle(struct RouteUnit *units) {
+  struct Interrupt interrupts[ROUTE_UNIT_COUNT];
+  int failures = 0;
+  int unit;
+
+  memset(interrupts, 0, sizeof(interrupts));
+  for (unit = 0; unit < ROUTE_UNIT_COUNT; unit++) {
+    interrupts[unit].is_Node.ln_Type = NT_INTERRUPT;
+    interrupts[unit].is_Node.ln_Pri = 0;
+    interrupts[unit].is_Node.ln_Name = (char *)"fatso route probe";
+    interrupts[unit].is_Code = (void (*)())route_change_callback;
+
+    prepare_command(units[unit].io, TD_ADDCHANGEINT, &interrupts[unit],
+                    sizeof(interrupts[unit]), 0);
+    SendIO((struct IORequest *)units[unit].io);
+    if (CheckIO((struct IORequest *)units[unit].io) != NULL) {
+      WaitIO((struct IORequest *)units[unit].io);
+      printf("FAIL change ADD unit=%ld completed error=%ld\n", (LONG)unit,
+             (LONG)units[unit].io->iotd_Req.io_Error);
+      failures++;
+      continue;
+    }
+
+    prepare_command(units[unit].io, TD_REMCHANGEINT, &interrupts[unit],
+                    sizeof(interrupts[unit]), 0);
+    DoIO((struct IORequest *)units[unit].io);
+    if (units[unit].io->iotd_Req.io_Error != 0) {
+      printf("FAIL change REM unit=%ld error=%ld\n", (LONG)unit,
+             (LONG)units[unit].io->iotd_Req.io_Error);
+      failures++;
+    } else {
+      printf("PASS change ADD/REM unit=%ld\n", (LONG)unit);
+    }
+
+    prepare_command(units[unit].io, TD_ADDCHANGEINT, &interrupts[unit],
+                    sizeof(interrupts[unit]), 0);
+    SendIO((struct IORequest *)units[unit].io);
+    AbortIO((struct IORequest *)units[unit].io);
+    WaitIO((struct IORequest *)units[unit].io);
+    if (units[unit].io->iotd_Req.io_Error != IOERR_ABORTED) {
+      printf("FAIL change abort unit=%ld error=%ld\n", (LONG)unit,
+             (LONG)units[unit].io->iotd_Req.io_Error);
+      failures++;
+    } else {
+      printf("PASS change abort unit=%ld\n", (LONG)unit);
+    }
+  }
+  return failures;
+}
+
 int main(int argc, char **argv) {
   const char *device = "fatso.device";
   const char *expected;
@@ -150,6 +204,18 @@ int main(int argc, char **argv) {
       goto cleanup;
     }
     units[unit].opened = TRUE;
+  }
+
+  {
+    ULONG ignored;
+    LONG error = query_value(&units[ROUTE_FAT_UNIT], TD_GETDRIVETYPE, &ignored);
+
+    if (error != 0) {
+      printf("FAIL initial worker barrier error=%ld\n", error);
+      failures++;
+    } else {
+      printf("PASS initial worker barrier\n");
+    }
   }
 
   for (unit = 0; unit < ROUTE_UNIT_COUNT; unit++) {
@@ -275,6 +341,8 @@ int main(int argc, char **argv) {
       printf("PASS hidden motor-off unit=%ld\n", (LONG)unit);
     }
   }
+
+  failures += test_change_lifecycle(units);
 
 cleanup:
   for (unit = ROUTE_UNIT_COUNT - 1; unit >= 0; unit--) {

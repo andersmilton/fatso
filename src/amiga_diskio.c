@@ -526,8 +526,7 @@ static void start_change_monitor(struct FatsoVolume *vol) {
   struct FatsoChangeMonitor *monitor;
 
   if (vol->change_monitor != NULL || !vol->media_removable ||
-      vol->handler_port == NULL ||
-      !same_device_name(vol->device_name, "trackdisk.device")) {
+      vol->handler_port == NULL) {
     return;
   }
 
