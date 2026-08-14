@@ -26,7 +26,6 @@ struct FatsoLock {
   ULONG magic;
   struct FatsoVolume *owner;
   struct DosList *volume_node;
-  ULONG generation;
   LONG access;
   BYTE is_dir;
   DIR *dir;
@@ -38,7 +37,6 @@ struct FatsoFile {
   ULONG magic;
   struct FatsoVolume *owner;
   struct DosList *volume_node;
-  ULONG generation;
   FIL file;
   BYTE can_write;
   struct FatsoFile *next;
@@ -83,9 +81,8 @@ static void copy_string(char *dst, const char *src, ULONG dst_size) {
 }
 
 static int object_epoch_is_current(struct FatsoVolume *vol,
-                                   struct DosList *volume_node,
-                                   ULONG generation) {
-  return volume_node == vol->volume_node && generation == vol->media_generation;
+                                   struct DosList *volume_node) {
+  return volume_node == vol->volume_node;
 }
 
 static struct FatsoLock *lock_from_bptr_any(struct FatsoVolume *vol,
@@ -113,10 +110,8 @@ static struct FatsoLock *lock_from_bptr_any(struct FatsoVolume *vol,
 static struct FatsoLock *lock_from_bptr(struct FatsoVolume *vol, BPTR lock) {
   struct FatsoLock *fl = lock_from_bptr_any(vol, lock);
 
-  return fl != NULL &&
-                 object_epoch_is_current(vol, fl->volume_node, fl->generation)
-             ? fl
-             : NULL;
+  return fl != NULL && object_epoch_is_current(vol, fl->volume_node) ? fl
+                                                                     : NULL;
 }
 
 static struct FatsoFile *file_from_bptr_any(struct FatsoVolume *vol,
@@ -138,10 +133,8 @@ static struct FatsoFile *file_from_bptr_any(struct FatsoVolume *vol,
 static struct FatsoFile *file_from_bptr(struct FatsoVolume *vol, BPTR file) {
   struct FatsoFile *ff = file_from_bptr_any(vol, file);
 
-  return ff != NULL &&
-                 object_epoch_is_current(vol, ff->volume_node, ff->generation)
-             ? ff
-             : NULL;
+  return ff != NULL && object_epoch_is_current(vol, ff->volume_node) ? ff
+                                                                     : NULL;
 }
 
 static int bstr_text(BSTR bstr, const UBYTE **text, UBYTE *len) {
@@ -168,15 +161,14 @@ static FRESULT stat_with_display_fallback(char *path, ULONG path_size,
 static LONG lock_key_for_path(const char *path);
 
 static void rebuild_retired_lock_chain(struct FatsoVolume *vol,
-                                       struct DosList *volume_node,
-                                       ULONG generation) {
+                                       struct DosList *volume_node) {
   struct FatsoLock *lock;
   BPTR head = 0;
 
   if (volume_node == NULL)
     return;
   for (lock = vol->active_locks; lock != NULL; lock = lock->next) {
-    if (lock->volume_node == volume_node && lock->generation == generation) {
+    if (lock->volume_node == volume_node) {
       lock->fl.fl_Link = head;
       head = MKBADDR(lock);
     }
@@ -198,7 +190,7 @@ static void unlink_volume_lock(struct FatsoVolume *vol, struct FatsoLock *fl) {
     fl->fl.fl_Link = 0;
   }
   if (fl != NULL && fl->volume_node != vol->volume_node)
-    rebuild_retired_lock_chain(vol, fl->volume_node, fl->generation);
+    rebuild_retired_lock_chain(vol, fl->volume_node);
   else if (vol->volume_node != NULL)
     vol->volume_node->dol_misc.dol_volume.dol_LockList = 0;
 }
@@ -443,13 +435,13 @@ static int path_has_active_users(struct FatsoVolume *vol, const char *path) {
   struct FatsoLock *lock;
 
   for (file = vol->active_files; file != NULL; file = file->next) {
-    if (object_epoch_is_current(vol, file->volume_node, file->generation) &&
+    if (object_epoch_is_current(vol, file->volume_node) &&
         path_is_same_or_child(path, file->path))
       return 1;
   }
 
   for (lock = vol->active_locks; lock != NULL; lock = lock->next) {
-    if (object_epoch_is_current(vol, lock->volume_node, lock->generation) &&
+    if (object_epoch_is_current(vol, lock->volume_node) &&
         path_is_same_or_child(path, lock->path))
       return 1;
   }
@@ -463,14 +455,14 @@ static int writable_path_has_conflict(struct FatsoVolume *vol,
   struct FatsoLock *lock;
 
   for (file = vol->active_files; file != NULL; file = file->next) {
-    if (object_epoch_is_current(vol, file->volume_node, file->generation) &&
+    if (object_epoch_is_current(vol, file->volume_node) &&
         (path_is_same_or_child(path, file->path) ||
          path_is_same_or_child(file->path, path)))
       return 1;
   }
 
   for (lock = vol->active_locks; lock != NULL; lock = lock->next) {
-    if (!object_epoch_is_current(vol, lock->volume_node, lock->generation))
+    if (!object_epoch_is_current(vol, lock->volume_node))
       continue;
     if (path_is_same_or_child(path, lock->path))
       return 1;
@@ -488,12 +480,12 @@ static int path_has_active_writer(struct FatsoVolume *vol, const char *path,
   struct FatsoLock *lock;
 
   for (file = vol->active_files; file != NULL; file = file->next) {
-    if (object_epoch_is_current(vol, file->volume_node, file->generation) &&
-        file->can_write && local_stricmp(file->path, path) == 0)
+    if (object_epoch_is_current(vol, file->volume_node) && file->can_write &&
+        local_stricmp(file->path, path) == 0)
       return 1;
   }
   for (lock = vol->active_locks; lock != NULL; lock = lock->next) {
-    if (object_epoch_is_current(vol, lock->volume_node, lock->generation) &&
+    if (object_epoch_is_current(vol, lock->volume_node) &&
         lock != ignore_lock && lock->access == EXCLUSIVE_LOCK &&
         local_stricmp(lock->path, path) == 0)
       return 1;
@@ -531,14 +523,14 @@ static int active_paths_can_rebase(struct FatsoVolume *vol,
   char rebased[FATSO_MAX_PATH];
 
   for (file = vol->active_files; file != NULL; file = file->next) {
-    if (!object_epoch_is_current(vol, file->volume_node, file->generation))
+    if (!object_epoch_is_current(vol, file->volume_node))
       continue;
     if (!make_rebased_path(rebased, sizeof(rebased), file->path, old_path,
                            new_path))
       return 0;
   }
   for (lock = vol->active_locks; lock != NULL; lock = lock->next) {
-    if (!object_epoch_is_current(vol, lock->volume_node, lock->generation))
+    if (!object_epoch_is_current(vol, lock->volume_node))
       continue;
     if (!make_rebased_path(rebased, sizeof(rebased), lock->path, old_path,
                            new_path))
@@ -555,8 +547,8 @@ static LONG sync_files_for_rename(struct FatsoVolume *vol,
   for (file = vol->active_files; file != NULL; file = file->next) {
     FRESULT res;
 
-    if (!object_epoch_is_current(vol, file->volume_node, file->generation) ||
-        !file->can_write || !path_is_same_or_child(old_path, file->path))
+    if (!object_epoch_is_current(vol, file->volume_node) || !file->can_write ||
+        !path_is_same_or_child(old_path, file->path))
       continue;
     res = f_sync(&file->file);
     if (res != FR_OK)
@@ -602,7 +594,7 @@ static FRESULT rebase_active_objects_after_rename(struct FatsoVolume *vol,
   for (file = vol->active_files; file != NULL; file = file->next) {
     FRESULT res;
 
-    if (!object_epoch_is_current(vol, file->volume_node, file->generation) ||
+    if (!object_epoch_is_current(vol, file->volume_node) ||
         !path_is_same_or_child(old_path, file->path))
       continue;
     make_rebased_path(rebased, sizeof(rebased), file->path, old_path, new_path);
@@ -612,7 +604,7 @@ static FRESULT rebase_active_objects_after_rename(struct FatsoVolume *vol,
   }
 
   for (lock = vol->active_locks; lock != NULL; lock = lock->next) {
-    if (!object_epoch_is_current(vol, lock->volume_node, lock->generation) ||
+    if (!object_epoch_is_current(vol, lock->volume_node) ||
         !path_is_same_or_child(old_path, lock->path))
       continue;
     make_rebased_path(rebased, sizeof(rebased), lock->path, old_path, new_path);
@@ -737,7 +729,6 @@ static struct FatsoLock *alloc_lock(struct FatsoVolume *vol, const char *path,
   fl->magic = FATSO_LOCK_MAGIC;
   fl->owner = vol;
   fl->volume_node = vol->volume_node;
-  fl->generation = vol->media_generation;
   fl->access = access;
   fl->is_dir = is_dir;
   copy_string(fl->path, path, sizeof(fl->path));
@@ -779,7 +770,7 @@ static void free_lock(struct FatsoVolume *vol, struct FatsoLock *fl) {
 
   close_lock_dir(fl);
 
-  fatso_release_object_epoch(vol, fl->volume_node, fl->generation);
+  fatso_release_object_epoch(vol, fl->volume_node);
   fl->magic = 0;
   fl->owner = NULL;
   FreeVec(fl);
@@ -804,65 +795,31 @@ void fatso_free_public_lock(struct FatsoVolume *vol, BPTR lock) {
   }
 }
 
-ULONG fatso_count_current_epoch_objects(struct FatsoVolume *vol) {
+ULONG fatso_retire_current_epoch_objects(struct FatsoVolume *vol) {
   struct FatsoFile *file;
   struct FatsoLock *lock;
+  BPTR lock_head = 0;
   ULONG count = 0;
 
   for (file = vol->active_files; file != NULL; file = file->next) {
-    if (object_epoch_is_current(vol, file->volume_node, file->generation))
-      count++;
-  }
-  for (lock = vol->active_locks; lock != NULL; lock = lock->next) {
-    if (object_epoch_is_current(vol, lock->volume_node, lock->generation) &&
-        MKBADDR(lock) != vol->volume_root_lock)
-      count++;
-  }
-  return count;
-}
-
-void fatso_abandon_current_epoch_objects(struct FatsoVolume *vol) {
-  struct FatsoFile *file;
-  struct FatsoLock *lock;
-
-  for (file = vol->active_files; file != NULL; file = file->next) {
-    if (object_epoch_is_current(vol, file->volume_node, file->generation))
+    if (object_epoch_is_current(vol, file->volume_node)) {
       memset(&file->file, 0, sizeof(file->file));
+      count++;
+    }
   }
   for (lock = vol->active_locks; lock != NULL; lock = lock->next) {
-    if (object_epoch_is_current(vol, lock->volume_node, lock->generation) &&
-        lock->dir != NULL) {
+    if (!object_epoch_is_current(vol, lock->volume_node))
+      continue;
+    if (lock->dir != NULL) {
       FreeVec(lock->dir);
       lock->dir = NULL;
     }
+    lock->fl.fl_Link = lock_head;
+    lock_head = MKBADDR(lock);
+    count++;
   }
-  rebuild_retired_lock_chain(vol, vol->volume_node, vol->media_generation);
-}
-
-void fatso_rebind_volume_locks(struct FatsoVolume *vol,
-                               struct DosList *volume_node) {
-  struct FatsoFile *file;
-  struct FatsoLock *lock;
-  BPTR volume_bptr = volume_node != NULL ? MKBADDR(volume_node) : 0;
-
-  if (volume_node != NULL) {
-    volume_node->dol_misc.dol_volume.dol_LockList = 0;
-  }
-
-  for (file = vol->active_files; file != NULL; file = file->next) {
-    if (file->generation == vol->media_generation)
-      file->volume_node = volume_node;
-  }
-  for (lock = vol->active_locks; lock != NULL; lock = lock->next) {
-    if (lock->generation != vol->media_generation)
-      continue;
-    lock->fl.fl_Volume = volume_bptr;
-    lock->volume_node = volume_node;
-    lock->fl.fl_Link = 0;
-    if (volume_node != NULL) {
-      link_volume_lock(vol, lock);
-    }
-  }
+  vol->volume_node->dol_misc.dol_volume.dol_LockList = lock_head;
+  return count;
 }
 
 static LONG days_before_year(ULONG year) {
@@ -1663,7 +1620,6 @@ static void handle_find_file(struct FatsoVolume *vol, struct DosPacket *pkt,
   file->magic = FATSO_FILE_MAGIC;
   file->owner = vol;
   file->volume_node = vol->volume_node;
-  file->generation = vol->media_generation;
   file->can_write = can_write;
   copy_string(file->path, path, sizeof(file->path));
 
@@ -1783,7 +1739,6 @@ void fatso_handle_fh_from_lock(struct FatsoVolume *vol, struct DosPacket *pkt,
   file->magic = FATSO_FILE_MAGIC;
   file->owner = vol;
   file->volume_node = vol->volume_node;
-  file->generation = vol->media_generation;
   file->can_write = can_write;
   file->next = vol->active_files;
   vol->active_files = file;
@@ -2005,12 +1960,12 @@ int fatso_has_user_objects(struct FatsoVolume *vol) {
   struct FatsoLock *lock;
 
   for (file = vol->active_files; file != NULL; file = file->next) {
-    if (object_epoch_is_current(vol, file->volume_node, file->generation))
+    if (object_epoch_is_current(vol, file->volume_node))
       return 1;
   }
 
   for (lock = vol->active_locks; lock != NULL; lock = lock->next) {
-    if (object_epoch_is_current(vol, lock->volume_node, lock->generation) &&
+    if (object_epoch_is_current(vol, lock->volume_node) &&
         MKBADDR(lock) != vol->volume_root_lock) {
       return 1;
     }
@@ -2290,52 +2245,13 @@ LONG fatso_sync_open_files(struct FatsoVolume *vol) {
   for (file = vol->active_files; file != NULL; file = file->next) {
     FRESULT res;
 
-    if (!object_epoch_is_current(vol, file->volume_node, file->generation) ||
-        !file->can_write)
+    if (!object_epoch_is_current(vol, file->volume_node) || !file->can_write)
       continue;
     res = f_sync(&file->file);
     if (res != FR_OK)
       return fatso_map_fresult(res);
   }
   return 0;
-}
-
-void fatso_close_all_objects(struct FatsoVolume *vol) {
-  struct FatsoFile *file;
-  struct FatsoFile *next_file;
-  struct FatsoLock *lock;
-  struct FatsoLock *next_lock;
-
-  for (file = vol->active_files; file != NULL; file = next_file) {
-    next_file = file->next;
-    if (object_epoch_is_current(vol, file->volume_node, file->generation)) {
-      if (file->can_write)
-        f_sync(&file->file);
-      f_close(&file->file);
-    }
-    fatso_release_object_epoch(vol, file->volume_node, file->generation);
-    file->magic = 0;
-    file->owner = NULL;
-    FreeVec(file);
-  }
-  vol->active_files = NULL;
-
-  lock = vol->active_locks;
-  vol->active_locks = NULL;
-  for (; lock != NULL; lock = next_lock) {
-    next_lock = lock->next;
-    unlink_volume_lock(vol, lock);
-    if (object_epoch_is_current(vol, lock->volume_node, lock->generation))
-      close_lock_dir(lock);
-    else if (lock->dir != NULL) {
-      FreeVec(lock->dir);
-      lock->dir = NULL;
-    }
-    fatso_release_object_epoch(vol, lock->volume_node, lock->generation);
-    lock->magic = 0;
-    lock->owner = NULL;
-    FreeVec(lock);
-  }
 }
 
 void fatso_handle_end(struct FatsoVolume *vol, struct DosPacket *pkt) {
@@ -2353,14 +2269,14 @@ void fatso_handle_end(struct FatsoVolume *vol, struct DosPacket *pkt) {
     }
 
     fatso_log("wb end path=%s write=%ld", file->path, (LONG)file->can_write);
-    if (object_epoch_is_current(vol, file->volume_node, file->generation)) {
+    if (object_epoch_is_current(vol, file->volume_node)) {
       if (file->can_write)
         sync_res = f_sync(&file->file);
       close_res = f_close(&file->file);
     }
     fatso_log("wb end result path=%s sync=%ld close=%ld", file->path,
               (LONG)sync_res, (LONG)close_res);
-    fatso_release_object_epoch(vol, file->volume_node, file->generation);
+    fatso_release_object_epoch(vol, file->volume_node);
     file->magic = 0;
     file->owner = NULL;
     FreeVec(file);

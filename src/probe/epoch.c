@@ -6,6 +6,7 @@
 #include <dos/dos.h>
 #include <dos/dosextens.h>
 #include <proto/dos.h>
+#include <proto/exec.h>
 #include <stdio.h>
 
 #include <string.h>
@@ -70,6 +71,8 @@ int main(int argc, char **argv) {
   struct FileLock *public;
   struct MsgPort *task;
   struct FileHandle *fh;
+  struct Process *process;
+  APTR old_window;
   BPTR new_fh;
   BPTR old_lock;
   BPTR old_volume;
@@ -92,6 +95,8 @@ int main(int argc, char **argv) {
   }
 
   volume = argc > 1 ? argv[1] : "FAT0:";
+  process = (struct Process *)FindTask(NULL);
+  old_window = process != NULL ? process->pr_WindowPtr : NULL;
   snprintf(path, sizeof(path), "%sEPOCH-A.TXT", volume);
   fh = (struct FileHandle *)BADDR(Open((STRPTR)path, MODE_NEWFILE));
   if (fh == NULL) {
@@ -118,10 +123,14 @@ int main(int argc, char **argv) {
   printf("EPOCH READY old_lock=%lx old_file=%lx old_volume=%lx\n",
          (ULONG)old_lock, (ULONG)fh, (ULONG)old_volume);
   fflush(stdout);
+  if (process != NULL)
+    process->pr_WindowPtr = (APTR)-1;
 
   if (!wait_for_signal(eject_signal)) {
     Close(MKBADDR(fh));
     UnLock(old_lock);
+    if (process != NULL)
+      process->pr_WindowPtr = old_window;
     return RETURN_FAIL;
   }
   result = Read(MKBADDR(fh), &byte, 1);
@@ -146,6 +155,8 @@ int main(int argc, char **argv) {
   if (!wait_for_signal(insert_signal)) {
     Close(MKBADDR(fh));
     UnLock(old_lock);
+    if (process != NULL)
+      process->pr_WindowPtr = old_window;
     return RETURN_FAIL;
   }
 
@@ -216,6 +227,8 @@ int main(int argc, char **argv) {
   }
   if (new_lock != 0)
     UnLock(new_lock);
+  if (process != NULL)
+    process->pr_WindowPtr = old_window;
 
   printf("EPOCH TEST %s failures=%d\n", failed == 0 ? "PASSED" : "FAILED",
          failed);

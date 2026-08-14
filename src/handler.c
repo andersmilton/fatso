@@ -263,22 +263,9 @@ static int unregister_volume_node(struct FatsoVolume *vol) {
   return !vol->volume_in_list;
 }
 
-static LONG register_volume_node(struct FatsoVolume *vol, const char *name) {
+static LONG register_volume_node(struct FatsoVolume *vol) {
   if (vol->volume_node == NULL) {
     return ERROR_DEVICE_NOT_MOUNTED;
-  }
-
-  /* It is only safe to replace the volume node before it is public and while
-     no locks point at it. This lets the helper test a non-conflicting volume
-     name such as FATVOL without leaving stale fl_Volume pointers behind. */
-  if (name != NULL && name[0] != '\0' && !vol->volume_in_list &&
-      vol->volume_root_lock == 0 &&
-      vol->volume_node->dol_misc.dol_volume.dol_LockList == 0) {
-    LONG rename_err;
-    rename_err = fatso_set_volume_name(vol, name);
-    if (rename_err != 0) {
-      return rename_err;
-    }
   }
 
   if (vol->volume_root_lock == 0) {
@@ -335,8 +322,14 @@ static int remove_volume_entry(struct DosList *node) {
   return removed;
 }
 
-void fatso_try_retired_volume_cleanup(struct FatsoVolume *vol) {
+static void cleanup_retired_volumes(struct FatsoVolume *vol,
+                                    int require_replacement) {
   struct FatsoRetiredVolume **link = &vol->retired_volumes;
+
+  /* Keep the immediately preceding node allocated until its replacement exists,
+     making the DOS volume-node pointer itself a collision-free epoch token. */
+  if (require_replacement && vol->volume_node == NULL)
+    return;
 
   while (*link != NULL) {
     struct FatsoRetiredVolume *retired = *link;
@@ -356,16 +349,19 @@ void fatso_try_retired_volume_cleanup(struct FatsoVolume *vol) {
   }
 }
 
+void fatso_try_retired_volume_cleanup(struct FatsoVolume *vol) {
+  cleanup_retired_volumes(vol, TRUE);
+}
+
 void fatso_release_object_epoch(struct FatsoVolume *vol,
-                                struct DosList *volume_node, ULONG generation) {
+                                struct DosList *volume_node) {
   struct FatsoRetiredVolume *retired;
 
-  if (volume_node == vol->volume_node && generation == vol->media_generation)
+  if (volume_node == vol->volume_node)
     return;
   for (retired = vol->retired_volumes; retired != NULL;
        retired = retired->next) {
-    if (retired->volume_node == volume_node &&
-        retired->generation == generation) {
+    if (retired->volume_node == volume_node) {
       if (retired->object_count != 0)
         retired->object_count--;
       break;
@@ -376,11 +372,8 @@ void fatso_release_object_epoch(struct FatsoVolume *vol,
 
 static LONG retire_current_volume(struct FatsoVolume *vol) {
   struct FatsoRetiredVolume *retired;
-  ULONG object_count;
-
   if (vol->volume_node == NULL)
     return 0;
-  object_count = fatso_count_current_epoch_objects(vol);
   retired = AllocMem(sizeof(*retired), MEMF_PUBLIC | MEMF_CLEAR);
   if (retired == NULL)
     return ERROR_NO_FREE_STORE;
@@ -393,21 +386,16 @@ static LONG retire_current_volume(struct FatsoVolume *vol) {
     vol->volume_root_lock = 0;
   }
 
-  fatso_abandon_current_epoch_objects(vol);
+  retired->object_count = fatso_retire_current_epoch_objects(vol);
   retired->volume_node = vol->volume_node;
-  retired->generation = vol->media_generation;
-  retired->object_count = object_count;
   retired->volume_in_list = vol->volume_in_list;
   retired->volume_node->dol_Task = NULL;
   retired->next = vol->retired_volumes;
   vol->retired_volumes = retired;
 
   vol->volume_node = NULL;
-  vol->volume_name = NULL;
-  vol->volume_name_capacity = 0;
   vol->volume_in_list = FALSE;
   vol->volume_register_pending = FALSE;
-  fatso_try_retired_volume_cleanup(vol);
   return 0;
 }
 
@@ -419,8 +407,6 @@ static int free_volume_node(struct FatsoVolume *vol) {
     FreeDosEntry(vol->volume_node);
     vol->volume_node = NULL;
   }
-  vol->volume_name = NULL;
-  vol->volume_name_capacity = 0;
   vol->volume_root_lock = 0;
   vol->volume_in_list = FALSE;
   vol->volume_register_pending = FALSE;
@@ -495,19 +481,10 @@ LONG fatso_set_volume_name(struct FatsoVolume *vol, const char *name) {
     return ERROR_INVALID_COMPONENT_NAME;
   }
 
-  if (vol->volume_node != NULL && len <= vol->volume_name_capacity) {
-    /* Existing public volume: mutate only the BSTR name in place.  Keep the
-       node pointer, volume date, lock fields, and lock bindings stable so an
-       open Workbench window can continue to identify the same volume. */
-    return set_volume_node_bstr_name(vol->volume_node, name,
-                                     vol->volume_name_capacity);
-  }
-
-  if (vol->volume_in_list) {
-    unregister_volume_node(vol);
-    if (vol->volume_in_list) {
-      return ERROR_OBJECT_IN_USE;
-    }
+  if (vol->volume_node != NULL) {
+    /* Every accepted label fits the node's fixed 31-byte allocation. Keep the
+       node pointer and lock bindings stable throughout the media epoch. */
+    return set_volume_node_bstr_name(vol->volume_node, name, 31);
   }
 
   capacity = len < 31 ? 31 : len;
@@ -532,9 +509,6 @@ LONG fatso_set_volume_name(struct FatsoVolume *vol, const char *name) {
   }
 
   vol->volume_node = new_node;
-  vol->volume_name_capacity = (UBYTE)capacity;
-  vol->volume_name = NULL;
-  fatso_rebind_volume_locks(vol, vol->volume_node);
   return 0;
 }
 
@@ -804,7 +778,7 @@ LONG fatso_ensure_mounted(struct FatsoVolume *vol) {
   }
 
   if (vol->mounted) {
-    err = register_volume_node(vol, NULL);
+    err = register_volume_node(vol);
     if (err == ERROR_OBJECT_IN_USE) {
       vol->volume_register_pending = TRUE;
       return 0;
@@ -839,7 +813,7 @@ LONG fatso_ensure_mounted(struct FatsoVolume *vol) {
     }
   }
 #endif
-  err = register_volume_node(vol, NULL);
+  err = register_volume_node(vol);
   if (err == ERROR_OBJECT_IN_USE) {
     vol->volume_register_pending = TRUE;
     return 0;
@@ -860,7 +834,7 @@ static void try_pending_volume_register(struct FatsoVolume *vol) {
     return;
   }
 
-  err = register_volume_node(vol, NULL);
+  err = register_volume_node(vol);
   if (err == ERROR_OBJECT_IN_USE) {
     return;
   }
@@ -869,12 +843,11 @@ static void try_pending_volume_register(struct FatsoVolume *vol) {
 }
 
 LONG fatso_unmount(struct FatsoVolume *vol) {
-  fatso_try_retired_volume_cleanup(vol);
+  cleanup_retired_volumes(vol, FALSE);
   if (fatso_has_user_objects(vol) || vol->retired_volumes != NULL)
     return ERROR_OBJECT_IN_USE;
   if (!free_volume_node(vol))
     return ERROR_OBJECT_IN_USE;
-  fatso_close_all_objects(vol);
   if (vol->mounted) {
     f_unmount(FATSO_FATFS_DRIVE);
     vol->mounted = FALSE;
@@ -965,9 +938,6 @@ static LONG reidentify_media(struct FatsoVolume *vol) {
   vol->de = &vol->de_copy;
   memset(&vol->fatfs, 0, sizeof(vol->fatfs));
   memset(&vol->fatfs_state, 0, sizeof(vol->fatfs_state));
-  vol->media_generation++;
-  if (vol->media_generation == 0)
-    vol->media_generation = 1;
 
   err = make_volume_node(vol);
   if (err != 0)
@@ -982,7 +952,7 @@ static void handle_current_volume(struct FatsoVolume *vol,
   }
 
   /* Retain an old public volume identity while DOS still owns locks referring
-     to it. Media-backed operations remain blocked by the generation latch. */
+     to it. Media-backed operations require the current volume-node epoch. */
   if (vol->volume_node != NULL) {
     ReplyPkt(pkt, MKBADDR(vol->volume_node), 0);
   } else {
@@ -1549,7 +1519,7 @@ static void handle_format(struct FatsoVolume *vol, struct DosPacket *pkt) {
 
   err = fatso_set_volume_name(vol, label);
   if (err == 0) {
-    err = register_volume_node(vol, NULL);
+    err = register_volume_node(vol);
   }
   if (err != 0) {
     ReplyPkt(pkt, DOSFALSE, err);
@@ -1605,7 +1575,7 @@ static void handle_rename_disk(struct FatsoVolume *vol, struct DosPacket *pkt) {
 
   err = fatso_set_volume_name(vol, name);
   if (err == 0) {
-    err = register_volume_node(vol, NULL);
+    err = register_volume_node(vol);
   }
   if (err != 0) {
     ReplyPkt(pkt, DOSFALSE, err);
