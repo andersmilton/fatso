@@ -56,6 +56,7 @@ struct FatsoHookStatus {
 #define FATSO_CAUSEF_PHYSICAL_MONITOR (1U << 2)
 #define FATSO_CAUSEF_GATED (1U << 3)
 #define FATSO_CAUSEF_GATE_FAILED (1U << 4)
+#define FATSO_CAUSEF_PROVISIONAL (1U << 5)
 
 struct FatsoCauseTraceEntry {
   APTR interrupt;
