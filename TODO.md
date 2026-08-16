@@ -199,7 +199,7 @@
 - [x] Prepare `0.1-alpha3` packaging polish: release drawer icon, initial `Install-fatso` AmigaDOS copy script, release-first docs, source-build section with repository URL, and direct Makefile support for `VBCC`/`NDK32_INC`/`NDK32_LIB`.
 - [x] Replace the copy script with separate production and diagnostic Commodore Installer projects, including safe defaults, opt-in DOSDriver/test-device installation, Pretend support, and targeted removal.
 - [x] Prepare `0.1-alpha11` production and diagnostic archives with focused diagnostic commands, expanded `fatso-check`, `fatso-format mirror-rdb`, native Installer compilation checks, complete 153-assertion regression passes on AmigaOS 2.05, 3.1, and 3.2.2.1, and rebuilt hybrid MBR/RDB validation on an explicitly configured Rev 6 68060 profile.
-- [ ] Tag and publish `v0.1-alpha11` with both `.lha` assets.
+- [x] Tag and publish `v0.1-alpha11` with both `.lha` assets.
 - [ ] For the final `0.1` release, switch versioned binaries from Installer `copyfiles` to `copylib`; keep configuration and DOSDriver examples on explicit `copyfiles` operations.
 - [x] Tag and publish `v0.1-alpha3` Forgejo release with `.lha` asset.
 - [x] Prepare `0.1-alpha4` bug-fix packaging for standard exFAT upcase generation, formatting/hybrid embedding, and Windows fixed-VHD test-image wrapping.
