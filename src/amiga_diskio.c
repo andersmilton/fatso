@@ -12,6 +12,7 @@
 #include <exec/memory.h>
 #include <exec/semaphores.h>
 #include <exec/tasks.h>
+#include <exec/types.h>
 #include <proto/exec.h>
 #include <stddef.h>
 #include <string.h>
@@ -48,9 +49,16 @@ static struct FatsoTaskBinding *fatso_task_bindings;
 static struct SignalSemaphore fatso_io_semaphore;
 static BYTE fatso_io_semaphore_ready = FALSE;
 
-#define FATSO_CAP_UNKNOWN 0
-#define FATSO_CAP_SUPPORTED 1
-#define FATSO_CAP_UNSUPPORTED 2
+#define FATSO_NSCMD_DEVICEQUERY 0x4000
+#define FATSO_NSDEVTYPE_TRACKDISK 5
+
+struct FatsoNSDeviceQueryResult {
+  ULONG format;
+  ULONG size_available;
+  UWORD device_type;
+  UWORD device_subtype;
+  UWORD *supported_commands;
+};
 
 static ULONG __attribute__((noinline, used)) fatso_change_interrupt(
     register struct FatsoChangeMonitor *monitor __asm("a1")) {
@@ -612,9 +620,8 @@ static LONG query_device_geometry(struct FatsoVolume *vol) {
     vol->buf_mem_type = dg.dg_BufMemType;
   }
   vol->de_copy.de_SizeBlock = dg.dg_SectorSize / sizeof(ULONG);
-  vol->de_copy.de_Surfaces = dg.dg_Heads != 0 ? dg.dg_Heads : 1;
-  vol->de_copy.de_BlocksPerTrack =
-      dg.dg_TrackSectors != 0 ? dg.dg_TrackSectors : 1;
+  vol->de_copy.de_Surfaces = 1;
+  vol->de_copy.de_BlocksPerTrack = 1;
   vol->de_copy.de_SectorPerBlock = 1;
   vol->de_copy.de_LowCyl = 0;
   vol->de_copy.de_HighCyl = dg.dg_TotalSectors - 1;
@@ -623,6 +630,10 @@ static LONG query_device_geometry(struct FatsoVolume *vol) {
 #else
   return ERROR_BAD_NUMBER;
 #endif
+}
+
+LONG fatso_disk_refresh_geometry(struct FatsoVolume *vol) {
+  return query_device_geometry(vol);
 }
 
 static int mask_needs_24bit_dma(ULONG mask) {
@@ -702,8 +713,79 @@ static LONG allocate_bounce_buffer(struct FatsoVolume *vol) {
   return ERROR_NO_FREE_STORE;
 }
 
+static int nsd_command_list_has(const UWORD *commands, UWORD wanted) {
+  ULONG i;
+
+  if (commands == NULL || ((ULONG)commands & 1) != 0)
+    return FALSE;
+  for (i = 0; i < 256; i++) {
+    UWORD command;
+
+    if (TypeOfMem((APTR)&commands[i]) == 0)
+      return FALSE;
+    command = commands[i];
+    if (command == 0)
+      return FALSE;
+    if (command == wanted)
+      return TRUE;
+  }
+  return FALSE;
+}
+
+static void probe_64bit_commands(struct FatsoVolume *vol) {
+  struct FatsoNSDeviceQueryResult query;
+  struct IOStdReq *io = vol->io;
+  const UWORD *commands;
+
+  vol->nsd_read64_support = FATSO_CAP_UNKNOWN;
+  vol->nsd_write64_support = FATSO_CAP_UNKNOWN;
+  vol->nsd_extended_read64_support = FATSO_CAP_UNKNOWN;
+  vol->nsd_extended_write64_support = FATSO_CAP_UNKNOWN;
+  if (io == NULL)
+    return;
+
+  memset(&query, 0, sizeof(query));
+  io->io_Command = FATSO_NSCMD_DEVICEQUERY;
+  io->io_Flags = 0;
+  io->io_Data = &query;
+  io->io_Length = sizeof(query);
+  io->io_Offset = 0;
+  io->io_Actual = 0;
+  fatso_do_io((struct IORequest *)io);
+  if (io->io_Error != 0) {
+    if (io->io_Error == IOERR_NOCMD) {
+      vol->nsd_read64_support = FATSO_CAP_UNSUPPORTED;
+      vol->nsd_write64_support = FATSO_CAP_UNSUPPORTED;
+      vol->nsd_extended_read64_support = FATSO_CAP_UNSUPPORTED;
+      vol->nsd_extended_write64_support = FATSO_CAP_UNSUPPORTED;
+    }
+    return;
+  }
+  if (query.format != 0 || query.size_available < sizeof(query) ||
+      query.device_type != FATSO_NSDEVTYPE_TRACKDISK)
+    return;
+
+  commands = (const UWORD *)query.supported_commands;
+  vol->nsd_read64_support =
+      nsd_command_list_has(commands, FATSO_NSCMD_TD_READ64)
+          ? FATSO_CAP_SUPPORTED
+          : FATSO_CAP_UNSUPPORTED;
+  vol->nsd_write64_support =
+      nsd_command_list_has(commands, FATSO_NSCMD_TD_WRITE64)
+          ? FATSO_CAP_SUPPORTED
+          : FATSO_CAP_UNSUPPORTED;
+  vol->nsd_extended_read64_support =
+      nsd_command_list_has(commands, FATSO_NSCMD_ETD_READ64)
+          ? FATSO_CAP_SUPPORTED
+          : FATSO_CAP_UNSUPPORTED;
+  vol->nsd_extended_write64_support =
+      nsd_command_list_has(commands, FATSO_NSCMD_ETD_WRITE64)
+          ? FATSO_CAP_SUPPORTED
+          : FATSO_CAP_UNSUPPORTED;
+}
+
 static LONG validate_geometry(struct FatsoVolume *vol) {
-  enum FatsoGeometryResult result = fatso_validate_classic_geometry(
+  enum FatsoGeometryResult result = fatso_validate_mbr_geometry(
       vol->first_block, vol->block_count, vol->block_size);
 
   if (result == FATSO_GEOMETRY_TOO_LARGE)
@@ -790,6 +872,7 @@ LONG fatso_disk_open(struct FatsoVolume *vol) {
   }
 
   probe_device_flags(vol);
+  probe_64bit_commands(vol);
   err = validate_geometry(vol);
   if (err != 0) {
     fatso_disk_close(vol);
@@ -839,6 +922,12 @@ void fatso_disk_close(struct FatsoVolume *vol) {
   vol->extended_read_support = FATSO_CAP_UNKNOWN;
   vol->extended_write_support = FATSO_CAP_UNKNOWN;
   vol->extended_update_support = FATSO_CAP_UNKNOWN;
+  vol->nsd_read64_support = FATSO_CAP_UNKNOWN;
+  vol->nsd_write64_support = FATSO_CAP_UNKNOWN;
+  vol->nsd_extended_read64_support = FATSO_CAP_UNKNOWN;
+  vol->nsd_extended_write64_support = FATSO_CAP_UNKNOWN;
+  vol->legacy_read64_support = FATSO_CAP_UNKNOWN;
+  vol->legacy_write64_support = FATSO_CAP_UNKNOWN;
   vol->media_removable = FALSE;
 }
 
@@ -928,6 +1017,79 @@ LONG fatso_disk_sync(struct FatsoVolume *vol) {
   return ERROR_SEEK_ERROR;
 }
 
+static ULONG select_64bit_command(struct FatsoVolume *vol, ULONG command,
+                                  BYTE **legacy_support,
+                                  int *generation_protected) {
+  BYTE nsd_support;
+  BYTE nsd_extended_support;
+
+  if ((command == CMD_WRITE &&
+       (vol->nsd_write64_support == FATSO_CAP_UNKNOWN ||
+        vol->nsd_extended_write64_support == FATSO_CAP_UNKNOWN)) ||
+      (command != CMD_WRITE &&
+       (vol->nsd_read64_support == FATSO_CAP_UNKNOWN ||
+        vol->nsd_extended_read64_support == FATSO_CAP_UNKNOWN)))
+    probe_64bit_commands(vol);
+
+  if (command == CMD_WRITE) {
+    nsd_support = vol->nsd_write64_support;
+    nsd_extended_support = vol->nsd_extended_write64_support;
+    *legacy_support = &vol->legacy_write64_support;
+  } else {
+    nsd_support = vol->nsd_read64_support;
+    nsd_extended_support = vol->nsd_extended_read64_support;
+    *legacy_support = &vol->legacy_read64_support;
+  }
+
+  *generation_protected = FALSE;
+  if (vol->media_removable) {
+    if (vol->change_number_support != FATSO_CAP_SUPPORTED ||
+        nsd_extended_support != FATSO_CAP_SUPPORTED)
+      return 0;
+    *generation_protected = TRUE;
+    return command == CMD_WRITE ? FATSO_NSCMD_ETD_WRITE64
+                                : FATSO_NSCMD_ETD_READ64;
+  }
+  if (nsd_support == FATSO_CAP_SUPPORTED)
+    return command == CMD_WRITE ? FATSO_NSCMD_TD_WRITE64
+                                : FATSO_NSCMD_TD_READ64;
+  if (**legacy_support != FATSO_CAP_UNSUPPORTED)
+    return command == CMD_WRITE ? TD_WRITE64 : TD_READ64;
+  return 0;
+}
+
+static void mark_64bit_command_unsupported(struct FatsoVolume *vol,
+                                           ULONG command,
+                                           BYTE *legacy_support) {
+  switch (command) {
+  case FATSO_NSCMD_TD_READ64:
+    vol->nsd_read64_support = FATSO_CAP_UNSUPPORTED;
+    break;
+  case FATSO_NSCMD_TD_WRITE64:
+    vol->nsd_write64_support = FATSO_CAP_UNSUPPORTED;
+    break;
+  case FATSO_NSCMD_ETD_READ64:
+    vol->nsd_extended_read64_support = FATSO_CAP_UNSUPPORTED;
+    break;
+  case FATSO_NSCMD_ETD_WRITE64:
+    vol->nsd_extended_write64_support = FATSO_CAP_UNSUPPORTED;
+    break;
+  default:
+    if (legacy_support != NULL)
+      *legacy_support = FATSO_CAP_UNSUPPORTED;
+    break;
+  }
+}
+
+static void note_transfer_command(struct FatsoVolume *vol, ULONG command,
+                                  LONG error, ULONG offset_high,
+                                  int using_64bit) {
+  vol->last_io_command = command;
+  vol->last_io_error = error;
+  vol->last_io_offset_high = offset_high;
+  vol->last_io_was_64bit = using_64bit ? TRUE : FALSE;
+}
+
 static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
                         LBA_t sector, UINT count) {
   struct IOStdReq *io = vol->io;
@@ -951,11 +1113,6 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
     return RES_NOTRDY;
   }
 
-  if (vol->change_number_support == FATSO_CAP_SUPPORTED &&
-      *extended_support != FATSO_CAP_UNSUPPORTED) {
-    io_command = command == CMD_WRITE ? ETD_WRITE : ETD_READ;
-  }
-
   if (buff == NULL || count == 0) {
     return RES_PARERR;
   }
@@ -977,26 +1134,48 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
   current_buffer = buff;
 
   while (sectors_left > 0) {
-    struct FatsoTransferChunk chunk;
+    struct FatsoTransferChunk64 chunk;
     ULONG sectors_this_time;
     ULONG bytes_this_time;
     ULONG offset;
+    ULONG offset_high;
+    BYTE *legacy_64_support = NULL;
+    int generation_protected = FALSE;
+    int using_64bit;
 
-    if (!fatso_plan_transfer_chunk(vol->first_block, vol->block_count,
-                                   vol->block_size, vol->max_transfer,
-                                   current_sector, sectors_left, &chunk)) {
+    io_command = command;
+    if (vol->change_number_support == FATSO_CAP_SUPPORTED &&
+        *extended_support != FATSO_CAP_UNSUPPORTED)
+      io_command = command == CMD_WRITE ? ETD_WRITE : ETD_READ;
+
+    if (!fatso_plan_transfer_chunk64(vol->first_block, vol->block_count,
+                                     vol->block_size, vol->max_transfer,
+                                     current_sector, sectors_left, &chunk)) {
       return RES_PARERR;
     }
     if (chunk.bytes > vol->io_bounce_size) {
-      if (!fatso_plan_transfer_chunk(vol->first_block, vol->block_count,
-                                     vol->block_size, vol->io_bounce_size,
-                                     current_sector, sectors_left, &chunk)) {
+      if (!fatso_plan_transfer_chunk64(vol->first_block, vol->block_count,
+                                       vol->block_size, vol->io_bounce_size,
+                                       current_sector, sectors_left, &chunk)) {
         return RES_PARERR;
       }
     }
     sectors_this_time = chunk.sectors;
     bytes_this_time = chunk.bytes;
-    offset = chunk.offset;
+    offset = chunk.offset_low;
+    offset_high = chunk.offset_high;
+    using_64bit = chunk.requires_64;
+    if (using_64bit) {
+      io_command = select_64bit_command(vol, command, &legacy_64_support,
+                                        &generation_protected);
+      if (io_command == 0) {
+        if (command == CMD_WRITE)
+          vol->write_error = ERROR_OBJECT_TOO_LARGE;
+        return RES_PARERR;
+      }
+    } else {
+      generation_protected = io_command == ETD_READ || io_command == ETD_WRITE;
+    }
 
     if (command == CMD_WRITE)
       memcpy(vol->io_bounce, current_buffer, bytes_this_time);
@@ -1006,8 +1185,8 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
     io->io_Data = vol->io_bounce;
     io->io_Length = bytes_this_time;
     io->io_Offset = offset;
-    io->io_Actual = 0;
-    if (io_command == ETD_READ || io_command == ETD_WRITE) {
+    io->io_Actual = using_64bit ? offset_high : 0;
+    if (generation_protected) {
       struct IOExtTD *ext = (struct IOExtTD *)io;
       ext->iotd_Count = vol->change_number;
       ext->iotd_SecLabel = NULL;
@@ -1016,7 +1195,33 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
     TRACE3("io cmd=%ld off=%ld len=%ld", (LONG)io_command, offset,
            bytes_this_time);
     fatso_do_io((struct IORequest *)io);
-    if (io->io_Error == IOERR_NOCMD &&
+    note_transfer_command(vol, io_command, io->io_Error, offset_high,
+                          using_64bit);
+    if (using_64bit && legacy_64_support != NULL &&
+        fatso_should_retry_legacy_td64(
+            io->io_Error == IOERR_NOCMD, vol->media_removable,
+            io_command == FATSO_NSCMD_TD_READ64 ||
+                io_command == FATSO_NSCMD_TD_WRITE64,
+            *legacy_64_support == FATSO_CAP_UNSUPPORTED)) {
+      mark_64bit_command_unsupported(vol, io_command, legacy_64_support);
+      io_command = command == CMD_WRITE ? TD_WRITE64 : TD_READ64;
+      io->io_Command = io_command;
+      io->io_Flags = 0;
+      io->io_Data = vol->io_bounce;
+      io->io_Length = bytes_this_time;
+      io->io_Offset = offset;
+      io->io_Actual = offset_high;
+      vol->io64_fallback_count++;
+      fatso_do_io((struct IORequest *)io);
+      note_transfer_command(vol, io_command, io->io_Error, offset_high, TRUE);
+    }
+    if (using_64bit && io->io_Error == IOERR_NOCMD) {
+      mark_64bit_command_unsupported(vol, io_command, legacy_64_support);
+      if (command == CMD_WRITE)
+        vol->write_error = ERROR_OBJECT_TOO_LARGE;
+      return RES_ERROR;
+    }
+    if (!using_64bit && io->io_Error == IOERR_NOCMD &&
         (io_command == ETD_READ || io_command == ETD_WRITE)) {
       *extended_support = FATSO_CAP_UNSUPPORTED;
       if (command == CMD_WRITE && vol->media_removable) {
@@ -1034,9 +1239,13 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
       io->io_Offset = offset;
       io->io_Actual = 0;
       fatso_do_io((struct IORequest *)io);
-    } else if (io->io_Error == 0 &&
+      note_transfer_command(vol, io_command, io->io_Error, 0, FALSE);
+    } else if (!using_64bit && io->io_Error == 0 &&
                (io_command == ETD_READ || io_command == ETD_WRITE)) {
       *extended_support = FATSO_CAP_SUPPORTED;
+    } else if (using_64bit && io->io_Error == 0 && legacy_64_support != NULL &&
+               (io_command == TD_READ64 || io_command == TD_WRITE64)) {
+      *legacy_64_support = FATSO_CAP_SUPPORTED;
     }
     TRACE2("io done err=%ld actual=%ld", io->io_Error, io->io_Actual);
     if (io->io_Error != 0) {
@@ -1058,7 +1267,7 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
         vol->write_error = ERROR_SEEK_ERROR;
       return RES_ERROR;
     }
-    if (io_command == command &&
+    if (!generation_protected &&
         vol->change_number_support == FATSO_CAP_SUPPORTED &&
         fatso_disk_check_media(vol) != 0)
       return RES_NOTRDY;

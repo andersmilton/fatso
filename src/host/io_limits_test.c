@@ -88,10 +88,31 @@ static void test_geometry(void) {
         "classic geometry rejects block addition overflow");
   check(fatso_validate_classic_geometry(0, 0, 512) == FATSO_GEOMETRY_INVALID,
         "classic geometry rejects empty media");
+  check(fatso_validate_mbr_geometry(2, UINT32_MAX, 512) ==
+            FATSO_GEOMETRY_TOO_LARGE,
+        "MBR geometry rejects sector addition overflow");
+  check(fatso_validate_mbr_geometry(UINT32_MAX, 1, 512) == FATSO_GEOMETRY_OK,
+        "MBR geometry accepts final 32-bit LBA");
+  check(fatso_validate_mbr_geometry(0, 1, 1024) == FATSO_GEOMETRY_INVALID,
+        "MBR geometry requires 512-byte sectors");
+}
+
+static void test_td64_fallback_policy(void) {
+  check(fatso_should_retry_legacy_td64(1, 0, 1, 0),
+        "stale fixed-media NSD64 retries legacy TD64");
+  check(!fatso_should_retry_legacy_td64(0, 0, 1, 0),
+        "ambiguous NSD64 error does not retry");
+  check(!fatso_should_retry_legacy_td64(1, 1, 1, 0),
+        "removable NSD64 does not retry unprotected TD64");
+  check(!fatso_should_retry_legacy_td64(1, 0, 0, 0),
+        "ETD64 failure does not retry legacy TD64");
+  check(!fatso_should_retry_legacy_td64(1, 0, 1, 1),
+        "known-unsupported legacy TD64 is not retried");
 }
 
 static void test_transfer_planning(void) {
   struct FatsoTransferChunk chunk;
+  struct FatsoTransferChunk64 chunk64;
 
   check(fatso_plan_transfer_chunk(0, 8388608, 512, 0, 8388607, 1, &chunk) &&
             chunk.sectors == 1 && chunk.bytes == 512 &&
@@ -116,6 +137,22 @@ static void test_transfer_planning(void) {
         "transfer rejects range beyond media");
   check(!fatso_plan_transfer_chunk(0, 10, 512, 0, 0, 0, &chunk),
         "transfer rejects zero count");
+
+  check(fatso_plan_transfer_chunk64(0, 8388609, 512, 0, 8388608, 1, &chunk64) &&
+            chunk64.sectors == 1 && chunk64.bytes == 512 &&
+            chunk64.offset_low == 0 && chunk64.offset_high == 1 &&
+            chunk64.requires_64,
+        "first 64-bit sector offset");
+  check(fatso_plan_transfer_chunk64(UINT32_MAX, 1, 512, 0, 0, 1, &chunk64) &&
+            chunk64.offset_low == 0xfffffe00U && chunk64.offset_high == 0x1ff &&
+            chunk64.requires_64,
+        "final MBR sector offset split");
+  check(fatso_plan_transfer_chunk64(0, 8388609, 512, 0, 8388607, 2, &chunk64) &&
+            chunk64.sectors == 1 && !chunk64.requires_64 &&
+            chunk64.offset_low == 0xfffffe00U,
+        "64-bit planner splits at classic boundary");
+  check(!fatso_plan_transfer_chunk64(UINT32_MAX, 2, 512, 0, 0, 2, &chunk64),
+        "64-bit planner rejects LBA overflow");
 }
 
 int main(void) {
@@ -123,6 +160,7 @@ int main(void) {
   test_mask_ranges();
   test_geometry();
   test_transfer_planning();
+  test_td64_fallback_policy();
   if (failures != 0) {
     printf("OVERFLOW TESTS FAILED failures=%d\n", failures);
     return 1;

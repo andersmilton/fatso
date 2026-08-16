@@ -28,13 +28,13 @@ static ULONG ld_le32(const BYTE *p) {
 
 static void usage(void) {
   printf("usage:\n");
-  printf("  fatso-probe mbrscan <mountname:> [dosdrivers [prefix]]\n");
-  printf("  fatso-probe mbrscan <device> <unit> <sectors> [flags] "
+  printf("  fatso-inspect mbr <mountname:> [dosdrivers [prefix]]\n");
+  printf("  fatso-inspect mbr <device> <unit> <sectors> [flags] "
          "[dosdrivers [prefix]]\n");
   printf("examples:\n");
-  printf("  fatso-probe mbrscan FAT0:\n");
-  printf("  fatso-probe mbrscan uaehf.device 0 131072\n");
-  printf("  fatso-probe mbrscan uaehf.device 0 131072 0 dosdrivers FAT\n");
+  printf("  fatso-inspect mbr FAT0:\n");
+  printf("  fatso-inspect mbr uaehf.device 0 131072\n");
+  printf("  fatso-inspect mbr uaehf.device 0 131072 0 dosdrivers FAT\n");
 }
 
 static void copy_bstr_to_c(char *dst, ULONG dst_size, BSTR bstr) {
@@ -494,7 +494,7 @@ int main(struct FatsoVolume *vol, int argc, char **argv) {
     return RETURN_ERROR;
   }
 
-  printf("fatso-probe mbrscan device=%s unit=%lu start=%lu sectors=%lu "
+  printf("fatso-inspect mbr device=%s unit=%lu start=%lu sectors=%lu "
          "flags=%lu\n",
          device, unit, start, sectors, flags);
   err = setup_volume(vol, device, unit, flags, start, sectors);

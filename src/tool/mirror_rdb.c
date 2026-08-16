@@ -18,26 +18,27 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "device/fatso_media_classify.h"
 #include "fatso.h"
 #include "version.h"
 
-const char fatso_disco_version_string[] =
-    "$VER: fatso-disco " FATSO_AMIGA_VERSION " (" FATSO_VERSION_DATE
+const char fatso_mirror_rdb_version_string[] =
+    "$VER: fatso-format mirror-rdb " FATSO_AMIGA_VERSION " (" FATSO_VERSION_DATE
     ") fatso " FATSO_VERSION;
 
-#define DISCO_MAX_RDB_SCAN RDB_LOCATION_LIMIT
-#define DISCO_MAX_PARTITIONS 4
-#define DISCO_MAX_CHAIN 128
-#define DISCO_MBR_TABLE_OFFSET 446
-#define DISCO_MBR_SIG_OFFSET 510
-#define DISCO_MBR_ENTRY_SIZE 16
-#define DISCO_MBR_TYPE_FAT12 0x01
-#define DISCO_MBR_TYPE_FAT16 0x06
-#define DISCO_MBR_TYPE_FAT32_LBA 0x0c
-#define DISCO_MBR_TYPE_EXFAT_NTFS 0x07
-#define DISCO_NULL_BLOCK 0xffffffffUL
+#define MIRROR_RDB_MAX_RDB_SCAN RDB_LOCATION_LIMIT
+#define MIRROR_RDB_MAX_PARTITIONS 4
+#define MIRROR_RDB_MAX_CHAIN 128
+#define MIRROR_RDB_MBR_TABLE_OFFSET 446
+#define MIRROR_RDB_MBR_SIG_OFFSET 510
+#define MIRROR_RDB_MBR_ENTRY_SIZE 16
+#define MIRROR_RDB_MBR_TYPE_FAT12 0x01
+#define MIRROR_RDB_MBR_TYPE_FAT16 0x06
+#define MIRROR_RDB_MBR_TYPE_FAT32_LBA 0x0c
+#define MIRROR_RDB_MBR_TYPE_EXFAT_NTFS 0x07
+#define MIRROR_RDB_NULL_BLOCK 0xffffffffUL
 
-struct DiscoPart {
+struct MirrorRdbPart {
   ULONG rdb_block;
   ULONG start;
   ULONG count;
@@ -47,13 +48,15 @@ struct DiscoPart {
 };
 
 static void usage(void) {
-  printf("fatso-disco %s\n", FATSO_VERSION);
+  printf("fatso-format mirror-rdb %s\n", FATSO_VERSION);
   printf("usage:\n");
-  printf("  fatso-disco <device> <unit> <sectors> [flags] [plan]\n");
-  printf("  fatso-disco <device> <unit> <sectors> [flags] write YES\n");
+  printf(
+      "  fatso-format mirror-rdb <device> <unit> <sectors> [flags] [plan]\n");
+  printf("  fatso-format mirror-rdb <device> <unit> <sectors> [flags] write "
+         "YES\n");
   printf("examples:\n");
-  printf("  fatso-disco uaehf.device 2 131072\n");
-  printf("  fatso-disco uaehf.device 2 131072 write YES\n");
+  printf("  fatso-format mirror-rdb uaehf.device 2 131072\n");
+  printf("  fatso-format mirror-rdb uaehf.device 2 131072 write YES\n");
   printf("\n");
   printf(
       "The write form adds PC MBR primary partition entries and the 0x55aa\n");
@@ -174,41 +177,54 @@ static LONG setup_volume(struct FatsoVolume *vol, const char *device,
   return fatso_disk_open(vol);
 }
 
-static BYTE infer_mbr_type(const BYTE *boot, char *fs_name,
-                           ULONG fs_name_size) {
+static BYTE infer_mbr_type(const BYTE *boot, char *fs_name, ULONG fs_name_size,
+                           ULONG *filesystem_sectors) {
+  struct FatsoMediaInfo media;
+  const char *name;
+  BYTE type;
+
+  if (filesystem_sectors != NULL)
+    *filesystem_sectors = 0;
+  if (!fatso_classify_sector((const uint8_t *)boot, &media)) {
+    if (fs_name_size != 0)
+      fs_name[0] = '\0';
+    return 0;
+  }
+
+  switch (media.type) {
+  case FATSO_FS_FAT12:
+    name = "FAT12";
+    type = MIRROR_RDB_MBR_TYPE_FAT12;
+    break;
+  case FATSO_FS_FAT16:
+    name = "FAT16";
+    type = MIRROR_RDB_MBR_TYPE_FAT16;
+    break;
+  case FATSO_FS_FAT32:
+    name = "FAT32";
+    type = MIRROR_RDB_MBR_TYPE_FAT32_LBA;
+    break;
+  case FATSO_FS_EXFAT:
+    name = "exFAT";
+    type = MIRROR_RDB_MBR_TYPE_EXFAT_NTFS;
+    break;
+  default:
+    if (fs_name_size != 0)
+      fs_name[0] = '\0';
+    return 0;
+  }
+
   if (fs_name_size != 0) {
-    fs_name[0] = '\0';
-  }
-
-  if (memcmp(boot + 3, "EXFAT   ", 8) == 0) {
-    strncpy(fs_name, "exFAT", fs_name_size - 1);
+    strncpy(fs_name, name, fs_name_size - 1);
     fs_name[fs_name_size - 1] = '\0';
-    return DISCO_MBR_TYPE_EXFAT_NTFS;
   }
-
-  if (memcmp(boot + 82, "FAT32   ", 8) == 0) {
-    strncpy(fs_name, "FAT32", fs_name_size - 1);
-    fs_name[fs_name_size - 1] = '\0';
-    return DISCO_MBR_TYPE_FAT32_LBA;
-  }
-
-  if (memcmp(boot + 54, "FAT16   ", 8) == 0) {
-    strncpy(fs_name, "FAT16", fs_name_size - 1);
-    fs_name[fs_name_size - 1] = '\0';
-    return DISCO_MBR_TYPE_FAT16;
-  }
-
-  if (memcmp(boot + 54, "FAT12   ", 8) == 0) {
-    strncpy(fs_name, "FAT12", fs_name_size - 1);
-    fs_name[fs_name_size - 1] = '\0';
-    return DISCO_MBR_TYPE_FAT12;
-  }
-
-  return 0;
+  if (filesystem_sectors != NULL)
+    *filesystem_sectors = (ULONG)media.total_sectors;
+  return type;
 }
 
 static void build_mbr_entry(BYTE *entry, BYTE type, ULONG start, ULONG count) {
-  memset(entry, 0, DISCO_MBR_ENTRY_SIZE);
+  memset(entry, 0, MIRROR_RDB_MBR_ENTRY_SIZE);
   entry[0] = 0x00;
   entry[1] = 0xfe;
   entry[2] = 0xff;
@@ -224,26 +240,26 @@ static void build_mbr_entry(BYTE *entry, BYTE type, ULONG start, ULONG count) {
 static int mbr_area_is_empty(const BYTE *block0) {
   ULONG i;
 
-  for (i = DISCO_MBR_TABLE_OFFSET; i < DISCO_MBR_SIG_OFFSET; i++) {
+  for (i = MIRROR_RDB_MBR_TABLE_OFFSET; i < MIRROR_RDB_MBR_SIG_OFFSET; i++) {
     if (block0[i] != 0) {
       return 0;
     }
   }
 
-  return block0[DISCO_MBR_SIG_OFFSET] == 0 &&
-         block0[DISCO_MBR_SIG_OFFSET + 1] == 0;
+  return block0[MIRROR_RDB_MBR_SIG_OFFSET] == 0 &&
+         block0[MIRROR_RDB_MBR_SIG_OFFSET + 1] == 0;
 }
 
 static int mbr_area_matches(const BYTE *block0, const BYTE *proposed) {
-  return memcmp(block0 + DISCO_MBR_TABLE_OFFSET,
-                proposed + DISCO_MBR_TABLE_OFFSET,
-                512 - DISCO_MBR_TABLE_OFFSET) == 0;
+  return memcmp(block0 + MIRROR_RDB_MBR_TABLE_OFFSET,
+                proposed + MIRROR_RDB_MBR_TABLE_OFFSET,
+                512 - MIRROR_RDB_MBR_TABLE_OFFSET) == 0;
 }
 
 static int find_rdb(BYTE *out, ULONG *block_out) {
   ULONG block;
 
-  for (block = 0; block < DISCO_MAX_RDB_SCAN; block++) {
+  for (block = 0; block < MIRROR_RDB_MAX_RDB_SCAN; block++) {
     DRESULT dr = disk_read(0, out, block, 1);
     ULONG id;
 
@@ -263,19 +279,19 @@ static int find_rdb(BYTE *out, ULONG *block_out) {
 }
 
 static int collect_partitions(ULONG first_part, ULONG total_sectors,
-                              struct DiscoPart *parts, ULONG *part_count) {
+                              struct MirrorRdbPart *parts, ULONG *part_count) {
   ULONG block = first_part;
   ULONG count = 0;
   int depth;
 
   *part_count = 0;
 
-  if (block == DISCO_NULL_BLOCK || block == 0) {
+  if (block == MIRROR_RDB_NULL_BLOCK || block == 0) {
     printf("RDB has no partition list.\n");
     return 0;
   }
 
-  for (depth = 0; depth < DISCO_MAX_CHAIN; depth++) {
+  for (depth = 0; depth < MIRROR_RDB_MAX_CHAIN; depth++) {
     BYTE part_block[512];
     BYTE boot_block[512];
     const BYTE *env;
@@ -289,6 +305,7 @@ static int collect_partitions(ULONG first_part, ULONG total_sectors,
     ULONG high_cyl;
     ULONG start;
     ULONG high_exclusive;
+    ULONG filesystem_sectors;
     DRESULT dr;
 
     if (block >= total_sectors) {
@@ -315,7 +332,7 @@ static int collect_partitions(ULONG first_part, ULONG total_sectors,
       return 0;
     }
 
-    if (count >= DISCO_MAX_PARTITIONS) {
+    if (count >= MIRROR_RDB_MAX_PARTITIONS) {
       printf("RDB has more than four partitions; PC MBR primary table cannot "
              "represent it safely.\n");
       return 0;
@@ -363,18 +380,25 @@ static int collect_partitions(ULONG first_part, ULONG total_sectors,
     copy_bstr_name(parts[count].name, sizeof(parts[count].name),
                    part_block + offsetof(struct PartitionBlock, pb_DriveName),
                    32);
-    parts[count].mbr_type = infer_mbr_type(boot_block, parts[count].fs_name,
-                                           sizeof(parts[count].fs_name));
+    parts[count].mbr_type =
+        infer_mbr_type(boot_block, parts[count].fs_name,
+                       sizeof(parts[count].fs_name), &filesystem_sectors);
     if (parts[count].mbr_type == 0) {
       printf("Could not infer FAT/exFAT MBR type for RDB partition '%s' at "
              "LBA %lu.\n",
              parts[count].name, start);
       return 0;
     }
+    if (filesystem_sectors > parts[count].count) {
+      printf("Filesystem in RDB partition '%s' declares %lu sectors but the "
+             "partition contains only %lu.\n",
+             parts[count].name, filesystem_sectors, parts[count].count);
+      return 0;
+    }
 
     count++;
     next = be32_at(part_block, offsetof(struct PartitionBlock, pb_Next));
-    if (next == DISCO_NULL_BLOCK || next == 0) {
+    if (next == MIRROR_RDB_NULL_BLOCK || next == 0) {
       *part_count = count;
       return 1;
     }
@@ -385,7 +409,7 @@ static int collect_partitions(ULONG first_part, ULONG total_sectors,
   return 0;
 }
 
-static void print_plan(const struct DiscoPart *parts, ULONG part_count) {
+static void print_plan(const struct MirrorRdbPart *parts, ULONG part_count) {
   ULONG i;
 
   printf("Proposed MBR primary partitions:\n");
@@ -409,14 +433,14 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
   ULONG rdb_block;
   ULONG summed;
   ULONG part_list;
-  struct DiscoPart parts[DISCO_MAX_PARTITIONS];
+  struct MirrorRdbPart parts[MIRROR_RDB_MAX_PARTITIONS];
   ULONG part_count;
   LONG err;
   DRESULT dr;
 
   if (argc == 2 &&
       (strcmp(argv[1], "version") == 0 || strcmp(argv[1], "--version") == 0)) {
-    printf("%s\n", fatso_disco_version_string + 6);
+    printf("%s\n", fatso_mirror_rdb_version_string + 6);
     return RETURN_OK;
   }
 
@@ -461,7 +485,8 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
     return RETURN_ERROR;
   }
 
-  printf("fatso-disco device=%s unit=%lu sectors=%lu flags=%lu mode=%s\n",
+  printf("fatso-format mirror-rdb device=%s unit=%lu sectors=%lu flags=%lu "
+         "mode=%s\n",
          device, unit, sectors, flags, write_mode ? "write" : "plan");
 
   err = setup_volume(vol, device, unit, flags, sectors);
@@ -481,7 +506,7 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
 
   if (!find_rdb(rdb, &rdb_block)) {
     printf("No RDSK block found in the first %lu blocks.\n",
-           (ULONG)DISCO_MAX_RDB_SCAN);
+           (ULONG)MIRROR_RDB_MAX_RDB_SCAN);
     fatso_disk_close(vol);
     return RETURN_FAIL;
   }
@@ -501,7 +526,7 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
     fatso_disk_close(vol);
     return RETURN_FAIL;
   }
-  if (summed * 4UL > DISCO_MBR_TABLE_OFFSET) {
+  if (summed * 4UL > MIRROR_RDB_MBR_TABLE_OFFSET) {
     printf("Refusing to write: RDSK checksum area extends into the MBR "
            "partition table area.\n");
     fatso_disk_close(vol);
@@ -517,19 +542,19 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
   print_plan(parts, part_count);
 
   memcpy(proposed, block0, sizeof(proposed));
-  memset(proposed + DISCO_MBR_TABLE_OFFSET, 0,
-         DISCO_MBR_SIG_OFFSET - DISCO_MBR_TABLE_OFFSET);
+  memset(proposed + MIRROR_RDB_MBR_TABLE_OFFSET, 0,
+         MIRROR_RDB_MBR_SIG_OFFSET - MIRROR_RDB_MBR_TABLE_OFFSET);
   {
     ULONG i;
 
     for (i = 0; i < part_count; i++) {
-      build_mbr_entry(proposed + DISCO_MBR_TABLE_OFFSET +
-                          i * DISCO_MBR_ENTRY_SIZE,
+      build_mbr_entry(proposed + MIRROR_RDB_MBR_TABLE_OFFSET +
+                          i * MIRROR_RDB_MBR_ENTRY_SIZE,
                       parts[i].mbr_type, parts[i].start, parts[i].count);
     }
   }
-  proposed[DISCO_MBR_SIG_OFFSET] = 0x55;
-  proposed[DISCO_MBR_SIG_OFFSET + 1] = 0xaa;
+  proposed[MIRROR_RDB_MBR_SIG_OFFSET] = 0x55;
+  proposed[MIRROR_RDB_MBR_SIG_OFFSET + 1] = 0xaa;
 
   if (mbr_area_matches(block0, proposed)) {
     printf("Block 0 already contains the proposed MBR table/signature.\n");

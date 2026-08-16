@@ -17,7 +17,7 @@
 #include <string.h>
 
 static void usage(void) {
-  printf("usage: fatso-probe dntrace <device-name>\n");
+  printf("usage: fatso-inspect devicenode <device-name>\n");
 }
 
 static void print_bstr(const char *label, BSTR bstr) {

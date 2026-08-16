@@ -23,8 +23,8 @@ static const char *base_path = "FAT0:";
 
 static void identity_usage(void) {
   printf("usage:\n");
-  printf("  fatso-probe wbtrace <volume:>\n");
-  printf("  fatso-probe wbtrace identity <device:>\n");
+  printf("  fatso-wbtest trace <volume:>\n");
+  printf("  fatso-wbtest trace identity <device:>\n");
 }
 
 static void join_path(char *dst, const char *base, const char *name) {
@@ -482,7 +482,7 @@ static void run_trace(void) {
   join_path(new_dir, base_path, "FATSO_WBTRACE_RENAMED");
   join_path(new_info, base_path, "FATSO_WBTRACE_RENAMED.info");
 
-  printf("fatso-probe wbtrace target=%s\n", base_path);
+  printf("fatso-wbtest trace target=%s\n", base_path);
   printf("LOCK constants same=%ld same-volume=%ld different=%ld\n",
          (LONG)LOCK_SAME, (LONG)LOCK_SAME_VOLUME, (LONG)LOCK_DIFFERENT);
   printf("paths old_dir=%s old_info=%s new_dir=%s new_info=%s\n", old_dir,

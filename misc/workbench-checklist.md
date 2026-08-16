@@ -179,7 +179,7 @@ Action:
 Run:
 
 ```text
-fatso-probe dostest <volume>:FS_TEST
+fatso-fstest <volume>:FS_TEST
 ```
 
 Expected:

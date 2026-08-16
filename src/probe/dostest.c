@@ -2745,6 +2745,61 @@ static void observe_reference_semantics(void) {
   observe_root_operations();
 }
 
+static int test_oversized_file_policy(const char *path) {
+  static struct FileInfoBlock fib;
+  char renamed[512];
+  BPTR lock;
+  BPTR fh;
+  LONG err;
+
+  if (path == NULL || path[0] == '\0' || strlen(path) + 9 >= sizeof(renamed)) {
+    printf("oversized mode requires a prepared file path\n");
+    return 0;
+  }
+  strcpy(renamed, path);
+  strcat(renamed, ".renamed");
+
+  lock = Lock((STRPTR)path, ACCESS_READ);
+  report(lock != 0, "oversized file remains lockable");
+  if (lock != 0) {
+    report(Examine(lock, &fib) != 0 && fib.fib_Size == 0x7fffffffL,
+           "oversized file reports saturated size");
+    UnLock(lock);
+  }
+
+  fh = Open((STRPTR)path, MODE_OLDFILE);
+  err = fh == 0 ? IoErr() : 0;
+  if (fh != 0)
+    Close(fh);
+  report_failed_with_error((LONG)fh, err, ERROR_OBJECT_TOO_LARGE,
+                           "oversized file input open is rejected");
+
+  fh = Open((STRPTR)path, MODE_READWRITE);
+  err = fh == 0 ? IoErr() : 0;
+  if (fh != 0)
+    Close(fh);
+  report_failed_with_error((LONG)fh, err, ERROR_OBJECT_TOO_LARGE,
+                           "oversized file update open is rejected");
+
+  fh = Open((STRPTR)path, MODE_NEWFILE);
+  err = fh == 0 ? IoErr() : 0;
+  if (fh != 0)
+    Close(fh);
+  report_failed_with_error((LONG)fh, err, ERROR_OBJECT_TOO_LARGE,
+                           "oversized file replacement open is rejected");
+
+  lock = Lock((STRPTR)path, ACCESS_READ);
+  report(lock != 0 && Examine(lock, &fib) != 0 && fib.fib_Size == 0x7fffffffL,
+         "failed replacement does not truncate oversized file");
+  if (lock != 0)
+    UnLock(lock);
+
+  report(Rename((STRPTR)path, (STRPTR)renamed) != 0,
+         "oversized file can be renamed");
+  report(DeleteFile((STRPTR)renamed) != 0, "oversized file can be deleted");
+  return failures == 0;
+}
+
 static void run_default_tests(void) {
   static const char cafe[] = "caf\xe9.txt";
   static const char aao[] = "\xe5\xe4\xf6.txt";
@@ -2784,7 +2839,7 @@ static int is_dostest_mode(const char *arg) {
          strcmp(arg, "sharing") == 0 || strcmp(arg, "names") == 0 ||
          strcmp(arg, "root") == 0 || strcmp(arg, "metadata") == 0 ||
          strcmp(arg, "semantics") == 0 || strcmp(arg, "observe") == 0 ||
-         strcmp(arg, "diskfull") == 0;
+         strcmp(arg, "diskfull") == 0 || strcmp(arg, "oversized") == 0;
 }
 
 static void run_semantics_mode(const char *mode) {
@@ -2811,13 +2866,24 @@ int main(int argc, char **argv) {
     }
   }
 
+  if (mode != NULL && strcmp(mode, "oversized") == 0) {
+    printf("fatso-fstest oversized running against %s\n",
+           target != NULL ? target : "(missing)");
+    if (test_oversized_file_policy(target)) {
+      printf("ALL OVERSIZED-FILE TESTS PASSED\n");
+      return RETURN_OK;
+    }
+    printf("OVERSIZED-FILE TESTS FAILED failures=%d\n", failures);
+    return RETURN_FAIL;
+  }
+
   set_test_dir(target);
-  printf("fatso-probe dostest running against %s\n", TEST_DIR);
+  printf("fatso-fstest running against %s\n", TEST_DIR);
 
   if (mode != NULL && strcmp(mode, "persist-create") == 0) {
     if (create_persistence_set()) {
       printf("PERSISTENCE MARKER CREATED; reboot/remount, then run: "
-             "fatso-probe dostest persist-check %s\n",
+             "fatso-fstest persist-check %s\n",
              TEST_DIR);
       return RETURN_OK;
     }
@@ -2837,7 +2903,7 @@ int main(int argc, char **argv) {
   if (mode != NULL && strcmp(mode, "writeprotect-create") == 0) {
     if (create_writeprotect_set()) {
       printf("WRITE-PROTECT FIXTURES CREATED; remount read-only, then run: "
-             "fatso-probe dostest writeprotect-check %s\n",
+             "fatso-fstest writeprotect-check %s\n",
              TEST_DIR);
       return RETURN_OK;
     }

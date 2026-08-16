@@ -55,11 +55,12 @@
 - [x] Implement `ACTION_SET_PROTECT`.
 - [x] Enable FatFs `f_mkfs()` support.
 - [x] Add standalone `fatso-format` raw/superfloppy formatter for automatic FAT12/FAT16/FAT32, constrained FAT12/FAT16, explicit FAT32, and explicit exFAT.
-- [x] Validate `fatso-format` on disposable FAT12/FAT16/FAT32/exFAT images followed by probe/list/`fatso-probe dostest`.
+- [x] Validate `fatso-format` on disposable FAT12/FAT16/FAT32/exFAT images followed by probe/list/`fatso-fstest`.
 - [x] Add and validate `fatso-format <mountname:> ...` DOSDriver/mount-name resolution form.
 - [x] Add initial handler-side `ACTION_FORMAT` support for AmigaDOS formatting tools.
 - [x] Validate handler-side `ACTION_FORMAT` with CLI `Format DRIVE ... NAME ...` and `QUICK` on disposable images.
-- [ ] Decide whether `ACTION_FORMAT` needs a user-facing explicit exFAT selector beyond FAT12/FAT16/FAT32 auto-selection, preserving existing exFAT, and private `dostype` values.
+- [x] Add user-facing `fatso-format action <mount:> <fat|fat1216|fat32|exfat> <label> YES` selectors that call DOS `Format()` with private `dostype` values. Default standalone formatting to raw and require explicit `hybrid YES` before it repartitions a whole raw device.
+- [x] Investigate and remove unsafe handler-side automatic hybrid conversion. The experiment triggered an AmigaOS Guru because constructing a self-contained RDB required DOS pathname I/O on `L:fatso` while servicing `ACTION_FORMAT`, which can reenter dos.library. Loaded `dn_SegList` bytes cannot safely replace the file because relocations are already applied. Keep `ACTION_FORMAT` volume-scoped and require standalone `hybrid YES` for topology changes.
 
 ### Compatibility packets/tests
 
@@ -69,11 +70,11 @@
 - [x] Implement/test `ACTION_PARENT_FH` / `ParentOfFH()`.
 - [x] Implement/test `ACTION_EXAMINE_FH` / `ExamineFH()`.
 - [x] Test `NameFromLock()` and `NameFromFH()` behavior.
-- [x] Add `fatso-probe dostest` automated write/encoding/metadata regression suite.
+- [x] Add `fatso-fstest` automated write/encoding/metadata regression suite.
 - [x] Validate the complete FAT12/FAT16/FAT32/exFAT `dostest` matrix on AmigaOS 2.05, 3.1, and 3.2.2.1.
 - [x] Add persistence test mode:
-  - [x] `fatso-probe dostest persist-create`
-  - [x] `fatso-probe dostest persist-check`
+  - [x] `fatso-fstest persist-create`
+  - [x] `fatso-fstest persist-check`
 - [x] Add negative/error semantics tests:
   - [x] missing file open/lock/delete
   - [x] protected file update/replace rejection
@@ -86,20 +87,20 @@
 
 ### Partitioned media / MBR / RDB
 
-- [x] Add read-only `fatso-probe mbrscan` helper for raw FAT/exFAT VBR vs MBR detection.
+- [x] Add read-only `fatso-inspect mbr` helper for raw FAT/exFAT VBR vs MBR detection.
 - [x] Print suggested DOSDriver `LowCyl`/`HighCyl` geometry for primary MBR partitions.
-- [x] Add EBR traversal for logical partitions in `fatso-probe mbrscan`.
+- [x] Add EBR traversal for logical partitions in `fatso-inspect mbr`.
 - [x] Add host-side mixed MBR image generator and DOSDriver examples.
 - [x] Validate mounting primary/logical MBR FAT12/FAT16/FAT32/exFAT partitions via generated/manual DOSDriver geometry.
 - [x] Add conservative handler-side automatic MBR selection for whole-disk mounts with exactly one supported FAT/exFAT partition.
 - [x] Validate whole-disk DOSDriver auto-mount of single-partition MBR FAT32 media on AmigaOS 3.2.2.1 (`LowCyl=0`, partition at LBA 2048, identity and `dostest` passed).
 - [x] Validate whole-disk DOSDriver auto-mount of single-partition MBR exFAT media on AmigaOS 3.2.2.1 (`LowCyl=0`, partition at LBA 2048, identity and `dostest` passed).
-- [x] Add practical multi-partition MBR mounting strategy via `fatso-mount scan` and `fatso-probe mbrscan ... dosdrivers`.
+- [x] Add practical multi-partition MBR mounting strategy via `fatso-mount scan` and `fatso-inspect mbr ... dosdrivers`.
 - [x] Add standalone formatter support for creating single-partition hybrid MBR/RDB FAT32/exFAT disposable images.
 - [x] Complete final FAT32 hybrid validation on AmigaOS 3.2.2.1: formatter, `mbrscan`, `rdbscan`, live partition mount, whole-disk DOSDriver selection, native RDB boot-time discovery from the embedded `FSHD`/`LSEG`, volume-name `List`, identity, and `dostest` passed.
 - [x] Complete final exFAT hybrid validation on AmigaOS 3.2.2.1: formatter, `mbrscan`, `rdbscan`, live partition mount, whole-disk DOSDriver selection, native RDB boot-time discovery from the embedded `FSHD`/`LSEG`, volume-name `List`, identity, and `dostest` passed.
 - [x] Add read-only RDB-family block scanner and mixed-image hybrid planning report.
-- [x] Validate `fatso-probe rdbscan` on MBR-only mixed, hybrid, and plain RDB control images in the emulator workflow.
+- [x] Validate `fatso-inspect rdb` on MBR-only mixed, hybrid, and plain RDB control images in the emulator workflow.
 - [x] Add non-destructive host-side hybrid image generator that writes RDB metadata to a copy while preserving MBR partition table/signature bytes.
 - [x] Validate `misc/hybrid_mbr_rdb.hdf` in FS-UAE/AmigaOS: RDB-created fatso volumes appear and are listable by volume name after boot.
 - [x] Embed canonical `build/fatso` in hybrid image via RDB `FSHD`/`LSEG` chain.
@@ -113,8 +114,9 @@
 - [x] Fix the embedded `FTSO` `FSHD` import/automount path and validate boot-time `FileSystem.resource`, DeviceNode, volume-list, Workbench visibility, and volume-name `List` behavior.
 - [x] Add `fatso-mount` helper to register `L:fatso` in `FileSystem.resource` and patch existing RDB DeviceNodes in one step.
 - [x] Compare fat95's documented/source-visible partition selection strategy; fat95 uses partition-selecting DosTypes/mountlists rather than depending solely on embedded RDB `FSHD` import.
-- [x] Add `fatso-disco` converter to inspect compatible RDB FAT/exFAT disks and add PC MBR primary entries/signature when safe.
-- [x] Make `fatso-disco` plan mode tolerate existing non-matching MBR bytes while keeping write mode conservative.
+- [x] Add `fatso-format mirror-rdb` converter to inspect compatible RDB FAT/exFAT disks and add PC MBR primary entries/signature when safe.
+- [x] Make `fatso-format mirror-rdb` plan mode tolerate existing non-matching MBR bytes while keeping write mode conservative.
+- [x] Infer FAT12/FAT16 MBR types from validated BPB cluster counts rather than optional boot-sector filesystem-label text.
 
 ### Real-device and media correctness
 
@@ -132,11 +134,11 @@
 - [x] Expand the proxy core to four independently classified physical drives with FAT-facing units 0–3, native diagnostic units 4–7, lazy per-drive backing/change resources, and one shared asynchronous worker; validate all empty pairs plus simultaneous FAT media in drives 0 and 1 under the drive-0 hook.
 - [x] Generalize physical and `Cause()` hook dispatch/activation to all four drive states, add experimental `FD0:`–`FD3:` DOSDrivers outside release packaging, and validate four simultaneous FAT volumes plus mixed FAT/native Workbench presentation with Amiberry screenshots.
 - [x] Add writable FAT-view forwarding for classic/extended write and update commands plus physical protection status; validate classic/extended write-readback, stale and hidden-view rejection without media changes, protected update failure, independent writes on all four drives, and a full `dostest` on disposable 880 KiB FAT12 ADF media.
-- [ ] Replace the experimental DOSDrivers' fixed 80-cylinder × 2-surface × 11-sector geometry with BPB- and `TD_GETGEOMETRY`-bounded capacity handling for 720 KiB and 1.44 MiB media. Amiberry ROM `trackdisk.device` writes work with exact 880 KiB ADF backing, while the 1.44 MiB foreign HDF experiment returns `TDERR_NotSpecified` on writes and is not a valid writable-trackdisk test.
+- [x] Complete capacity-aware floppy validation for 720 KiB and 1.44 MB (1,440 KiB) media. The experimental DOSDrivers request geometry per media epoch; `fatso.device` reports BPB-derived FAT/exFAT geometry bounded by physical `TD_GETGEOMETRY` and classic offsets, rejects logical tail I/O, fails oversized BPBs or unsupported geometry queries open to native handling, and retries other geometry-command errors without publishing the epoch. Amiberry validates writable 720 KiB (`80×2×9`) inside an 880 KiB physical ADF and writable 1,440 KiB (`80×2×18`) inside a 1.76 MB (1,760 KiB) physical ADF on a 3.5-inch HD drive, including classic/extended bounds, stale epochs, live 1,440→720→880→1,440 KiB replacement, density-specific physical geometry, and a 4,000-sector oversized-BPB HD fail-open control.
 - [x] Replace the proof's running-unit `TDU_PublicUnit.tdu_Counter` reads with a documented `IOF_QUICK` `TD_CHANGENUM` software-interrupt gate. Add an event-bound provisional/monitor handshake so a late-installed hook can learn each ROM native listener on that drive's first transition without a manual arming cycle; validate direct first-transition FAT insertion, FAT→empty→native routing, independent learning on all four drives, writable FAT forwarding, stable two-pass attribution, and simultaneous-drive fail-open behavior in Amiberry.
 - [ ] Validate the quick-counter gate, provisional first-transition handshake, and global `Cause()` hook on real hardware and the supported Kickstart matrix before packaging it. Emulator coverage is complete, but unknown, unstable, conflicting, or ambiguous events deliberately fail open and the hooks remain experimental.
 - [ ] Extend asynchronous notification to other removable drivers after validating their command/barrier behavior, and improve unsolicited Workbench presentation where possible.
-- [x] Add guarded `fatso-probe dostest diskfull` regression coverage for short-write `ERROR_DISK_FULL` reporting, committed data, cleanup, free-space recovery, and subsequent writes on a disposable small FAT12 image.
+- [x] Add guarded `fatso-fstest diskfull` regression coverage for short-write `ERROR_DISK_FULL` reporting, committed data, cleanup, free-space recovery, and subsequent writes on a disposable small FAT12 image.
 - [x] Validate read and mutation behavior on a write-protected hybrid image, including `Info()` state, open/create/delete/rename/metadata/format rejection, requester suppression, writable cleanup, and post-remount regression coverage.
 
 ### Hardware transfer constraints
@@ -145,8 +147,8 @@
 - [x] Honor explicit `BufMemType` for transfer buffers, use device geometry as the fallback when the environment omits it, and request `MEMF_24BITDMA` when needed/available.
 - [ ] Validate `Mask`/`BufMemType` allocation and transfers on real devices; emulator read/write coverage is complete.
 - [x] Improve `MaxTransfer` splitting.
-- [ ] Add optional `TD_READ64`/`TD_WRITE64` support.
-- [ ] Add optional NSD/SCSI direct support.
+- [x] Add optional legacy `TD_READ64`/`TD_WRITE64` and advertised `NSCMD_TD_*64`/`NSCMD_ETD_*64` support within the 512-byte MBR-LBA model.
+- [ ] Add optional SCSI-direct support for devices without TD64/NSD64, if target hardware requires it.
 
 ### Lock/mutation semantics hardening
 
@@ -154,7 +156,7 @@
 - [x] Review rename/delete behavior with multiple open locks in more detail.
 - [x] Add tests for deleting/renaming open directories.
 - [x] Add tests for deleting/renaming files open for read vs update.
-- [x] Align active-object rename and sharing behavior with AmigaOS reference filesystems. AmigaOS 3.1 observations showed that FFS and PFS3AIO allow renaming files/directories with active locks or file handles, including a parent with locked/open descendants, while rejecting deletion with `ERROR_OBJECT_IN_USE`. Fatso now rebases active lock/file paths and cached FatFs directory-entry metadata after rename, and follows PFS3AIO's single-writer matrix: read/read, read/update, and update/read succeed; update/update fails. `fatso-probe dostest observe` records the non-asserting comparison matrix.
+- [x] Align active-object rename and sharing behavior with AmigaOS reference filesystems. AmigaOS 3.1 observations showed that FFS and PFS3AIO allow renaming files/directories with active locks or file handles, including a parent with locked/open descendants, while rejecting deletion with `ERROR_OBJECT_IN_USE`. Fatso now rebases active lock/file paths and cached FatFs directory-entry metadata after rename, and follows PFS3AIO's single-writer matrix: read/read, read/update, and update/read succeed; update/update fails. `fatso-fstest observe` records the non-asserting comparison matrix.
 
 ### Error semantics and edge cases
 
@@ -171,14 +173,15 @@
 - [x] Revalidate the direct-context handler matrix on AmigaOS 2.05, 3.1, and 3.2.2.1, plus disposable FAT12/FAT16/FAT32/exFAT formatting on AmigaOS 3.1.
 - [x] Enable FatFs exFAT (`FF_FS_EXFAT = 1`) for small-volume experiments.
 - [x] Create and document a 64 MiB raw exFAT hardfile test recipe.
-- [x] Validate small exFAT hardfile with `fatso-probe fatfs`, manual CLI smoke test, Workbench smoke test, and `fatso-probe dostest EXFAT:FS_TEST`/equivalent mounted target.
-- [ ] Decide/implement 64-bit block I/O support strategy.
-- [ ] Define behavior for >2GB files through AmigaDOS 2.x APIs.
+- [x] Validate small exFAT hardfile with `fatso-fstest fatfs`, manual CLI smoke test, Workbench smoke test, and `fatso-fstest EXFAT:FS_TEST`/equivalent mounted target.
+- [x] Implement MBR-limited 64-bit block-device dispatch for 512-byte LBAs through `0xffffffff`: split high/low offsets without 64-bit multiplication, prefer advertised NSD64, retry a stale fixed-media NSD advertisement once through legacy TD64, reject unprotected removable high-offset access, and never truncate/fall back to classic commands above 4 GiB.
+- [ ] Complete representative real-device 64-bit coverage beyond Amiberry. A sparse FAT16 partition beginning at LBA 8,388,609 mounted read/write and passed create/read/delete plus the complete `fatso-fstest`; `iostatus` proved successful legacy `TD_READ64`/`TD_WRITE64`. The test-only `fatso-test.device` proxy validates one-shot stale advertised-NSD64 read/write fallback, removable ETD64 read/write success with no legacy fallback, generation-mismatch rejection before backing I/O, and fail-closed removable access without ETD64. Portable policy tests additionally cover ambiguous errors and known legacy failure.
+- [x] Define and validate the classic large-file policy: files through `0x7fffffff` bytes are accessible; larger host-created files remain visible with saturated metadata and support lock/examine/rename/delete, but all public data-handle opens and data/position operations are rejected with `ERROR_OBJECT_TOO_LARGE`. Replacement opens cannot silently truncate them.
 - [x] Add initial clamps/rejections for file sizes, offsets, disk block counts, and classic 32-bit CMD_READ/CMD_WRITE byte-offset overflow.
 - [x] Add native synthetic overflow regression coverage for the production DosEnvec geometry and classic transfer planner, including full-cylinder `+1` wrap, 32-bit add/multiply boundaries, first-block/media range overflow, the last legal classic byte offset, the first illegal sector, and `MaxTransfer` edge cases.
 - [x] Add raw FAT12/FAT16/FAT32/exFAT test images and preconfigured DOSDriver entries.
 - [x] Derive initial fallback volume name from the DOSDriver node name instead of hardcoded `FAT0`.
-- [x] Consolidate diagnostic/test tools as `fatso-probe` subcommands (`io`, `fatfs`, `mbrscan`, `rdbscan`, `dntrace`, `fsrestrace`, `voltrace`, `dostest`, `epoch`, `wbtrace`).
+- [x] Split diagnostics by purpose and memory footprint into `fatso-diag`, `fatso-check`, `fatso-fstest`, `fatso-devtest`, `fatso-inspect`, and `fatso-wbtest`; keep production and diagnostic release archives separate.
 - [x] Add deterministic, privilege-free scripted test-image regeneration through a host build of Fatso's patched FatFs core, including raw FAT12/FAT16/FAT32/exFAT images, mixed MBR and hybrid MBR/RDB composition, structural/payload/LSEG validation, SHA-256 manifests, and byte-for-byte reproducibility checks.
 - [ ] Revisit character encoding policy for exFAT/LFN Unicode names.
 
@@ -186,14 +189,18 @@
 
 - [x] Organize probe, mount-management, media-tool, and FatFs adapter sources into focused subdirectories.
 - [x] Update README with current implemented feature set.
-- [x] Document `fatso-probe dostest` usage and coverage.
+- [x] Document `fatso-fstest` usage and coverage.
 - [x] Add manual Workbench checklist.
 - [x] Document known warnings from the vbcc build.
-- [x] Update README and `fatso.guide` for self-contained hybrid MBR/RDB formatting, RDB automount, `fatso-disco`, and alpha-quality scope.
+- [x] Update README and `fatso.guide` for self-contained hybrid MBR/RDB formatting, RDB automount, `fatso-format mirror-rdb`, and alpha-quality scope.
 - [x] Bump package version to `0.1-alpha2`.
-- [x] Build and inspect `dist/fatso-0.1-alpha2.lha` with `L/fatso`, `C/fatso-format`, `C/fatso-probe`, `C/fatso-mount`, `C/fatso-disco`, guide, icons, DOSDrivers, and examples.
+- [x] Build and inspect early combined release archives; current releases separate the production `fatso-<version>.lha` payload from `fatso-diag-<version>.lha` diagnostics.
 - [x] Tag and publish `v0.1-alpha1` / `v0.1-alpha2` Forgejo releases with `.lha` assets.
-- [x] Prepare `0.1-alpha3` packaging polish: release drawer icon, `Install-fatso` AmigaDOS install script, release-first docs, source-build section with repository URL, and direct Makefile support for `VBCC`/`NDK32_INC`/`NDK32_LIB`.
+- [x] Prepare `0.1-alpha3` packaging polish: release drawer icon, initial `Install-fatso` AmigaDOS copy script, release-first docs, source-build section with repository URL, and direct Makefile support for `VBCC`/`NDK32_INC`/`NDK32_LIB`.
+- [x] Replace the copy script with separate production and diagnostic Commodore Installer projects, including safe defaults, opt-in DOSDriver/test-device installation, Pretend support, and targeted removal.
+- [x] Prepare `0.1-alpha11` production and diagnostic archives with focused diagnostic commands, expanded `fatso-check`, `fatso-format mirror-rdb`, native Installer compilation checks, complete 153-assertion regression passes on AmigaOS 2.05, 3.1, and 3.2.2.1, and rebuilt hybrid MBR/RDB validation on an explicitly configured Rev 6 68060 profile.
+- [ ] Tag and publish `v0.1-alpha11` with both `.lha` assets.
+- [ ] For the final `0.1` release, switch versioned binaries from Installer `copyfiles` to `copylib`; keep configuration and DOSDriver examples on explicit `copyfiles` operations.
 - [x] Tag and publish `v0.1-alpha3` Forgejo release with `.lha` asset.
-- [x] Prepare `0.1-alpha4` bug-fix packaging for standard exFAT upcase generation, handler-side `ACTION_FORMAT` hybrid embedding, and Windows fixed-VHD test-image wrapping.
+- [x] Prepare `0.1-alpha4` bug-fix packaging for standard exFAT upcase generation, formatting/hybrid embedding, and Windows fixed-VHD test-image wrapping.
 - [x] Document intended minimum AmigaOS version and tested emulator/hardfile OS matrix (2.05, 3.1, 3.2.2.1); real-device coverage remains tracked separately.

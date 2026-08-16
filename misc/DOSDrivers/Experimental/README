@@ -13,24 +13,48 @@ Public mapping:
 The diagnostic native views are fatso.device units 4 through 7. Normal Amiga
 media continues to use the ROM DF0: through DF3: handlers.
 
+The experimental FDn DOSDrivers use `LowCyl=0`, `HighCyl=0` so the handler asks
+fatso.device for geometry on every media epoch. For a FAT/exFAT disk, the public
+FAT view reports a coherent geometry derived from its BPB and bounded by the
+physical `TD_GETGEOMETRY` result and classic 32-bit byte offsets. Reads or writes
+past the BPB volume return `TDERR_BadSecPreamble`; native views retain the full
+physical geometry. A FAT BPB larger than the physical medium, or a device that
+does not support `TD_GETGEOMETRY`, fails open to the native view. Other geometry
+command errors leave the epoch unclassified and are retried on the next request.
+
 Emulator proof procedure:
 
 1. Copy build/fatso.device to DEVS:fatso.device, build/fatso to L:fatso, and
-   build/fatso-probe to C:fatso-probe.
+   build/fatso-devtest to C:fatso-devtest.
 2. Copy the desired FDn files to DEVS:DOSDrivers and boot with those physical
    drives empty.
 3. Install each desired reboot-scoped hook while its drive is empty:
 
-     fatso-probe devhook fatso.device install 0
-     fatso-probe devhook fatso.device install 1
-     fatso-probe devhook fatso.device install 2
-     fatso-probe devhook fatso.device install 3
+     fatso-devtest devhook fatso.device install 0
+     fatso-devtest devhook fatso.device install 1
+     fatso-devtest devhook fatso.device install 2
+     fatso-devtest devhook fatso.device install 3
 
 4. Insert media sequentially. FAT/exFAT media appears through FDn:; native media
    appears through DFn:. Each drive learns its ROM native listener on that
    drive's first transition; no native insert/eject arming cycle is required.
-   Unknown, unstable, conflicting, or ambiguous transitions fail open to native
-   handling.
+   Unknown, unstable, conflicting, oversized, or ambiguous transitions fail open
+   to native handling.
+
+A 720 KiB FAT12 volume inside an 880 KiB physical ADF has been validated as
+`80×2×9`: `Info` reports 720 KiB and the physical/native view remains 1,760
+sectors. A 1.44 MB (1,440 KiB) FAT12 volume inside a 1.76 MB (1,760 KiB)
+physical ADF has also been
+validated with Amiberry DF0 configured as a 3.5-inch HD drive
+(`floppy0type=1`): `Info` reports 1,440 KiB, the FAT view reports `80×2×18`, and
+the physical/native view remains 3,520 sectors. Classic and extended final-
+sector, tail-bound, stale-epoch, writable readback, and restoration checks pass.
+Live 1,440→720→880→1,440 KiB replacement updates both logical and physical
+geometry without restarting the handler. A structurally valid 4,000-sector FAT12
+BPB truncated to the 3,520-sector HD backing fails open to native handling. The
+HD test image uses `misc/fat12_1440K.hdf` as its first 2,880 sectors, patches the
+BPB heads/sectors-per-track fields to `2×18`, and zero-pads the ADF to 3,520
+sectors; a raw 1,440 KiB `.hdf` is not valid ROM `trackdisk.device` backing.
 
 The hooks remain installed until reboot. This proof globally patches
 trackdisk.device BeginIO/AbortIO and exec.library Cause. Listener attribution no

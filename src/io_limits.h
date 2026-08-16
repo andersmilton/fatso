@@ -24,6 +24,14 @@ struct FatsoTransferChunk {
   uint32_t offset;
 };
 
+struct FatsoTransferChunk64 {
+  uint32_t sectors;
+  uint32_t bytes;
+  uint32_t offset_low;
+  uint32_t offset_high;
+  int requires_64;
+};
+
 enum FatsoGeometryResult {
   FATSO_GEOMETRY_OK = 0,
   FATSO_GEOMETRY_UNKNOWN,
@@ -44,9 +52,24 @@ enum FatsoGeometryResult fatso_calculate_geometry(
 enum FatsoGeometryResult fatso_validate_classic_geometry(
     uint32_t first_block, uint32_t block_count, uint32_t block_size);
 
+enum FatsoGeometryResult fatso_validate_mbr_geometry(
+    uint32_t first_block, uint32_t block_count, uint32_t block_size);
+
 int fatso_plan_transfer_chunk(uint32_t first_block, uint32_t block_count,
                               uint32_t block_size, uint32_t max_transfer,
                               uint32_t sector, uint32_t sectors_left,
                               struct FatsoTransferChunk *result);
+
+int fatso_plan_transfer_chunk64(uint32_t first_block, uint32_t block_count,
+                                uint32_t block_size, uint32_t max_transfer,
+                                uint32_t sector, uint32_t sectors_left,
+                                struct FatsoTransferChunk64 *result);
+
+/* A fixed-media NSD TD64 command that proves stale with IOERR_NOCMD may be
+   retried once through legacy TD64. No other failure or media class is safe
+   to retry, because an ambiguous write may already have reached the device. */
+int fatso_should_retry_legacy_td64(int error_is_nocmd, int media_removable,
+                                   int command_is_nsd_td64,
+                                   int legacy_known_unsupported);
 
 #endif /* FATSO_IO_LIMITS_H */

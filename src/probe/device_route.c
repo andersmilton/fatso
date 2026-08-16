@@ -55,6 +55,13 @@ static LONG query_value(struct RouteUnit *unit, UWORD command, ULONG *value) {
   return unit->io->iotd_Req.io_Error;
 }
 
+static LONG query_geometry(struct RouteUnit *unit, struct DriveGeometry *dg) {
+  memset(dg, 0, sizeof(*dg));
+  prepare_command(unit->io, TD_GETGEOMETRY, dg, sizeof(*dg), 0);
+  DoIO((struct IORequest *)unit->io);
+  return unit->io->iotd_Req.io_Error;
+}
+
 static LONG sector_command(struct RouteUnit *unit, UWORD command, APTR buffer,
                            ULONG offset, ULONG maximum_change) {
   prepare_command(unit->io, command, buffer, SECTOR_SIZE, offset);
@@ -101,6 +108,114 @@ static LONG extended_status_command(struct RouteUnit *unit, UWORD command,
   unit->io->iotd_Count = maximum_change;
   DoIO((struct IORequest *)unit->io);
   return unit->io->iotd_Req.io_Error;
+}
+
+static int test_logical_geometry(struct RouteUnit units[ROUTE_UNIT_COUNT],
+                                 ULONG expected_sectors, ULONG stale_maximum,
+                                 int test_stale, int test_writes) {
+  struct DriveGeometry fat;
+  struct DriveGeometry native;
+  ULONG beyond_offset;
+  LONG error;
+  int failures = 0;
+
+  error = query_geometry(&units[ROUTE_FAT_VIEW], &fat);
+  if (error != 0 || fat.dg_SectorSize != SECTOR_SIZE ||
+      fat.dg_TotalSectors != expected_sectors ||
+      units[ROUTE_FAT_VIEW].io->iotd_Req.io_Actual != sizeof(fat)) {
+    printf("FAIL FAT geometry error=%ld actual=%lu sector=%lu total=%lu "
+           "expected=%lu\n",
+           error, units[ROUTE_FAT_VIEW].io->iotd_Req.io_Actual,
+           fat.dg_SectorSize, fat.dg_TotalSectors, expected_sectors);
+    failures++;
+  } else {
+    printf("PASS FAT geometry total=%lu cylinders=%lu heads=%lu track=%lu\n",
+           fat.dg_TotalSectors, fat.dg_Cylinders, fat.dg_Heads,
+           fat.dg_TrackSectors);
+  }
+
+  error = query_geometry(&units[ROUTE_NATIVE_VIEW], &native);
+  if (error != 0 || native.dg_SectorSize != SECTOR_SIZE ||
+      native.dg_TotalSectors < expected_sectors) {
+    printf("FAIL physical geometry error=%ld sector=%lu total=%lu\n", error,
+           native.dg_SectorSize, native.dg_TotalSectors);
+    failures++;
+  } else {
+    printf("PASS physical geometry remains total=%lu\n",
+           native.dg_TotalSectors);
+  }
+
+  if (expected_sectors == 0 || expected_sectors > 0x007fffffUL)
+    return failures;
+  error = sector_command(&units[ROUTE_FAT_VIEW], CMD_READ,
+                         units[ROUTE_FAT_VIEW].buffer,
+                         (expected_sectors - 1) * SECTOR_SIZE, 0);
+  if (error != 0 ||
+      units[ROUTE_FAT_VIEW].io->iotd_Req.io_Actual != SECTOR_SIZE) {
+    printf("FAIL final logical sector error=%ld actual=%lu\n", error,
+           units[ROUTE_FAT_VIEW].io->iotd_Req.io_Actual);
+    failures++;
+  } else {
+    printf("PASS final logical sector\n");
+  }
+
+  beyond_offset = expected_sectors * SECTOR_SIZE;
+  error = sector_command(&units[ROUTE_FAT_VIEW], CMD_READ,
+                         units[ROUTE_FAT_VIEW].buffer, beyond_offset, 0);
+  if (error != TDERR_BadSecPreamble ||
+      units[ROUTE_FAT_VIEW].io->iotd_Req.io_Actual != 0) {
+    printf("FAIL classic logical read bound error=%ld actual=%lu\n", error,
+           units[ROUTE_FAT_VIEW].io->iotd_Req.io_Actual);
+    failures++;
+  } else {
+    printf("PASS classic logical read bound\n");
+  }
+  error = sector_command(&units[ROUTE_FAT_VIEW], ETD_READ,
+                         units[ROUTE_FAT_VIEW].buffer, beyond_offset,
+                         units[ROUTE_FAT_VIEW].change);
+  if (error != TDERR_BadSecPreamble ||
+      units[ROUTE_FAT_VIEW].io->iotd_Req.io_Actual != 0) {
+    printf("FAIL extended logical read bound error=%ld actual=%lu\n", error,
+           units[ROUTE_FAT_VIEW].io->iotd_Req.io_Actual);
+    failures++;
+  } else {
+    printf("PASS extended logical read bound\n");
+  }
+  if (test_writes) {
+    error = sector_command(&units[ROUTE_FAT_VIEW], CMD_WRITE,
+                           units[ROUTE_FAT_VIEW].buffer, beyond_offset, 0);
+    if (error != TDERR_BadSecPreamble ||
+        units[ROUTE_FAT_VIEW].io->iotd_Req.io_Actual != 0) {
+      printf("FAIL classic logical write bound error=%ld actual=%lu\n", error,
+             units[ROUTE_FAT_VIEW].io->iotd_Req.io_Actual);
+      failures++;
+    } else {
+      printf("PASS classic logical write bound\n");
+    }
+    error = sector_command(&units[ROUTE_FAT_VIEW], ETD_WRITE,
+                           units[ROUTE_FAT_VIEW].buffer, beyond_offset,
+                           units[ROUTE_FAT_VIEW].change);
+    if (error != TDERR_BadSecPreamble ||
+        units[ROUTE_FAT_VIEW].io->iotd_Req.io_Actual != 0) {
+      printf("FAIL extended logical write bound error=%ld actual=%lu\n", error,
+             units[ROUTE_FAT_VIEW].io->iotd_Req.io_Actual);
+      failures++;
+    } else {
+      printf("PASS extended logical write bound\n");
+    }
+  }
+  if (test_stale) {
+    error = sector_command(&units[ROUTE_FAT_VIEW], ETD_READ,
+                           units[ROUTE_FAT_VIEW].buffer, beyond_offset,
+                           stale_maximum);
+    if (error != TDERR_DiskChanged) {
+      printf("FAIL stale epoch precedes logical bound error=%ld\n", error);
+      failures++;
+    } else {
+      printf("PASS stale epoch precedes logical bound\n");
+    }
+  }
+  return failures;
 }
 
 static void make_write_pattern(UBYTE *pattern, const UBYTE *original,
@@ -500,13 +615,15 @@ int main(int argc, char **argv) {
   int test_stale = FALSE;
   int test_writes = FALSE;
   int expected_protection = FALSE;
+  ULONG expected_geometry = 0;
   int failures = 0;
   int argument;
   int unit;
 
   if (argc < 2) {
-    printf("usage: fatso-probe devroute [device] <fat|native|absent> "
-           "[stale-maximum] [drive=N] [write|write-protected] [sector=N]\n");
+    printf("usage: fatso-devtest devroute [device] <fat|native|absent> "
+           "[stale-maximum] [drive=N] [write|write-protected] [sector=N] "
+           "[geometry=N]\n");
     return RETURN_ERROR;
   }
   if (argc == 2) {
@@ -540,6 +657,12 @@ int main(int argc, char **argv) {
         return RETURN_ERROR;
       }
       write_test_offset = sector * SECTOR_SIZE;
+    } else if (strncmp(argv[argument], "geometry=", 9) == 0) {
+      if (!parse_ulong_argument(argv[argument] + 9, &expected_geometry) ||
+          expected_geometry == 0 || expected_geometry > 0x00800000UL) {
+        printf("invalid expected geometry '%s'\n", argv[argument] + 9);
+        return RETURN_ERROR;
+      }
     } else if (!test_stale) {
       if (!parse_ulong_argument(argv[argument], &stale_maximum)) {
         printf("invalid stale maximum '%s'\n", argv[argument]);
@@ -568,6 +691,8 @@ int main(int argc, char **argv) {
     printf(" writes=%s sector=%lu",
            expected_protection ? "protected" : "writable",
            write_test_offset / SECTOR_SIZE);
+  if (expected_geometry != 0)
+    printf(" geometry=%lu", expected_geometry);
   printf("\n");
 
   port = CreateMsgPort();
@@ -624,6 +749,16 @@ int main(int argc, char **argv) {
       failures++;
     } else {
       printf("PASS visibility unit=%ld\n", (LONG)unit);
+    }
+  }
+
+  if (expected_geometry != 0) {
+    if (strcmp(expected, "fat") != 0) {
+      printf("FAIL geometry test requires visible FAT media\n");
+      failures++;
+    } else {
+      failures += test_logical_geometry(units, expected_geometry, stale_maximum,
+                                        test_stale, test_writes);
     }
   }
 

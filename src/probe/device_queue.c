@@ -143,7 +143,7 @@ int main(int argc, char **argv) {
     if (strcmp(argv[2], "protected") == 0)
       expected_protection = 1;
     else if (strcmp(argv[2], "writable") != 0) {
-      printf("usage: fatso-probe devqueue [device] [writable|protected]\n");
+      printf("usage: fatso-devtest devicequeue [device] [writable|protected]\n");
       return RETURN_ERROR;
     }
   }

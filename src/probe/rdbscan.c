@@ -30,12 +30,12 @@ static LONG sbe32(const BYTE *p) { return (LONG)be32(p); }
 
 static void usage(void) {
   printf("usage:\n");
-  printf("  fatso-probe rdbscan <device> <unit> <sectors> [flags] "
+  printf("  fatso-inspect rdb <device> <unit> <sectors> [flags] "
          "[scan_blocks]\n");
-  printf("  fatso-probe rdbscan plan-mixed\n");
+  printf("  fatso-inspect rdb plan-mixed\n");
   printf("examples:\n");
-  printf("  fatso-probe rdbscan uaehf.device 2 311296\n");
-  printf("  fatso-probe rdbscan plan-mixed\n");
+  printf("  fatso-inspect rdb uaehf.device 2 311296\n");
+  printf("  fatso-inspect rdb plan-mixed\n");
 }
 
 static LONG setup_volume(struct FatsoVolume *vol, const char *device,
@@ -446,7 +446,7 @@ int main(struct FatsoVolume *vol, int argc, char **argv) {
     return RETURN_ERROR;
   }
 
-  printf("fatso-probe rdbscan device=%s unit=%lu sectors=%lu flags=%lu "
+  printf("fatso-inspect rdb device=%s unit=%lu sectors=%lu flags=%lu "
          "scan_blocks=%lu\n",
          device, unit, sectors, flags, scan_blocks);
   err = setup_volume(vol, device, unit, flags, sectors);

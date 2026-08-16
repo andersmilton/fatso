@@ -36,23 +36,71 @@
 #define FATSO_FS_PATCHFLAGS                                                    \
   0x000001b0UL /* StackSize + Priority + SegList + GlobalVec */
 #define FATSO_INFO_DOSTYPE ID_INTER_FFS_DISK /* 'DOS\3' */
-#define FATSO_FORMAT_DOSTYPE_FAT 0x46415420UL   /* 'FAT ' */
-#define FATSO_FORMAT_DOSTYPE_FAT32 0x46413332UL /* 'FA32' */
-#define FATSO_FORMAT_DOSTYPE_EXFAT 0x45584641UL /* 'EXFA' */
+#define FATSO_FORMAT_DOSTYPE_FAT 0x46415420UL     /* 'FAT ' */
+#define FATSO_FORMAT_DOSTYPE_FAT1216 0x46313236UL /* 'F126' */
+#define FATSO_FORMAT_DOSTYPE_FAT32 0x46413332UL   /* 'FA32' */
+#define FATSO_FORMAT_DOSTYPE_EXFAT 0x45584641UL   /* 'EXFA' */
 #define FATSO_MAX_PATH 512
 
-/* Private DOS actions exchanged only between fatso-mount and a FATSO handler. */
+/* Private DOS actions exchanged by Fatso's mount and diagnostic tools with a
+   FATSO handler. Queries are read-only, versioned, and size-negotiated. */
 #ifndef ACTION_USER
 #define ACTION_USER 2000
 #endif
 #define FATSO_ACTION_DETACH_RDB_NODE (ACTION_USER + 1)
 #define FATSO_ACTION_SET_PRESENTATION_NAME (ACTION_USER + 2)
+#define FATSO_ACTION_QUERY_HANDLER (ACTION_USER + 3)
+#define FATSO_ACTION_QUERY_IO_STATUS (ACTION_USER + 4)
 #define FATSO_DETACH_RDB_TOKEN 0x4654444eUL /* 'FTDN' */
 #define FATSO_PRESENTATION_TOKEN 0x4654504eUL /* 'FTPN' */
+#define FATSO_QUERY_TOKEN 0x46545159UL /* 'FTQY' */
+#define FATSO_QUERY_RESULT 0x4654534fUL /* 'FTSO' */
+#define FATSO_IO_STATUS_TOKEN 0x4654494fUL /* 'FTIO' */
+#define FATSO_IO_STATUS_MAGIC 0x46545349UL /* 'FTSI' */
+#define FATSO_IO_STATUS_VERSION 2
+#define FATSO_IO_STATUS_V1_SIZE 36UL
+#define FATSO_IO_STATUS_V2_SIZE 84UL
 
-/* AmigaOS 2.x DOS packets expose file sizes/positions and many block counts as
-   signed LONG values.  Keep large FAT/exFAT media from wrapping these public
-   interfaces until explicit large-media policy and 64-bit I/O are added. */
+#define FATSO_CAP_UNKNOWN 0
+#define FATSO_CAP_SUPPORTED 1
+#define FATSO_CAP_UNSUPPORTED 2
+
+#define FATSO_NSCMD_TD_READ64 0xc000
+#define FATSO_NSCMD_TD_WRITE64 0xc001
+#define FATSO_NSCMD_ETD_READ64 0xe000
+#define FATSO_NSCMD_ETD_WRITE64 0xe001
+
+struct FatsoIOStatus {
+    ULONG magic;
+    ULONG size;
+    ULONG version;
+    ULONG last_command;
+    LONG last_error;
+    ULONG last_offset_high;
+    ULONG fallback_count;
+    BYTE nsd_read64_support;
+    BYTE nsd_write64_support;
+    BYTE nsd_extended_read64_support;
+    BYTE nsd_extended_write64_support;
+    BYTE legacy_read64_support;
+    BYTE legacy_write64_support;
+    BYTE media_removable;
+    BYTE last_was_64bit;
+    ULONG first_block;
+    ULONG block_count;
+    LONG media_error;
+    BYTE fs_type;
+    BYTE mounted;
+    BYTE read_only;
+    BYTE inhibited;
+    char release[32];
+};
+typedef char FatsoIOStatusV2SizeCheck[
+    sizeof(struct FatsoIOStatus) == FATSO_IO_STATUS_V2_SIZE ? 1 : -1];
+
+/* AmigaOS 2.x DOS packets expose file sizes, positions, and many block counts
+   as signed LONG values. Keep those public interfaces bounded even though the
+   block backend supports MBR-limited 64-bit device offsets. */
 #define FATSO_DOS_MAX_LONG 0x7fffffffUL
 
 #ifndef MD_SETPARMS
@@ -98,6 +146,7 @@ struct FatsoVolume {
     ULONG block_size;
     ULONG first_block;
     ULONG block_count;
+    ULONG whole_disk_block_count;
     ULONG max_transfer;
     ULONG mask;
     ULONG buf_mem_type;
@@ -122,11 +171,24 @@ struct FatsoVolume {
     BYTE extended_read_support;
     BYTE extended_write_support;
     BYTE extended_update_support;
+    BYTE nsd_read64_support;
+    BYTE nsd_write64_support;
+    BYTE nsd_extended_read64_support;
+    BYTE nsd_extended_write64_support;
+    BYTE legacy_read64_support;
+    BYTE legacy_write64_support;
     BYTE media_removable;
     BYTE media_change_pending;
     BYTE mounted;
     BYTE inhibited;
     BYTE device_node_detached;
+    BYTE mbr_auto_selected;
+    BYTE allow_hybrid_mbr;
+    BYTE last_io_was_64bit;
+    ULONG last_io_command;
+    LONG last_io_error;
+    ULONG last_io_offset_high;
+    ULONG io64_fallback_count;
 };
 
 int fatso_bind_task_volume(struct FatsoVolume *vol);
@@ -135,6 +197,7 @@ void fatso_unbind_task_volume(void);
 /* amiga_diskio.c */
 LONG fatso_disk_open(struct FatsoVolume *vol);
 void fatso_disk_close(struct FatsoVolume *vol);
+LONG fatso_disk_refresh_geometry(struct FatsoVolume *vol);
 LONG fatso_disk_sync(struct FatsoVolume *vol);
 LONG fatso_disk_check_media(struct FatsoVolume *vol);
 int fatso_disk_has_change_number(struct FatsoVolume *vol);

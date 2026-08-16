@@ -31,8 +31,7 @@ struct DosLibrary *DOSBase;
 #define FATSO_RDB_ID_LSEG 0x4c534547UL
 #define FATSO_RDB_FSHD_BLOCK 2UL
 #define FATSO_RDB_LSEG_START 3UL
-#define FATSO_RDB_LSEG_PAYLOAD (123UL * 4UL)
-#define FATSO_HANDLER_PATH "L:fatso"
+
 #define FATSO_MBR_TYPE_FAT32_LBA 0x0c
 #define FATSO_MBR_TYPE_EXFAT_NTFS 0x07
 
@@ -595,6 +594,100 @@ static ULONG ld_le32(const UBYTE *p) {
          ((ULONG)p[3] << 24);
 }
 
+static ULONG ld_be32(const UBYTE *p) {
+  return ((ULONG)p[0] << 24) | ((ULONG)p[1] << 16) | ((ULONG)p[2] << 8) |
+         (ULONG)p[3];
+}
+
+static int rdb_checksum_is_valid(const UBYTE *block, ULONG expected_longs) {
+  ULONG sum = 0;
+  ULONG i;
+
+  if (ld_be32(block + 4) != expected_longs)
+    return FALSE;
+  for (i = 0; i < expected_longs; i++)
+    sum += ld_be32(block + i * 4);
+  return sum == 0;
+}
+
+static int disk_has_usable_fatso_hybrid(const UBYTE *sector, const UBYTE *vbr,
+                                        ULONG whole_disk_count) {
+  const UBYTE *entry = sector + 446;
+  UBYTE block[512];
+  ULONG block_no;
+  ULONG i;
+
+  if (ld_be32(sector) != FATSO_RDB_ID_RDSK ||
+      !rdb_checksum_is_valid(sector, 64) || ld_be32(sector + 16) != 512 ||
+      ld_be32(sector + 28) != 1 ||
+      ld_be32(sector + 32) != FATSO_RDB_FSHD_BLOCK ||
+      ld_be32(sector + 64) != whole_disk_count ||
+      memcmp(sector + 160, "FATSO   ", 8) != 0 ||
+      memcmp(sector + 168, "HYBRID-FORMAT   ", 16) != 0 ||
+      (entry[4] != FATSO_MBR_TYPE_FAT32_LBA &&
+       entry[4] != FATSO_MBR_TYPE_EXFAT_NTFS) ||
+      ld_le32(entry + 8) != FATSO_HYBRID_PART_START ||
+      whole_disk_count <= FATSO_HYBRID_PART_START ||
+      ld_le32(entry + 12) != whole_disk_count - FATSO_HYBRID_PART_START ||
+      (entry[4] == FATSO_MBR_TYPE_EXFAT_NTFS &&
+       memcmp(vbr + 3, "EXFAT   ", 8) != 0) ||
+      (entry[4] == FATSO_MBR_TYPE_FAT32_LBA &&
+       memcmp(vbr + 82, "FAT32", 5) != 0) ||
+      sector[510] != 0x55 || sector[511] != 0xaa) {
+    return FALSE;
+  }
+  for (i = 1; i < 4; i++) {
+    const UBYTE *other = sector + 446 + i * 16;
+    ULONG j;
+
+    for (j = 0; j < 16; j++) {
+      if (other[j] != 0)
+        return FALSE;
+    }
+  }
+
+  if (disk_read(0, block, 1, 1) != RES_OK ||
+      ld_be32(block) != FATSO_RDB_ID_PART ||
+      !rdb_checksum_is_valid(block, 128) ||
+      ld_be32(block + 16) != FATSO_RDB_NULL_BLOCK ||
+      ld_be32(block + 128 + DE_SIZEBLOCK * 4) != 128 ||
+      ld_be32(block + 128 + DE_NUMHEADS * 4) != 1 ||
+      ld_be32(block + 128 + DE_SECSPERBLK * 4) != 1 ||
+      ld_be32(block + 128 + DE_BLKSPERTRACK * 4) != 1 ||
+      ld_be32(block + 128 + DE_LOWCYL * 4) != FATSO_HYBRID_PART_START ||
+      ld_be32(block + 128 + DE_UPPERCYL * 4) != whole_disk_count - 1 ||
+      ld_be32(block + 128 + DE_DOSTYPE * 4) != FATSO_RDB_DOSTYPE) {
+    return FALSE;
+  }
+
+  if (disk_read(0, block, FATSO_RDB_FSHD_BLOCK, 1) != RES_OK ||
+      ld_be32(block) != FATSO_RDB_ID_FSHD ||
+      !rdb_checksum_is_valid(block, 128) ||
+      ld_be32(block + 16) != FATSO_RDB_NULL_BLOCK ||
+      ld_be32(block + 32) != FATSO_RDB_DOSTYPE ||
+      ld_be32(block + 72) != FATSO_RDB_LSEG_START) {
+    return FALSE;
+  }
+
+  block_no = FATSO_RDB_LSEG_START;
+  while (block_no < FATSO_HYBRID_PART_START) {
+    ULONG next;
+
+    if (disk_read(0, block, block_no, 1) != RES_OK ||
+        ld_be32(block) != FATSO_RDB_ID_LSEG ||
+        !rdb_checksum_is_valid(block, 128)) {
+      return FALSE;
+    }
+    next = ld_be32(block + 16);
+    if (next == FATSO_RDB_NULL_BLOCK)
+      return TRUE;
+    if (next != block_no + 1)
+      return FALSE;
+    block_no = next;
+  }
+  return FALSE;
+}
+
 static int mbr_type_is_fat(UBYTE type) {
   switch (type) {
   case 0x01: /* FAT12 */
@@ -623,7 +716,7 @@ static int sector_looks_like_fat_vbr(const UBYTE *sector) {
     return TRUE;
   }
 
-  if (sector[11] == 0x00 || sector[12] == 0x00) {
+  if (sector[11] == 0x00 && sector[12] == 0x00) {
     return FALSE;
   }
 
@@ -635,17 +728,26 @@ static int sector_looks_like_fat_vbr(const UBYTE *sector) {
   return FALSE;
 }
 
-static LONG auto_select_single_mbr_partition(struct FatsoVolume *vol) {
+static LONG auto_select_single_mbr_partition(struct FatsoVolume *vol,
+                                             int *mbr_layout_present) {
   UBYTE mbr[512];
   UBYTE vbr[512];
   ULONG selected_start = 0;
   ULONG selected_count = 0;
+  ULONG whole_disk_count = vol->block_count;
   int selected = 0;
   int i;
 
-  if (vol->first_block != 0 || vol->block_count < 2) {
+  if (mbr_layout_present != NULL)
+    *mbr_layout_present = FALSE;
+  fatso_log("mbr scan first=%lu count=%lu allow=%ld", vol->first_block,
+            vol->block_count, (LONG)vol->allow_hybrid_mbr);
+  if (vol->first_block != 0)
     return 0;
-  }
+  vol->mbr_auto_selected = FALSE;
+  vol->whole_disk_block_count = 0;
+  if (vol->block_count < 2)
+    return 0;
 
   if (disk_read(0, mbr, 0, 1) != RES_OK) {
     return ERROR_SEEK_ERROR;
@@ -654,16 +756,25 @@ static LONG auto_select_single_mbr_partition(struct FatsoVolume *vol) {
   if (mbr[510] != 0x55 || mbr[511] != 0xaa) {
     return 0;
   }
-
+  if (mbr_layout_present != NULL)
+    *mbr_layout_present = TRUE;
   for (i = 0; i < 4; i++) {
     const UBYTE *entry = mbr + 446 + i * 16;
     UBYTE type = entry[4];
     ULONG start = ld_le32(entry + 8);
     ULONG count = ld_le32(entry + 12);
 
-    if (type == 0 || count == 0) {
+    if (type == 0 && count == 0) {
+      ULONG j;
+
+      for (j = 0; j < 16; j++) {
+        if (entry[j] != 0)
+          return 0;
+      }
       continue;
     }
+    if ((entry[0] != 0 && entry[0] != 0x80) || type == 0 || count == 0)
+      return 0;
 
     if (!mbr_type_is_fat(type) || start == 0 || start >= vol->block_count ||
         count > vol->block_count - start) {
@@ -675,6 +786,8 @@ static LONG auto_select_single_mbr_partition(struct FatsoVolume *vol) {
     selected_count = count;
   }
 
+  fatso_log("mbr scan selected=%ld start=%lu count=%lu", (LONG)selected,
+            selected_start, selected_count);
   if (selected != 1) {
     return 0;
   }
@@ -683,13 +796,23 @@ static LONG auto_select_single_mbr_partition(struct FatsoVolume *vol) {
     return ERROR_SEEK_ERROR;
   }
   if (!sector_looks_like_fat_vbr(vbr)) {
+    fatso_log("mbr scan vbr rejected jump=%lx sig=%lx%lx", (ULONG)vbr[0],
+              (ULONG)vbr[510], (ULONG)vbr[511]);
     return 0;
   }
+  if (disk_has_usable_fatso_hybrid(mbr, vbr, whole_disk_count) &&
+      !vol->allow_hybrid_mbr)
+    return ERROR_NO_DISK;
 
+  vol->de_copy.de_Surfaces = 1;
+  vol->de_copy.de_BlocksPerTrack = 1;
+  vol->de_copy.de_SectorPerBlock = 1;
   vol->de_copy.de_LowCyl = selected_start;
   vol->de_copy.de_HighCyl = selected_start + selected_count - 1;
   vol->first_block = selected_start;
   vol->block_count = selected_count;
+  vol->whole_disk_block_count = whole_disk_count;
+  vol->mbr_auto_selected = TRUE;
   fatso_log("mbr auto-select start=%lu count=%lu", selected_start,
             selected_count);
   return 0;
@@ -786,7 +909,13 @@ LONG fatso_ensure_mounted(struct FatsoVolume *vol) {
     return err;
   }
 
-  err = auto_select_single_mbr_partition(vol);
+  if (vol->startup_de.de_LowCyl == 0 && vol->startup_de.de_HighCyl == 0) {
+    err = fatso_disk_refresh_geometry(vol);
+    if (err != 0)
+      return err;
+  }
+
+  err = auto_select_single_mbr_partition(vol, NULL);
   if (err != 0) {
     return err;
   }
@@ -913,6 +1042,9 @@ static void reset_media_mount(struct FatsoVolume *vol) {
   fatso_disk_close(vol);
   vol->de_copy = vol->startup_de;
   vol->de = &vol->de_copy;
+  vol->whole_disk_block_count = 0;
+  vol->mbr_auto_selected = FALSE;
+  vol->allow_hybrid_mbr = FALSE;
   memset(&vol->fatfs, 0, sizeof(vol->fatfs));
   memset(&vol->fatfs_state, 0, sizeof(vol->fatfs_state));
 }
@@ -1100,325 +1232,12 @@ static void handle_info(struct FatsoVolume *vol, struct DosPacket *pkt) {
   ReplyPkt(pkt, DOSTRUE, 0);
 }
 
-static void put_be32(UBYTE *buf, ULONG offset, ULONG value) {
-  buf[offset + 0] = (UBYTE)(value >> 24);
-  buf[offset + 1] = (UBYTE)(value >> 16);
-  buf[offset + 2] = (UBYTE)(value >> 8);
-  buf[offset + 3] = (UBYTE)value;
-}
-
-static void put_le32(UBYTE *buf, ULONG offset, ULONG value) {
-  buf[offset + 0] = (UBYTE)value;
-  buf[offset + 1] = (UBYTE)(value >> 8);
-  buf[offset + 2] = (UBYTE)(value >> 16);
-  buf[offset + 3] = (UBYTE)(value >> 24);
-}
-
-static ULONG get_be32(const UBYTE *buf, ULONG offset) {
-  return ((ULONG)buf[offset + 0] << 24) | ((ULONG)buf[offset + 1] << 16) |
-         ((ULONG)buf[offset + 2] << 8) | (ULONG)buf[offset + 3];
-}
-
-static void set_rdb_checksum(UBYTE *buf, ULONG summed_longs) {
-  ULONG i;
-  ULONG sum = 0;
-
-  put_be32(buf, 8, 0);
-  for (i = 0; i < summed_longs; i++) {
-    sum += get_be32(buf, i * 4);
-  }
-  put_be32(buf, 8, 0UL - sum);
-}
-
-static void put_bstr(UBYTE *dst, ULONG size, const char *name) {
-  ULONG len = strlen(name);
-  if (len >= size) {
-    len = size - 1;
-  }
-  memset(dst, 0, size);
-  dst[0] = (UBYTE)len;
-  memcpy(&dst[1], name, len);
-}
-
-static LONG read_file_to_mem(const char *path, UBYTE **out_data,
-                             ULONG *out_size) {
-  BPTR fh;
-  UBYTE *data;
-  LONG size;
-  LONG got;
-
-  *out_data = NULL;
-  *out_size = 0;
-
-  fh = Open((STRPTR)path, MODE_OLDFILE);
-  if (fh == 0) {
-    return IoErr() != 0 ? IoErr() : ERROR_OBJECT_NOT_FOUND;
-  }
-
-  if (Seek(fh, 0, OFFSET_END) < 0) {
-    LONG err = IoErr() != 0 ? IoErr() : ERROR_OBJECT_WRONG_TYPE;
-    Close(fh);
-    return err;
-  }
-  size = Seek(fh, 0, OFFSET_CURRENT);
-  if (size <= 0 || Seek(fh, 0, OFFSET_BEGINNING) < 0) {
-    LONG err = IoErr() != 0 ? IoErr() : ERROR_OBJECT_WRONG_TYPE;
-    Close(fh);
-    return err;
-  }
-
-  data = AllocMem((ULONG)size, MEMF_PUBLIC);
-  if (data == NULL) {
-    Close(fh);
-    return ERROR_NO_FREE_STORE;
-  }
-
-  got = Read(fh, data, size);
-  Close(fh);
-  if (got != size) {
-    LONG err = got < 0 && IoErr() != 0 ? IoErr() : ERROR_READ_PROTECTED;
-    FreeMem(data, (ULONG)size);
-    return err;
-  }
-
-  *out_data = data;
-  *out_size = (ULONG)size;
-  return 0;
-}
-
-static void build_format_rdb_block(UBYTE *buf, ULONG total_sectors,
-                                   ULONG high_rdsk_block) {
-  memset(buf, 0, 512);
-  put_be32(buf, 0, FATSO_RDB_ID_RDSK);
-  put_be32(buf, 4, 64);
-  put_be32(buf, 12, 7);
-  put_be32(buf, 16, 512);
-  put_be32(buf, 20,
-           0x00000007); /* RDBFF_LAST | RDBFF_LASTLUN | RDBFF_LASTTID */
-  put_be32(buf, 24, FATSO_RDB_NULL_BLOCK);
-  put_be32(buf, 28, 1);
-  put_be32(buf, 32, FATSO_RDB_FSHD_BLOCK);
-  put_be32(buf, 36, FATSO_RDB_NULL_BLOCK);
-  put_be32(buf, 40, FATSO_RDB_NULL_BLOCK);
-  put_be32(buf, 44, FATSO_RDB_NULL_BLOCK);
-  put_be32(buf, 48, FATSO_RDB_NULL_BLOCK);
-  put_be32(buf, 52, FATSO_RDB_NULL_BLOCK);
-  put_be32(buf, 56, FATSO_RDB_NULL_BLOCK);
-  put_be32(buf, 60, FATSO_RDB_NULL_BLOCK);
-  put_be32(buf, 64, total_sectors);
-  put_be32(buf, 68, 1);
-  put_be32(buf, 72, 1);
-  put_be32(buf, 76, 0);
-  put_be32(buf, 80, total_sectors - 1);
-  put_be32(buf, 128, 0);
-  put_be32(buf, 132, FATSO_HYBRID_PART_START - 1);
-  put_be32(buf, 136, FATSO_HYBRID_PART_START);
-  put_be32(buf, 140, total_sectors - 1);
-  put_be32(buf, 144, 1);
-  put_be32(buf, 148, 0);
-  put_be32(buf, 152, high_rdsk_block);
-  memcpy(buf + 160, "FATSO   ", 8);
-  memcpy(buf + 168, "HYBRID-FORMAT   ", 16);
-  memcpy(buf + 184, "0001", 4);
-  memcpy(buf + 188, "FATSO   ", 8);
-  memcpy(buf + 196, "FORMAT          ", 16);
-  memcpy(buf + 212, "0001", 4);
-  set_rdb_checksum(buf, 64);
-}
-
-static void build_format_part_block(UBYTE *buf, ULONG part_start,
-                                    ULONG part_sectors, const char *name) {
-  UBYTE *env;
-
-  memset(buf, 0, 512);
-  put_be32(buf, 0, FATSO_RDB_ID_PART);
-  put_be32(buf, 4, 128);
-  put_be32(buf, 12, 7);
-  put_be32(buf, 16, FATSO_RDB_NULL_BLOCK);
-  put_be32(buf, 20, 0); /* Data partition: automount, but not bootable. */
-  put_be32(buf, 32, 0);
-  put_bstr(buf + 36, 32, name);
-
-  env = buf + 128;
-  put_be32(env, DE_TABLESIZE * 4, 16);
-  put_be32(env, DE_SIZEBLOCK * 4, 128);
-  put_be32(env, DE_SECORG * 4, 0);
-  put_be32(env, DE_NUMHEADS * 4, 1);
-  put_be32(env, DE_SECSPERBLK * 4, 1);
-  put_be32(env, DE_BLKSPERTRACK * 4, 1);
-  put_be32(env, DE_RESERVEDBLKS * 4, 2);
-  put_be32(env, DE_PREFAC * 4, 0);
-  put_be32(env, DE_INTERLEAVE * 4, 0);
-  put_be32(env, DE_LOWCYL * 4, part_start);
-  put_be32(env, DE_UPPERCYL * 4, part_start + part_sectors - 1);
-  put_be32(env, DE_NUMBUFFERS * 4, 30);
-  put_be32(env, DE_BUFMEMTYPE * 4, MEMF_PUBLIC);
-  put_be32(env, DE_MAXTRANSFER * 4, 0x1fe00);
-  put_be32(env, DE_MASK * 4, 0x7ffffffe);
-  put_be32(env, DE_BOOTPRI * 4, 0xfffffff6UL);
-  put_be32(env, DE_DOSTYPE * 4, FATSO_RDB_DOSTYPE);
-  set_rdb_checksum(buf, 128);
-}
-
-static void build_format_fshd_block(UBYTE *buf) {
-  memset(buf, 0, 512);
-  put_be32(buf, 0, FATSO_RDB_ID_FSHD);
-  put_be32(buf, 4, 128);
-  put_be32(buf, 12, 7);
-  put_be32(buf, 16, FATSO_RDB_NULL_BLOCK);
-  put_be32(buf, 20, 0);
-  put_be32(buf, 32, FATSO_RDB_DOSTYPE);
-  put_be32(buf, 36, FATSO_FS_VERSION);
-  put_be32(buf, 40, FATSO_FS_PATCHFLAGS);
-  put_be32(buf, 44, 0);
-  put_be32(buf, 48, 0);
-  put_be32(buf, 52, 0);
-  put_be32(buf, 56, 0);
-  put_be32(buf, 60, 16384);
-  put_be32(buf, 64, 10);
-  put_be32(buf, 68, 0);
-  put_be32(buf, 72, FATSO_RDB_LSEG_START);
-  put_be32(buf, 76, 0xffffffffUL);
-  set_rdb_checksum(buf, 128);
-}
-
-static void build_format_lseg_block(UBYTE *buf, ULONG next_block,
-                                    const UBYTE *payload, ULONG payload_size) {
-  memset(buf, 0, 512);
-  put_be32(buf, 0, FATSO_RDB_ID_LSEG);
-  put_be32(buf, 4, 128);
-  put_be32(buf, 12, 7);
-  put_be32(buf, 16, next_block);
-  if (payload_size != 0) {
-    memcpy(buf + 20, payload, payload_size);
-  }
-  set_rdb_checksum(buf, 128);
-}
-
-static void build_format_mbr_entry(UBYTE *entry, UBYTE type, ULONG start,
-                                   ULONG count) {
-  memset(entry, 0, 16);
-  entry[1] = 0xfe;
-  entry[2] = 0xff;
-  entry[3] = 0xff;
-  entry[4] = type;
-  entry[5] = 0xfe;
-  entry[6] = 0xff;
-  entry[7] = 0xff;
-  put_le32(entry, 8, start);
-  put_le32(entry, 12, count);
-}
-
-static LONG promote_whole_disk_to_hybrid(struct FatsoVolume *vol, BYTE fmt) {
-  UBYTE block[512];
-  UBYTE mbr_type;
-  const char *rdb_name;
-  ULONG total_sectors;
-  ULONG part_sectors;
-  UBYTE *handler_data;
-  ULONG handler_size;
-  ULONG lseg_count;
-  ULONG lseg_index;
-  ULONG lseg_end;
-  DRESULT dr;
-  LONG err;
-
-  if (vol->first_block != 0 ||
-      vol->block_count <= FATSO_HYBRID_PART_START + 1024) {
-    return 0;
-  }
-
-  if (fmt & FM_EXFAT) {
-    mbr_type = FATSO_MBR_TYPE_EXFAT_NTFS;
-    rdb_name = "EXFAT";
-  } else if (fmt & FM_FAT32) {
-    mbr_type = FATSO_MBR_TYPE_FAT32_LBA;
-    rdb_name = "FAT32";
-  } else {
-    return 0;
-  }
-
-  total_sectors = vol->block_count;
-  part_sectors = total_sectors - FATSO_HYBRID_PART_START;
-
-  err = read_file_to_mem(FATSO_HANDLER_PATH, &handler_data, &handler_size);
-  if (err != 0) {
-    fatso_log("format hybrid: could not read %s err=%ld", FATSO_HANDLER_PATH,
-              err);
-    return err;
-  }
-
-  lseg_count =
-      (handler_size + FATSO_RDB_LSEG_PAYLOAD - 1) / FATSO_RDB_LSEG_PAYLOAD;
-  if (lseg_count == 0) {
-    FreeMem(handler_data, handler_size);
-    return ERROR_OBJECT_WRONG_TYPE;
-  }
-  lseg_end = FATSO_RDB_LSEG_START + lseg_count - 1;
-  if (lseg_end >= FATSO_HYBRID_PART_START) {
-    FreeMem(handler_data, handler_size);
-    return ERROR_NO_FREE_STORE;
-  }
-
-  build_format_part_block(block, FATSO_HYBRID_PART_START, part_sectors,
-                          rdb_name);
-  dr = disk_write(0, block, 1, 1);
-  if (dr != RES_OK) {
-    FreeMem(handler_data, handler_size);
-    return ERROR_SEEK_ERROR;
-  }
-
-  build_format_fshd_block(block);
-  dr = disk_write(0, block, FATSO_RDB_FSHD_BLOCK, 1);
-  if (dr != RES_OK) {
-    FreeMem(handler_data, handler_size);
-    return ERROR_SEEK_ERROR;
-  }
-
-  for (lseg_index = 0; lseg_index < lseg_count; lseg_index++) {
-    ULONG block_no = FATSO_RDB_LSEG_START + lseg_index;
-    ULONG offset = lseg_index * FATSO_RDB_LSEG_PAYLOAD;
-    ULONG remain = handler_size - offset;
-    ULONG chunk =
-        remain > FATSO_RDB_LSEG_PAYLOAD ? FATSO_RDB_LSEG_PAYLOAD : remain;
-    ULONG next =
-        lseg_index + 1 < lseg_count ? block_no + 1 : FATSO_RDB_NULL_BLOCK;
-
-    build_format_lseg_block(block, next, handler_data + offset, chunk);
-    dr = disk_write(0, block, block_no, 1);
-    if (dr != RES_OK) {
-      FreeMem(handler_data, handler_size);
-      return ERROR_SEEK_ERROR;
-    }
-  }
-  FreeMem(handler_data, handler_size);
-
-  build_format_rdb_block(block, total_sectors, lseg_end);
-  build_format_mbr_entry(block + 446, mbr_type, FATSO_HYBRID_PART_START,
-                         part_sectors);
-  block[510] = 0x55;
-  block[511] = 0xaa;
-  dr = disk_write(0, block, 0, 1);
-  if (dr != RES_OK) {
-    return ERROR_SEEK_ERROR;
-  }
-
-  err = fatso_disk_sync(vol);
-  if (err != 0) {
-    return err;
-  }
-
-  vol->de_copy.de_LowCyl = FATSO_HYBRID_PART_START;
-  vol->de_copy.de_HighCyl = total_sectors - 1;
-  vol->first_block = FATSO_HYBRID_PART_START;
-  vol->block_count = part_sectors;
-  return 0;
-}
-
 static BYTE format_mode_from_dostype(ULONG dostype, BYTE existing_fs_type) {
   switch (dostype) {
   case FATSO_FORMAT_DOSTYPE_FAT:
     return FM_FAT | FM_FAT32 | FM_SFD;
+  case FATSO_FORMAT_DOSTYPE_FAT1216:
+    return FM_FAT | FM_SFD;
   case FATSO_FORMAT_DOSTYPE_FAT32:
     return FM_FAT32 | FM_SFD;
   case FATSO_FORMAT_DOSTYPE_EXFAT:
@@ -1445,11 +1264,11 @@ static const char *format_mode_name(BYTE fmt) {
   if (fmt & FM_EXFAT) {
     return "exFAT";
   }
-  if (fmt & FM_FAT32) {
-    return "FAT32";
-  }
   if ((fmt & (FM_FAT | FM_FAT32)) == (FM_FAT | FM_FAT32)) {
     return "FAT12/FAT16/FAT32";
+  }
+  if (fmt & FM_FAT32) {
+    return "FAT32";
   }
   return "FAT12/FAT16";
 }
@@ -1509,6 +1328,7 @@ static void handle_format(struct FatsoVolume *vol, struct DosPacket *pkt) {
   LONG err;
   BYTE fmt;
   BYTE fs_type;
+  BYTE existing_fs_type;
   BYTE *format_work;
 
   if (fatso_has_user_objects(vol)) {
@@ -1530,7 +1350,8 @@ static void handle_format(struct FatsoVolume *vol, struct DosPacket *pkt) {
     return;
   }
 
-  fmt = format_mode_from_dostype((ULONG)pkt->dp_Arg2, mounted_fs_type(vol));
+  existing_fs_type = mounted_fs_type(vol);
+  fmt = format_mode_from_dostype((ULONG)pkt->dp_Arg2, existing_fs_type);
   if (!fatso_validate_volume_label(converted_label, sizeof(converted_label),
                                    label, (fmt & FM_EXFAT) != 0) ||
       strlen(converted_label) + 3 >= sizeof(fatfs_label)) {
@@ -1538,19 +1359,25 @@ static void handle_format(struct FatsoVolume *vol, struct DosPacket *pkt) {
     return;
   }
   fatso_log("format label=%s dostype=%lx existing=%s mode=%s", label,
-            pkt->dp_Arg2, fs_type_name(mounted_fs_type(vol)),
+            pkt->dp_Arg2, fs_type_name(existing_fs_type),
             format_mode_name(fmt));
+
+  format_work = AllocMem(FATSO_FORMAT_WORK_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
+  if (format_work == NULL) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
+    return;
+  }
 
   if (vol->mounted) {
     f_unmount(FATSO_FATFS_DRIVE);
     vol->mounted = FALSE;
   }
 
-  err = promote_whole_disk_to_hybrid(vol, fmt);
-  if (err != 0) {
-    ReplyPkt(pkt, DOSFALSE, err);
-    return;
-  }
+  /* Filesystem handlers must not call DOS pathname APIs while servicing a
+     packet. In particular, constructing a self-contained hybrid here would
+     require reading L:fatso and can reenter dos.library. Keep ACTION_FORMAT
+     strictly scoped to the already selected volume; use the standalone
+     formatter's explicitly confirmed hybrid mode for topology changes. */
 
   memset(&opt, 0, sizeof(opt));
   opt.fmt = fmt;
@@ -1558,11 +1385,6 @@ static void handle_format(struct FatsoVolume *vol, struct DosPacket *pkt) {
   opt.align = 1;
   opt.n_root = 512;
   opt.au_size = 0;
-  format_work = AllocMem(FATSO_FORMAT_WORK_SIZE, MEMF_PUBLIC | MEMF_CLEAR);
-  if (format_work == NULL) {
-    ReplyPkt(pkt, DOSFALSE, ERROR_NO_FREE_STORE);
-    return;
-  }
   fres = f_mkfs(FATSO_FATFS_DRIVE, &opt, format_work, FATSO_FORMAT_WORK_SIZE);
   FreeMem(format_work, FATSO_FORMAT_WORK_SIZE);
 
@@ -1993,6 +1815,73 @@ static void handle_startup(struct FatsoVolume *vol, struct DosPacket *pkt) {
   }
 }
 
+static void handle_query_handler(struct FatsoVolume *vol,
+                                 struct DosPacket *pkt) {
+  if (pkt->dp_Arg1 != (LONG)vol->device_node ||
+      pkt->dp_Arg2 != FATSO_QUERY_TOKEN) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_BAD_NUMBER);
+    return;
+  }
+  ReplyPkt(pkt, FATSO_QUERY_RESULT, 0);
+}
+
+static void handle_query_io_status(struct FatsoVolume *vol,
+                                   struct DosPacket *pkt) {
+  struct FatsoIOStatus *status = (struct FatsoIOStatus *)pkt->dp_Arg3;
+  ULONG size = (ULONG)pkt->dp_Arg4;
+  ULONG start = (ULONG)status;
+  ULONG end;
+  ULONG offset;
+  ULONG write_size = size < sizeof(*status) ? size : sizeof(*status);
+  struct FatsoIOStatus snapshot;
+
+  if (pkt->dp_Arg1 != (LONG)vol->device_node ||
+      pkt->dp_Arg2 != FATSO_IO_STATUS_TOKEN || status == NULL ||
+      (start & 1UL) != 0 || size < FATSO_IO_STATUS_V1_SIZE ||
+      start > 0xffffffffUL - (write_size - 1)) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_BAD_NUMBER);
+    return;
+  }
+  end = start + write_size - 1;
+  for (offset = 0; offset < write_size; offset += 2) {
+    if (TypeOfMem((APTR)(start + offset)) == 0) {
+      ReplyPkt(pkt, DOSFALSE, ERROR_BAD_NUMBER);
+      return;
+    }
+  }
+  if (TypeOfMem((APTR)end) == 0) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_BAD_NUMBER);
+    return;
+  }
+
+  memset(&snapshot, 0, sizeof(snapshot));
+  snapshot.magic = FATSO_IO_STATUS_MAGIC;
+  snapshot.size = sizeof(snapshot);
+  snapshot.version = FATSO_IO_STATUS_VERSION;
+  snapshot.last_command = vol->last_io_command;
+  snapshot.last_error = vol->last_io_error;
+  snapshot.last_offset_high = vol->last_io_offset_high;
+  snapshot.fallback_count = vol->io64_fallback_count;
+  snapshot.nsd_read64_support = vol->nsd_read64_support;
+  snapshot.nsd_write64_support = vol->nsd_write64_support;
+  snapshot.nsd_extended_read64_support = vol->nsd_extended_read64_support;
+  snapshot.nsd_extended_write64_support = vol->nsd_extended_write64_support;
+  snapshot.legacy_read64_support = vol->legacy_read64_support;
+  snapshot.legacy_write64_support = vol->legacy_write64_support;
+  snapshot.media_removable = vol->media_removable;
+  snapshot.last_was_64bit = vol->last_io_was_64bit;
+  snapshot.first_block = vol->first_block;
+  snapshot.block_count = vol->block_count;
+  snapshot.media_error = vol->media_error;
+  snapshot.fs_type = vol->fatfs.fs_type;
+  snapshot.mounted = vol->mounted;
+  snapshot.read_only = vol->read_only != 0;
+  snapshot.inhibited = vol->inhibited;
+  strncpy(snapshot.release, FATSO_VERSION, sizeof(snapshot.release) - 1);
+  memcpy(status, &snapshot, write_size);
+  ReplyPkt(pkt, DOSTRUE, 0);
+}
+
 static void handle_set_presentation_name(struct FatsoVolume *vol,
                                          struct DosPacket *pkt) {
   const char *name = (const char *)pkt->dp_Arg3;
@@ -2077,7 +1966,9 @@ static void handle_packet(struct FatsoVolume *vol, struct DosPacket *pkt,
       pkt->dp_Type != ACTION_FORMAT && pkt->dp_Type != ACTION_DIE &&
       pkt->dp_Type != ACTION_STARTUP &&
       pkt->dp_Type != FATSO_ACTION_DETACH_RDB_NODE &&
-      pkt->dp_Type != FATSO_ACTION_SET_PRESENTATION_NAME) {
+      pkt->dp_Type != FATSO_ACTION_SET_PRESENTATION_NAME &&
+      pkt->dp_Type != FATSO_ACTION_QUERY_HANDLER &&
+      pkt->dp_Type != FATSO_ACTION_QUERY_IO_STATUS) {
     ReplyPkt(pkt, DOSFALSE, ERROR_DEVICE_NOT_MOUNTED);
     return;
   }
@@ -2104,6 +1995,14 @@ static void handle_packet(struct FatsoVolume *vol, struct DosPacket *pkt,
 
   case FATSO_ACTION_SET_PRESENTATION_NAME:
     handle_set_presentation_name(vol, pkt);
+    break;
+
+  case FATSO_ACTION_QUERY_HANDLER:
+    handle_query_handler(vol, pkt);
+    break;
+
+  case FATSO_ACTION_QUERY_IO_STATUS:
+    handle_query_io_status(vol, pkt);
     break;
 
   case ACTION_INHIBIT:

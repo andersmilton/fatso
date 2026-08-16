@@ -61,7 +61,8 @@ static uint8_t power_of_two_shift(uint32_t value) {
   return shift;
 }
 
-static int sector_looks_like_exfat(const uint8_t *sector) {
+static int sector_looks_like_exfat(const uint8_t *sector,
+                                   struct FatsoMediaInfo *result) {
   uint8_t sector_shift = sector[108];
   uint8_t cluster_shift = sector[109];
   uint32_t total_sectors = load_le32(sector + 72);
@@ -100,10 +101,13 @@ static int sector_looks_like_exfat(const uint8_t *sector) {
   available_data_sectors = total_sectors - data_offset;
   if (cluster_count > (available_data_sectors >> cluster_shift))
     return 0;
+  result->total_sectors = total_sectors;
+  result->type = FATSO_FS_EXFAT;
   return 1;
 }
 
-static int sector_looks_like_classic_fat(const uint8_t *sector) {
+static int sector_looks_like_classic_fat(const uint8_t *sector,
+                                         struct FatsoMediaInfo *result) {
   uint32_t sectors_per_cluster = sector[13];
   uint32_t reserved_sectors = load_le16(sector + 14);
   uint32_t fat_count = sector[16];
@@ -184,18 +188,130 @@ static int sector_looks_like_classic_fat(const uint8_t *sector) {
     required_fat_bytes = fat_entries + (fat_entries >> 1) + (fat_entries & 1);
   }
   required_fat_sectors = (required_fat_bytes + 511) >> 9;
-  return fat_sectors >= required_fat_sectors;
+  if (fat_sectors < required_fat_sectors)
+    return 0;
+
+  result->total_sectors = total_sectors;
+  result->sectors_per_track = load_le16(sector + 24);
+  result->heads = load_le16(sector + 26);
+  result->has_chs = result->heads != 0 && result->sectors_per_track != 0;
+  result->type =
+      fat32 ? FATSO_FS_FAT32
+            : (cluster_count > FATSO_MAX_FAT12_CLUSTERS ? FATSO_FS_FAT16
+                                                        : FATSO_FS_FAT12);
+  return 1;
 }
 
-int fatso_sector_is_fat(const uint8_t *sector) {
-  if (sector[510] != 0x55 || sector[511] != 0xaa)
+static void clear_media_info(struct FatsoMediaInfo *result) {
+  result->total_sectors = 0;
+  result->heads = 0;
+  result->sectors_per_track = 0;
+  result->has_chs = 0;
+  result->type = FATSO_FS_UNKNOWN;
+}
+
+static void clear_logical_geometry(struct FatsoLogicalGeometry *result) {
+  result->sector_size = 0;
+  result->total_sectors = 0;
+  result->cylinders = 0;
+  result->cylinder_sectors = 0;
+  result->heads = 0;
+  result->track_sectors = 0;
+}
+
+static int divide_exact_u32(uint32_t dividend, uint32_t divisor,
+                            uint32_t *quotient) {
+  uint32_t result = 0;
+  uint32_t remainder = 0;
+  uint8_t bit = 32;
+
+  if (divisor == 0 || divisor > 0x80000000UL)
+    return 0;
+  while (bit-- != 0) {
+    remainder = (remainder << 1) | ((dividend >> bit) & 1U);
+    if (remainder >= divisor) {
+      remainder -= divisor;
+      result |= 1UL << bit;
+    }
+  }
+  if (remainder != 0)
+    return 0;
+  *quotient = result;
+  return result != 0;
+}
+
+int fatso_classify_sector(const uint8_t *sector,
+                          struct FatsoMediaInfo *result) {
+  struct FatsoMediaInfo parsed;
+  int valid = 0;
+
+  clear_media_info(&parsed);
+  if (result != 0)
+    clear_media_info(result);
+  if (sector == 0 || sector[510] != 0x55 || sector[511] != 0xaa)
     return 0;
   if (bytes_equal(sector,
                   "\xeb\x76\x90"
                   "EXFAT   ",
-                  11))
-    return sector_looks_like_exfat(sector);
-  if (sector[0] != 0xeb && sector[0] != 0xe9 && sector[0] != 0xe8)
+                  11)) {
+    valid = sector_looks_like_exfat(sector, &parsed);
+  } else if (sector[0] == 0xeb || sector[0] == 0xe9 || sector[0] == 0xe8) {
+    valid = sector_looks_like_classic_fat(sector, &parsed);
+  }
+  if (valid && result != 0)
+    *result = parsed;
+  return valid;
+}
+
+int fatso_sector_is_fat(const uint8_t *sector) {
+  return fatso_classify_sector(sector, 0);
+}
+
+int fatso_build_logical_geometry(const struct FatsoMediaInfo *media,
+                                 uint32_t physical_sector_size,
+                                 uint32_t physical_total_sectors,
+                                 struct FatsoLogicalGeometry *result) {
+  uint32_t cylinder_sectors;
+
+  if (result == 0)
     return 0;
-  return sector_looks_like_classic_fat(sector);
+  clear_logical_geometry(result);
+  if (media == 0 || media->total_sectors == 0 ||
+      media->total_sectors > FATSO_CLASSIC_MAX_SECTORS ||
+      physical_sector_size != FATSO_CLASSIFY_SECTOR_SIZE ||
+      physical_total_sectors < media->total_sectors) {
+    return 0;
+  }
+
+  result->sector_size = FATSO_CLASSIFY_SECTOR_SIZE;
+  result->total_sectors = media->total_sectors;
+  if (media->has_chs && media->heads != 0 && media->sectors_per_track != 0) {
+    cylinder_sectors = media->heads * media->sectors_per_track;
+    if (cylinder_sectors != 0 &&
+        divide_exact_u32(media->total_sectors, cylinder_sectors,
+                         &result->cylinders)) {
+      result->heads = media->heads;
+      result->track_sectors = media->sectors_per_track;
+      result->cylinder_sectors = cylinder_sectors;
+      return 1;
+    }
+  }
+
+  result->heads = 1;
+  result->track_sectors = 1;
+  result->cylinder_sectors = 1;
+  result->cylinders = media->total_sectors;
+  return 1;
+}
+
+int fatso_logical_byte_range_valid(uint32_t total_sectors, uint32_t offset,
+                                   uint32_t length) {
+  uint32_t last;
+
+  if (length == 0)
+    return 1;
+  if (total_sectors == 0 || length - 1 > UINT32_MAX - offset)
+    return 0;
+  last = offset + length - 1;
+  return (last / FATSO_CLASSIFY_SECTOR_SIZE) < total_sectors;
 }

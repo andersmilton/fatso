@@ -34,6 +34,8 @@ HOSTCFLAGS ?= -std=c99 -O2 -Wall -Wextra -Werror -D_FILE_OFFSET_BITS=64
 VERSION := $(shell cat VERSION)
 DIST_DIR := dist/fatso-$(VERSION)
 DIST_LHA := dist/fatso-$(VERSION).lha
+DIAG_DIST_DIR := dist/fatso-diag-$(VERSION)
+DIAG_DIST_LHA := dist/fatso-diag-$(VERSION).lha
 
 FATFS_DIR := third_party/fatfs
 FATFS_SRC := $(FATFS_DIR)/source
@@ -76,27 +78,20 @@ HANDLER_STARTUP_OBJ = build/handler_startup.o
 DEVICE_STARTUP_OBJ = build/fatso_device_startup.o
 DEVICE_OBJ = build/fatso_device.o
 DEVICE_CLASSIFY_OBJ = build/fatso_media_classify.o
+TEST_DEVICE_STARTUP_OBJ = build/fatso_test_device_startup.o
+TEST_DEVICE_OBJ = build/fatso_test_device.o
 
-PROBE_OBJS = \
-	build/probe_dispatch.o \
-	build/probe_io.o \
-	build/probe_device_queue.o \
-	build/probe_device_route.o \
-	build/probe_device_hook.o \
-	build/probe_fatfs.o \
-	build/probe_partscan.o \
-	build/probe_rdbscan.o \
-	build/probe_dntrace.o \
-	build/probe_fsrestrace.o \
-	build/probe_voltrace.o \
-	build/probe_dostest.o \
-	build/probe_epoch.o \
-	build/probe_wbtrace.o
+DIAG_TOOLS = build/fatso-diag build/fatso-check build/fatso-fstest \
+	build/fatso-devtest build/fatso-inspect build/fatso-wbtest
+INSTALLER_ICONS = icons/Install-fatso.info icons/Install-fatso-diag.info
 
-.PHONY: all check-fatfs-submodule check-overflow clean release diag debug \
-	debug-break debug-break-image device-proof test-images test-images-repro unsafe-log
+.PHONY: all check-fatfs-submodule check-overflow clean release release-diag \
+	release-all diag diag-tools debug debug-break debug-break-image \
+	device-proof test-device test-images test-images-repro unsafe-log
 
-all: check-fatfs-submodule build/fatso build/fatso-probe build/fatso-format build/fatso-mount build/fatso-disco
+all: check-fatfs-submodule build/fatso build/fatso-format build/fatso-mount
+
+diag-tools: $(DIAG_TOOLS)
 
 check-fatfs-submodule:
 	@test "`git -C $(FATFS_DIR) rev-parse HEAD 2>/dev/null`" = "$(FATFS_REV)" || { \
@@ -122,8 +117,8 @@ build/version.h: VERSION | build
 	  echo '#define FATSO_VERSION_H'; \
 	  echo "#define FATSO_VERSION \"$$ver\""; \
 	  echo '#define FATSO_AMIGA_VERSION "0.1"'; \
-	  echo '#define FATSO_VERSION_DATE "13.08.2026"'; \
-	  echo '#define FATSO_VER_STRING "$$VER: fatso 0.1 (13.08.2026) fatso '""$$ver""'"'; \
+	  echo '#define FATSO_VERSION_DATE "16.08.2026"'; \
+	  echo '#define FATSO_VER_STRING "$$VER: fatso 0.1 (16.08.2026) fatso '""$$ver""'"'; \
 	  echo '#endif'; \
 	} > $@
 
@@ -183,6 +178,23 @@ $(DEVICE_CLASSIFY_OBJ): src/device/fatso_media_classify.c src/device/fatso_media
 build/fatso.device: $(DEVICE_STARTUP_OBJ) $(DEVICE_OBJ) $(DEVICE_CLASSIFY_OBJ)
 	$(CC) $(DEVICE_LDFLAGS) $(DEVICE_STARTUP_OBJ) $(DEVICE_OBJ) $(DEVICE_CLASSIFY_OBJ) -o $@
 
+build/fatso_test_device_startup.o: src/test_device/fatso_test_device_startup.S | build
+	$(CC) $(CPPFLAGS) $(ASFLAGS) -c $< -o $@
+
+build/fatso_test_device.o: src/test_device/fatso_test_device.c src/test_device/fatso_test_device.h build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+build/fatso-test.device: $(TEST_DEVICE_STARTUP_OBJ) $(TEST_DEVICE_OBJ)
+	$(CC) $(DEVICE_LDFLAGS) $(TEST_DEVICE_STARTUP_OBJ) $(TEST_DEVICE_OBJ) -o $@
+
+build/fatso-devproxy: src/probe/device_proxy.c src/test_device/fatso_test_device.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $< -o $@
+
+build/fatso-iostatus: src/probe/iostatus.c src/fatso.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $< -o $@
+
+test-device: build/fatso-test.device build/fatso-devtest build/fatso-check build/fatso-devproxy build/fatso-iostatus
+
 build/device-classify-test: src/host/device_classify_test.c src/device/fatso_media_classify.c src/device/fatso_media_classify.h | build
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc src/host/device_classify_test.c src/device/fatso_media_classify.c -o $@
 
@@ -190,8 +202,23 @@ device-proof: build/fatso.device build/device-classify-test
 	build/device-classify-test
 
 
-build/probe_dispatch.o: src/probe/probe_dispatch.c $(FATSO_HEADER_DEPS) build/version.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/probe/probe_dispatch.c -o $@
+build/diag.o: src/probe/diag.c build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+build/check_dispatch.o: src/probe/check_dispatch.c build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+build/fstest_dispatch.o: src/probe/fstest_dispatch.c $(FATSO_HEADER_DEPS) build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+build/devtest_dispatch.o: src/probe/devtest_dispatch.c build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+build/inspect_dispatch.o: src/probe/inspect_dispatch.c $(FATSO_HEADER_DEPS) build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+build/wbtest_dispatch.o: src/probe/wbtest_dispatch.c build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 build/probe_io.o: src/probe/probe.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_io_main -c src/probe/probe.c -o $@
@@ -232,15 +259,50 @@ build/probe_epoch.o: src/probe/epoch.c | build
 build/probe_wbtrace.o: src/probe/wbtrace.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_wbtrace_main -c src/probe/wbtrace.c -o $@
 
-build/fatso-probe: $(PROBE_OBJS) build/amiga_diskio.o build/io_limits.o build/debuglog.o build/charset.o build/ffsystem_amiga.o build/ff.o build/ffunicode.o | build
-	$(CC) $(LDFLAGS) $(PROBE_OBJS) build/amiga_diskio.o build/io_limits.o build/debuglog.o build/charset.o build/ffsystem_amiga.o build/ff.o build/ffunicode.o -o $@
+build/probe_iostatus.o: src/probe/iostatus.c $(FATSO_HEADER_DEPS) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_iostatus_main -c src/probe/iostatus.c -o $@
 
-build/fatso-format: src/tool/format.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c \
-		src/debuglog.c src/charset.c src/ffsystem_amiga.c build/ff.o \
-		build/ffunicode.o build/io_limits.o build/version.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/tool/format.c \
+build/probe_device_proxy.o: src/probe/device_proxy.c src/test_device/fatso_test_device.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_device_proxy_main -c src/probe/device_proxy.c -o $@
+
+build/fatso-diag: build/diag.o | build
+	$(CC) $(LDFLAGS) $< -o $@
+
+build/fatso-check: build/check_dispatch.o build/probe_iostatus.o | build
+	$(CC) $(LDFLAGS) $^ -o $@
+
+build/fatso-fstest: build/fstest_dispatch.o build/probe_fatfs.o build/probe_dostest.o \
+		build/amiga_diskio.o build/io_limits.o build/debuglog.o build/charset.o \
+		build/ffsystem_amiga.o build/ff.o build/ffunicode.o | build
+	$(CC) $(LDFLAGS) $^ -o $@
+
+build/fatso-devtest: build/devtest_dispatch.o build/probe_io.o \
+		build/probe_device_queue.o build/probe_device_route.o \
+		build/probe_device_hook.o build/probe_device_proxy.o | build
+	$(CC) $(LDFLAGS) $^ -o $@
+
+build/fatso-inspect: build/inspect_dispatch.o build/probe_partscan.o \
+		build/probe_rdbscan.o build/probe_dntrace.o build/probe_fsrestrace.o \
+		build/probe_voltrace.o build/amiga_diskio.o build/io_limits.o \
+		build/debuglog.o | build
+	$(CC) $(LDFLAGS) $^ -o $@
+
+build/fatso-wbtest: build/wbtest_dispatch.o build/probe_epoch.o \
+		build/probe_wbtrace.o | build
+	$(CC) $(LDFLAGS) $^ -o $@
+
+build/format_mirror_rdb.o: src/tool/mirror_rdb.c $(FATSO_HEADER_DEPS) \
+		src/device/fatso_media_classify.h build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_format_mirror_rdb_main -c $< -o $@
+
+build/fatso-format: src/tool/format.c build/format_mirror_rdb.o $(FATSO_HEADER_DEPS) \
 		src/amiga_diskio.c src/debuglog.c src/charset.c src/ffsystem_amiga.c \
-		build/io_limits.o build/ff.o build/ffunicode.o -o $@
+		$(DEVICE_CLASSIFY_OBJ) build/ff.o build/ffunicode.o build/io_limits.o \
+		build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/tool/format.c \
+		build/format_mirror_rdb.o src/amiga_diskio.c src/debuglog.c src/charset.c \
+		src/ffsystem_amiga.c $(DEVICE_CLASSIFY_OBJ) build/io_limits.o build/ff.o \
+		build/ffunicode.o -o $@
 
 build/fatso-addfs: src/mount/addfs.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount/addfs.c -o $@
@@ -251,8 +313,6 @@ build/fatso-patchdn: src/mount/patchdn.c | build
 build/fatso-mount: src/mount/mount.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c build/io_limits.o build/version.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount/mount.c src/amiga_diskio.c build/io_limits.o -o $@
 
-build/fatso-disco: src/tool/disco.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c build/io_limits.o build/version.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/tool/disco.c src/amiga_diskio.c build/io_limits.o -o $@
 
 build/io-limits-test: src/host/io_limits_test.c src/io_limits.c src/io_limits.h | build
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc src/host/io_limits_test.c src/io_limits.c -o $@
@@ -278,14 +338,18 @@ test-images-repro: build/fatso-host-format build/fatso
 	done
 	@echo "test-image regeneration is byte-for-byte reproducible"
 
-release: clean all
+$(INSTALLER_ICONS): VERSION icons/fatso.info icons/fatso-diag.info tools/make_installer_icons.py
+	$(PYTHON) tools/make_installer_icons.py icons
+
+release: all icons/Install-fatso.info
 	rm -rf $(DIST_DIR) $(DIST_DIR).info $(DIST_LHA)
 	mkdir -p $(DIST_DIR)/C $(DIST_DIR)/L $(DIST_DIR)/DOSDrivers/MBR $(DIST_DIR)/DOSDrivers/Examples
 	cp icons/fatso-drawer.info $(DIST_DIR).info
 	cp build/fatso $(DIST_DIR)/L/fatso
-	cp build/fatso-format build/fatso-probe build/fatso-mount build/fatso-disco $(DIST_DIR)/C/
+	cp build/fatso-format build/fatso-mount $(DIST_DIR)/C/
 	cp icons/fatso-mount.info $(DIST_DIR)/C/fatso-mount.info
 	cp VERSION LICENSE THIRD_PARTY_NOTICES docs/fatso.guide docs/fatso.guide.info scripts/Install-fatso $(DIST_DIR)/
+	cp icons/Install-fatso.info $(DIST_DIR)/Install-fatso.info
 	cp misc/DOSDrivers/FAT12 misc/DOSDrivers/FAT16 misc/DOSDrivers/FAT32 misc/DOSDrivers/EXFAT $(DIST_DIR)/DOSDrivers/
 	cp misc/DOSDrivers/MBR/MBR12 misc/DOSDrivers/MBR/MBR16 misc/DOSDrivers/MBR/MBR32 misc/DOSDrivers/MBR/MBREXF $(DIST_DIR)/DOSDrivers/MBR/
 	cp $(NDK32_ROOT)/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR12.info
@@ -301,16 +365,29 @@ release: clean all
 	cp misc/DOSDrivers/Examples/fatso-hdf.mount.example misc/DOSDrivers/Examples/fatso-hdf.mount.example.info $(DIST_DIR)/DOSDrivers/Examples/
 	$(PYTHON) tools/make_lha_lh0.py $(DIST_LHA) $(DIST_DIR)
 
+release-diag: diag-tools test-device icons/Install-fatso-diag.info
+	rm -rf $(DIAG_DIST_DIR) $(DIAG_DIST_LHA)
+	mkdir -p $(DIAG_DIST_DIR)/C $(DIAG_DIST_DIR)/DEVS \
+		$(DIAG_DIST_DIR)/DOSDrivers/Experimental
+	cp $(DIAG_TOOLS) $(DIAG_DIST_DIR)/C/
+	cp icons/fatso-diag.info $(DIAG_DIST_DIR)/C/fatso-diag.info
+	cp build/fatso-test.device $(DIAG_DIST_DIR)/DEVS/
+	cp misc/DOSDrivers/Experimental/NSDTEST \
+		$(DIAG_DIST_DIR)/DOSDrivers/Experimental/
+	cp VERSION LICENSE THIRD_PARTY_NOTICES docs/fatso-diag.guide scripts/Install-fatso-diag $(DIAG_DIST_DIR)/
+	cp icons/Install-fatso-diag.info $(DIAG_DIST_DIR)/Install-fatso-diag.info
+	$(PYTHON) tools/make_lha_lh0.py $(DIAG_DIST_LHA) $(DIAG_DIST_DIR)
 
+release-all:
+	$(MAKE) release
+	$(MAKE) release-diag
 
-diag: CFLAGS += -DFATSO_DIAG_NO_FATFS
-
-diag: clean build/fatso build/fatso-probe
+diag: clean build/fatso diag-tools test-device
 
 # Safe debug/tool rebuild.  Do not enable DOS-file logging in the handler here:
 # logging to SYS:fatso.log from inside packet handling can reenter DOS and make
 # Workbench rename/delete paths crash.
-debug: clean build/fatso build/fatso-probe build/fatso-format build/fatso-mount build/fatso-disco
+debug: clean build/fatso build/fatso-format build/fatso-mount diag-tools
 
 # Amiberry handler-startup diagnosis. The selected checkpoint compiles to one
 # m68k ILLEGAL instruction; use `il 10` in Amiberry before resetting. This is
@@ -328,7 +405,7 @@ debug-break-image: debug-break
 # Explicitly unsafe diagnostic build.  Use only for narrow CLI/emulator tests,
 # not for Workbench interaction.
 unsafe-log: CFLAGS += -DFATSO_UNSAFE_DOS_LOG
-unsafe-log: clean build/fatso build/fatso-probe build/fatso-format build/fatso-mount build/fatso-disco
+unsafe-log: clean build/fatso build/fatso-format build/fatso-mount diag-tools
 
 clean:
 	rm -rf build

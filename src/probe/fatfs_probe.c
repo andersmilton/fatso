@@ -163,7 +163,7 @@ int main(struct FatsoVolume *vol, int argc, char **argv) {
   if (argc > 5 && strcmp(argv[5], "encoding") == 0)
     run_encoding = 1;
 
-  printf("fatso-probe fatfs device=%s unit=%lu sectors=%lu flags=%lu\n", device,
+  printf("fatso-fstest fatfs device=%s unit=%lu sectors=%lu flags=%lu\n", device,
          unit, sectors, flags);
 
   setup_volume(vol, device, unit, flags, sectors);

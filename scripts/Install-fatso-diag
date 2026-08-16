@@ -1,0 +1,152 @@
+; $VER: Install-fatso-diag 0.1-alpha11 (16.08.2026)
+; Commodore Installer script for the separate Fatso diagnostic package.
+
+(set @default-dest "")
+(set #action 1)
+(set #install-proxy 0)
+(set #remove-proxy 0)
+
+(welcome
+  "This package contains Fatso diagnostic and regression-test commands. "
+  "The normal installation copies only commands to C:. The test-only block "
+  "device and its mount entry require a separate explicit choice.")
+
+(complete 0)
+
+; Novice mode performs the safe default: install only diagnostic commands.
+(if (> @user-level 0)
+  (set #action
+    (askchoice
+      (prompt "What would you like to do?")
+      (help
+        "Install or update copies the diagnostic commands to C:. Remove deletes "
+        "only the installed diagnostic files. The production Fatso handler and "
+        "tools are managed by the production package's Installer script.")
+      (choices "Install or update Fatso diagnostics" "Remove Fatso diagnostics")
+      (default 0)))
+)
+
+(if (= #action 1)
+(
+  (if (> @user-level 0)
+    (set #install-proxy
+      (askbool
+        (prompt "Install the experimental fatso-test.device proxy too?")
+        (help
+          "This is test infrastructure, not a production storage driver. If "
+          "selected, fatso-test.device is copied to DEVS: and NSDTEST is copied "
+          "to DEVS:DOSDrivers/Experimental. The subdrawer prevents automatic "
+          "mounting; use it only with controlled disposable test media.")
+        (default 0)))
+  )
+
+  (transcript "Installing Fatso diagnostic commands.")
+  (complete 10)
+
+  (copyfiles
+    (prompt "Installing the Fatso diagnostic commands in C:.")
+    (help
+      "Installs fatso-diag, fatso-check, fatso-fstest, fatso-devtest, "
+      "fatso-inspect, and fatso-wbtest. The fatso-diag icon is included. Some "
+      "tests can modify media; read fatso-diag.guide before using them.")
+    (source "C")
+    (dest "C:")
+    (choices
+      "fatso-diag" "fatso-check" "fatso-fstest" "fatso-devtest"
+      "fatso-inspect" "fatso-wbtest")
+    (files)
+    (infos)
+    (noposition)
+    (optional "force" "askuser")
+    (confirm 2))
+
+  (complete 75)
+
+  (if #install-proxy
+  (
+    (copyfiles
+      (prompt "Installing the experimental test device in DEVS:.")
+      (help
+        "fatso-test.device emulates selected NSD64 and ETD64 behaviors for "
+        "controlled regression tests. It must not be used as a production "
+        "storage driver.")
+      (source "DEVS/fatso-test.device")
+      (dest "DEVS:")
+      (optional "force" "askuser")
+      (confirm 2))
+
+    (copyfiles
+      (prompt "Installing the NSDTEST mount entry in an Experimental subdrawer.")
+      (help
+        "NSDTEST is deliberately placed below DEVS:DOSDrivers/Experimental, "
+        "where normal startup mounting does not scan it. Inspect and invoke it "
+        "manually only when running the documented proxy tests.")
+      (source "DOSDrivers/Experimental/NSDTEST")
+      (dest "DEVS:DOSDrivers/Experimental")
+      (optional "force" "askuser")
+      (confirm 2))
+  ))
+
+  (complete 100)
+  (exit
+    "Fatso diagnostics are installed. Start with 'fatso-check <volume:>'. "
+    "The production handler must be installed separately.")
+)
+(
+  (if (> @user-level 0)
+    (set #remove-proxy
+      (askbool
+        (prompt "Also remove fatso-test.device and the NSDTEST entry?")
+        (help
+          "Choose No if another test setup uses these files or if you edited "
+          "the NSDTEST entry. Choosing Yes does not remove the Experimental "
+          "drawer or any other files inside it.")
+        (default 1)))
+  )
+
+  (transcript "Removing Fatso diagnostic commands.")
+  (complete 10)
+
+  (if (exists "C:fatso-diag")
+    (delete "C:fatso-diag"
+      (prompt "Removing C:fatso-diag and its icon.")
+      (help "Removes the diagnostic command index and matching icon.")
+      (infos)
+      (optional "force" "askuser")
+      (confirm 2))
+  )
+  (if (exists "C:fatso-check")
+    (delete "C:fatso-check" (optional "force" "askuser")))
+  (if (exists "C:fatso-fstest")
+    (delete "C:fatso-fstest" (optional "force" "askuser")))
+  (if (exists "C:fatso-devtest")
+    (delete "C:fatso-devtest" (optional "force" "askuser")))
+  (if (exists "C:fatso-inspect")
+    (delete "C:fatso-inspect" (optional "force" "askuser")))
+  (if (exists "C:fatso-wbtest")
+    (delete "C:fatso-wbtest" (optional "force" "askuser")))
+
+  (complete 75)
+
+  (if #remove-proxy
+  (
+    (if (exists "DEVS:fatso-test.device")
+      (delete "DEVS:fatso-test.device"
+        (prompt "Removing the experimental Fatso test device.")
+        (help "Removes only DEVS:fatso-test.device.")
+        (optional "force" "askuser")
+        (confirm 2)))
+    (if (exists "DEVS:DOSDrivers/Experimental/NSDTEST")
+      (delete "DEVS:DOSDrivers/Experimental/NSDTEST"
+        (prompt "Removing the experimental NSDTEST entry.")
+        (help "Removes only the named NSDTEST file, not its containing drawer.")
+        (optional "force" "askuser")
+        (confirm 2)))
+  ))
+
+  (complete 100)
+  (exit
+    "Fatso diagnostic removal is complete. The production Fatso installation "
+    "was not changed.")
+)
+)

@@ -182,6 +182,149 @@ static LONG read_sector(const char *device, ULONG unit, ULONG open_flags,
   return open_err == 0 ? RETURN_OK : RETURN_FAIL;
 }
 
+static int legacy_read64_dump(const char *device, ULONG unit, ULONG offset_high,
+                              ULONG offset_low, ULONG open_flags) {
+  struct MsgPort *port;
+  struct IOStdReq *io;
+  UBYTE *data;
+  LONG error;
+  ULONG index;
+  int result = RETURN_FAIL;
+
+  port = CreateMsgPort();
+  if (port == NULL)
+    return RETURN_FAIL;
+  io = (struct IOStdReq *)CreateIORequest(port, sizeof(struct IOExtTD));
+  if (io == NULL) {
+    DeleteMsgPort(port);
+    return RETURN_FAIL;
+  }
+  data = AllocVec(512, MEMF_PUBLIC | MEMF_CLEAR);
+  if (data == NULL)
+    goto done;
+  error = OpenDevice((CONST_STRPTR)device, unit, (struct IORequest *)io,
+                     open_flags);
+  if (error != 0) {
+    printf("OpenDevice failed: %ld\n", error);
+    goto free_data;
+  }
+  io->io_Command = TD_READ64;
+  io->io_Flags = 0;
+  io->io_Data = data;
+  io->io_Length = 512;
+  io->io_Offset = offset_low;
+  io->io_Actual = offset_high;
+  DoIO((struct IORequest *)io);
+  printf("TD_READ64 error=%ld actual=%lu data=", (LONG)io->io_Error,
+         io->io_Actual);
+  for (index = 0; index < 16; index++)
+    printf("%02lx", (ULONG)data[index]);
+  printf("\n");
+  if (io->io_Error == 0 && io->io_Actual == 512)
+    result = RETURN_OK;
+  CloseDevice((struct IORequest *)io);
+free_data:
+  FreeVec(data);
+done:
+  DeleteIORequest((struct IORequest *)io);
+  DeleteMsgPort(port);
+  return result;
+}
+
+static int legacy_write64_check(const char *device, ULONG unit,
+                                ULONG offset_high, ULONG offset_low,
+                                ULONG open_flags) {
+  struct MsgPort *port;
+  struct IOStdReq *io;
+  UBYTE *original;
+  UBYTE *verify;
+  LONG open_error;
+  LONG error;
+  int result = RETURN_FAIL;
+
+  port = CreateMsgPort();
+  if (port == NULL)
+    return RETURN_FAIL;
+  io = (struct IOStdReq *)CreateIORequest(port, sizeof(*io));
+  if (io == NULL) {
+    DeleteMsgPort(port);
+    return RETURN_FAIL;
+  }
+  original = AllocVec(512, MEMF_PUBLIC | MEMF_CLEAR);
+  verify = AllocVec(512, MEMF_PUBLIC | MEMF_CLEAR);
+  if (original == NULL || verify == NULL) {
+    printf("Could not allocate public sector buffers.\n");
+    goto done;
+  }
+
+  printf("OpenDevice('%s', unit %lu, flags %lu)...\n", device, unit,
+         open_flags);
+  open_error = OpenDevice((CONST_STRPTR)device, unit, (struct IORequest *)io,
+                          open_flags);
+  if (open_error != 0) {
+    printf("OpenDevice failed: %ld\n", open_error);
+    goto done;
+  }
+
+  io->io_Command = TD_READ64;
+  io->io_Flags = 0;
+  io->io_Data = original;
+  io->io_Length = 512;
+  io->io_Offset = offset_low;
+  io->io_Actual = offset_high;
+  printf("TD_READ64 high=0x%08lx low=0x%08lx length=512...\n", offset_high,
+         offset_low);
+  DoIO((struct IORequest *)io);
+  error = io->io_Error;
+  printf("TD_READ64 io_Error=%ld (%s) io_Actual=%lu\n", error,
+         td_error_name(error), io->io_Actual);
+  if (error != 0 || io->io_Actual != 512)
+    goto close_device;
+
+  io->io_Command = TD_WRITE64;
+  io->io_Flags = 0;
+  io->io_Data = original;
+  io->io_Length = 512;
+  io->io_Offset = offset_low;
+  io->io_Actual = offset_high;
+  printf("TD_WRITE64 same-data high=0x%08lx low=0x%08lx length=512...\n",
+         offset_high, offset_low);
+  DoIO((struct IORequest *)io);
+  error = io->io_Error;
+  printf("TD_WRITE64 io_Error=%ld (%s) io_Actual=%lu\n", error,
+         td_error_name(error), io->io_Actual);
+  if (error != 0 || io->io_Actual != 512)
+    goto close_device;
+
+  io->io_Command = TD_READ64;
+  io->io_Flags = 0;
+  io->io_Data = verify;
+  io->io_Length = 512;
+  io->io_Offset = offset_low;
+  io->io_Actual = offset_high;
+  DoIO((struct IORequest *)io);
+  error = io->io_Error;
+  printf("verify TD_READ64 io_Error=%ld (%s) io_Actual=%lu compare=%s\n", error,
+         td_error_name(error), io->io_Actual,
+         error == 0 && io->io_Actual == 512 &&
+                 memcmp(original, verify, 512) == 0
+             ? "MATCH"
+             : "MISMATCH");
+  if (error == 0 && io->io_Actual == 512 && memcmp(original, verify, 512) == 0)
+    result = RETURN_OK;
+
+close_device:
+  CloseDevice((struct IORequest *)io);
+done:
+  if (verify != NULL)
+    FreeVec(verify);
+  if (original != NULL)
+    FreeVec(original);
+  DeleteIORequest((struct IORequest *)io);
+  DeleteMsgPort(port);
+  return result;
+}
+
 int main(int argc, char **argv) {
   const char *device = "mfm.device";
   ULONG unit = 0;
@@ -189,6 +332,39 @@ int main(int argc, char **argv) {
   ULONG length = 512;
   ULONG open_flags = 1;
   int is_mfm;
+
+  if (argc > 1 && strcmp(argv[1], "read64") == 0) {
+    ULONG check_flags = 0;
+
+    if (argc != 6 && argc != 7) {
+      printf("usage: fatso-devtest io read64 <device> <unit> "
+             "<offset-high> <offset-low> [flags]\n");
+      return RETURN_ERROR;
+    }
+    if (argc == 7)
+      check_flags = strtoul(argv[6], NULL, 0);
+    return legacy_read64_dump(argv[2], strtoul(argv[3], NULL, 0),
+                              strtoul(argv[4], NULL, 0),
+                              strtoul(argv[5], NULL, 0), check_flags);
+  }
+
+  if (argc > 1 && strcmp(argv[1], "write64check") == 0) {
+    ULONG high;
+    ULONG low;
+    ULONG check_flags = 0;
+
+    if ((argc != 7 && argc != 8) || strcmp(argv[argc - 1], "YES") != 0) {
+      printf("usage: fatso-devtest io write64check <device> <unit> "
+             "<offset-high> <offset-low> [flags] YES\n");
+      return RETURN_ERROR;
+    }
+    high = strtoul(argv[4], NULL, 0);
+    low = strtoul(argv[5], NULL, 0);
+    if (argc == 8)
+      check_flags = strtoul(argv[6], NULL, 0);
+    return legacy_write64_check(argv[2], strtoul(argv[3], NULL, 0), high, low,
+                                check_flags);
+  }
 
   if (argc > 1)
     device = argv[1];
@@ -205,7 +381,7 @@ int main(int argc, char **argv) {
   if (argc > 5)
     open_flags = strtoul(argv[5], NULL, 0);
 
-  printf("fatso-probe device=%s unit=%lu offset=%lu length=%lu flags=%lu\n",
+  printf("fatso-devtest io device=%s unit=%lu offset=%lu length=%lu flags=%lu\n",
          device, unit, offset, length, open_flags);
 
   if (!is_mfm) {

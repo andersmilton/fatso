@@ -40,18 +40,28 @@ const char fatso_format_version_string[] =
 #define MBR_TYPE_FAT32_LBA 0x0c
 #define MBR_TYPE_EXFAT_NTFS 0x07
 
+int fatso_format_mirror_rdb_main(int argc, char **argv);
+
 static const char *inhibited_mount_name;
 
-static void release_inhibited_mount(void) {
-  if (inhibited_mount_name != NULL) {
-    const char *mount_name = inhibited_mount_name;
-    inhibited_mount_name = NULL;
-    if (!Inhibit((CONST_STRPTR)mount_name, DOSFALSE)) {
-      printf("WARNING: could not uninhibit mounted device '%s' (IoErr=%ld).\n",
-             mount_name, IoErr());
-    }
+static LONG uninhibit_mount(void) {
+  const char *mount_name;
+  LONG err;
+
+  if (inhibited_mount_name == NULL)
+    return 0;
+  mount_name = inhibited_mount_name;
+  if (!Inhibit((CONST_STRPTR)mount_name, DOSFALSE)) {
+    err = IoErr();
+    printf("WARNING: could not uninhibit mounted device '%s' (IoErr=%ld).\n",
+           mount_name, err);
+    return err != 0 ? err : ERROR_DEVICE_NOT_MOUNTED;
   }
+  inhibited_mount_name = NULL;
+  return 0;
 }
+
+static void release_inhibited_mount(void) { (void)uninhibit_mount(); }
 
 struct FormatMode {
   BYTE fmt;
@@ -70,24 +80,34 @@ enum FormatLayout {
 static void usage(void) {
   printf("fatso-format %s\n", FATSO_VERSION);
   printf("usage:\n");
+  printf("  fatso-format action <mountname:> "
+         "<fat|fat1216|fat32|exfat> <label> YES\n");
   printf("  fatso-format <mountname:> <fat|fat1216|fat32|exfat> <label> "
          "[raw|hybrid] YES\n");
   printf("  fatso-format <device> <unit> <sectors> <fat|fat1216|fat32|exfat> "
          "<label> [flags] [raw|hybrid] YES\n");
+  printf(
+      "  fatso-format mirror-rdb <device> <unit> <sectors> [flags] [plan]\n");
+  printf("  fatso-format mirror-rdb <device> <unit> <sectors> [flags] write "
+         "YES\n");
   printf("\n");
   printf("examples:\n");
+  printf("  fatso-format action FAT0: exfat NEWEXFAT YES\n");
   printf("  fatso-format FAT0: fat NEWLABEL YES\n");
   printf("  fatso-format FAT32: fat32 FAT32TEST raw YES\n");
   printf("  fatso-format uaehf.device 0 2880 fat FAT12TEST YES\n");
   printf("  fatso-format uaehf.device 1 32768 fat FAT16TEST hybrid YES\n");
-  printf("  fatso-format uaehf.device 2 131072 fat32 FAT32TEST YES\n");
-  printf("  fatso-format uaehf.device 3 131072 exfat EXFATTEST YES\n");
+  printf("  fatso-format uaehf.device 2 131072 fat32 FAT32TEST raw YES\n");
+  printf("  fatso-format uaehf.device 3 131072 exfat EXFATTEST raw YES\n");
+  printf("  fatso-format mirror-rdb uaehf.device 2 311296\n");
   printf("\n");
   printf("mode 'fat' lets FatFs choose FAT12/FAT16/FAT32 from volume "
          "geometry.\n");
-  printf("Layout defaults to hybrid MBR/RDB for whole-disk fat32/exfat and raw "
-         "for other cases.\n");
-  printf("Use the raw or hybrid option to override the default layout.\n");
+  printf("The action form sends ACTION_FORMAT and changes only the mounted "
+         "volume.\n");
+  printf("Raw layout is the default. The hybrid option repartitions an entire "
+         "raw device and embeds L:fatso.\n");
+
   printf("Formatting destroys existing data.\n");
 }
 
@@ -283,6 +303,38 @@ static int resolve_mount_name(const char *mount_name, char *device,
 
   UnLockDosList(LDF_DEVICES | LDF_READ);
   return device[0] != '\0';
+}
+
+static int query_fatso_mount(const char *mount_name) {
+  char name[64];
+  struct DosList *list;
+  struct DosList *entry;
+  struct DeviceNode *node;
+  struct MsgPort *task;
+  LONG result;
+
+  strncpy(name, mount_name, sizeof(name) - 1);
+  name[sizeof(name) - 1] = '\0';
+  if (strlen(name) > 0 && name[strlen(name) - 1] == ':')
+    name[strlen(name) - 1] = '\0';
+
+  list = LockDosList(LDF_DEVICES | LDF_READ);
+  if (list == NULL)
+    return 0;
+  entry = FindDosEntry(list, (STRPTR)name, LDF_DEVICES);
+  if (entry == NULL) {
+    UnLockDosList(LDF_DEVICES | LDF_READ);
+    return 0;
+  }
+  node = (struct DeviceNode *)entry;
+  task = node->dn_Task;
+  UnLockDosList(LDF_DEVICES | LDF_READ);
+  if (task == NULL)
+    return 0;
+
+  result = DoPkt(task, FATSO_ACTION_QUERY_HANDLER, (LONG)node,
+                 FATSO_QUERY_TOKEN, 0, 0, 0);
+  return result == FATSO_QUERY_RESULT;
 }
 
 static LONG setup_volume_range(struct FatsoVolume *vol, const char *device,
@@ -673,17 +725,106 @@ static int mode_to_fmt(const char *mode, struct FormatMode *out) {
     return 1;
   }
   if (strcmp(mode, "fat32") == 0) {
-    set_mode(out, FM_FAT32 | FM_SFD, "FAT32", TRUE, MBR_TYPE_FAT32_LBA,
+    set_mode(out, FM_FAT32 | FM_SFD, "FAT32", FALSE, MBR_TYPE_FAT32_LBA,
              "FAT32");
     return 1;
   }
   if (strcmp(mode, "exfat") == 0) {
-    set_mode(out, FM_EXFAT | FM_SFD, "exFAT", TRUE, MBR_TYPE_EXFAT_NTFS,
+    set_mode(out, FM_EXFAT | FM_SFD, "exFAT", FALSE, MBR_TYPE_EXFAT_NTFS,
              "EXFAT");
     return 1;
   }
 
   return 0;
+}
+
+static ULONG action_dostype_for_mode(const char *mode) {
+  if (strcmp(mode, "fat") == 0 || strcmp(mode, "auto") == 0)
+    return FATSO_FORMAT_DOSTYPE_FAT;
+  if (strcmp(mode, "fat1216") == 0 || strcmp(mode, "fat12") == 0 ||
+      strcmp(mode, "fat16") == 0)
+    return FATSO_FORMAT_DOSTYPE_FAT1216;
+  if (strcmp(mode, "fat32") == 0)
+    return FATSO_FORMAT_DOSTYPE_FAT32;
+  if (strcmp(mode, "exfat") == 0)
+    return FATSO_FORMAT_DOSTYPE_EXFAT;
+  return 0;
+}
+
+static int run_action_format(int argc, char **argv) {
+  char device[256];
+  ULONG unit;
+  ULONG flags;
+  ULONG start_sector;
+  ULONG sectors;
+  ULONG low_cyl;
+  ULONG dostype;
+  LONG format_error;
+  LONG cleanup_error;
+  BOOL formatted;
+
+  if (argc != 6 || strchr(argv[2], ':') == NULL ||
+      strcmp(argv[5], "YES") != 0) {
+    printf("ACTION_FORMAT requires a mount name and final YES argument.\n");
+    usage();
+    return RETURN_ERROR;
+  }
+
+  if (DOSBase == NULL || DOSBase->dl_lib.lib_Version < 37) {
+    printf("ACTION_FORMAT requires dos.library V37 or newer.\n");
+    return RETURN_FAIL;
+  }
+
+  dostype = action_dostype_for_mode(argv[3]);
+  if (dostype == 0) {
+    printf("Unknown ACTION_FORMAT mode '%s'.\n", argv[3]);
+    usage();
+    return RETURN_ERROR;
+  }
+  if (!resolve_mount_name(argv[2], device, sizeof(device), &unit, &flags,
+                          &start_sector, &sectors, &low_cyl)) {
+    printf("Could not resolve mounted device '%s'.\n", argv[2]);
+    return RETURN_FAIL;
+  }
+  if (!query_fatso_mount(argv[2])) {
+    printf("Mounted device '%s' did not identify as a fatso handler.\n",
+           argv[2]);
+    return RETURN_FAIL;
+  }
+
+  printf("fatso-format ACTION_FORMAT mount=%s device=%s unit=%lu flags=%lu "
+         "start=%lu sectors=%lu lowcyl=%lu mode=%s label=%s\n",
+         argv[2], device, unit, flags, start_sector, sectors, low_cyl, argv[3],
+         argv[4]);
+  printf("WARNING: formatting will destroy all data in this mounted volume.\n");
+
+  if (!Inhibit((CONST_STRPTR)argv[2], DOSTRUE)) {
+    printf("Could not inhibit mounted device '%s' (IoErr=%ld).\n", argv[2],
+           IoErr());
+    return RETURN_FAIL;
+  }
+  inhibited_mount_name = argv[2];
+  if (atexit(release_inhibited_mount) != 0) {
+    release_inhibited_mount();
+    printf("Could not register mount cleanup handler.\n");
+    return RETURN_FAIL;
+  }
+
+  formatted = Format((CONST_STRPTR)argv[2], (CONST_STRPTR)argv[4], dostype);
+  format_error = formatted ? 0 : IoErr();
+  cleanup_error = uninhibit_mount();
+  if (!formatted) {
+    printf("ACTION_FORMAT failed IoErr=%ld.\n", format_error);
+    return RETURN_FAIL;
+  }
+  if (cleanup_error != 0) {
+    printf("ACTION_FORMAT completed, but uninhibit failed IoErr=%ld.\n",
+           cleanup_error);
+    return RETURN_FAIL;
+  }
+
+  printf("ACTION_FORMAT OK: requested %s\n", argv[3]);
+  return RETURN_OK;
 }
 
 static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
@@ -700,6 +841,8 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
   ULONG flags = 0;
   BYTE device_form = FALSE;
   BYTE hybrid = FALSE;
+
+  BYTE layout_seen = FALSE;
   enum FormatLayout layout = FORMAT_LAYOUT_DEFAULT;
   LONG err;
   struct FormatMode format_mode;
@@ -715,6 +858,8 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
     printf("%s\n", fatso_format_version_string + 6);
     return RETURN_OK;
   }
+  if (argc > 1 && strcmp(argv[1], "action") == 0)
+    return run_action_format(argc, argv);
 
   if (argc >= 5 && strchr(argv[1], ':') != NULL) {
     int i;
@@ -731,6 +876,11 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
         usage();
         return RETURN_ERROR;
       }
+      if (layout_seen) {
+        printf("Layout option may only be specified once.\n");
+        return RETURN_ERROR;
+      }
+      layout_seen = TRUE;
     }
 
     if (!resolve_mount_name(argv[1], resolved_device, sizeof(resolved_device),
@@ -765,6 +915,12 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
 
     for (i = 6; i < argc - 1; i++) {
       if (is_layout_option(argv[i], &layout)) {
+        if (layout_seen) {
+          printf("Layout option may only be specified once.\n");
+          return RETURN_ERROR;
+        }
+        layout_seen = TRUE;
+
         continue;
       }
       if (flags_seen || !parse_ulong_arg(argv[i], "flags", &flags)) {
@@ -804,6 +960,31 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
       printf(
           "Hybrid layout requires a whole-disk mount entry with LowCyl=0.\n");
       return RETURN_ERROR;
+    }
+    if (!device_form) {
+      ULONG device_sectors;
+
+      if (strcmp(device, "fatso.device") == 0 ||
+          strcmp(device, "mfm.device") == 0) {
+        printf("Hybrid mount-name formatting is unsupported on %s.\n", device);
+        return RETURN_ERROR;
+      }
+      err = setup_volume_range(vol, device, unit, flags, 0, 0);
+      if (err != 0) {
+        printf("Could not query whole-device geometry err=%ld.\n", err);
+        return RETURN_FAIL;
+      }
+      device_sectors = vol->block_count;
+      fatso_disk_close(vol);
+      if (sectors != 0 && sectors != device_sectors) {
+        printf("Mount range has %lu sectors but device geometry reports %lu; "
+               "refusing hybrid format.\n",
+               sectors, device_sectors);
+        return RETURN_ERROR;
+      }
+      sectors = device_sectors;
+      mount_start_sector = 0;
+      target_start = 0;
     }
     hybrid = TRUE;
   } else if (layout == FORMAT_LAYOUT_RAW) {
@@ -989,6 +1170,9 @@ int main(int argc, char **argv) {
   struct FatsoVolume *vol;
   int result;
 
+  if (argc > 1 && strcmp(argv[1], "mirror-rdb") == 0)
+    return fatso_format_mirror_rdb_main(argc - 1, argv + 1);
+
   vol = AllocMem(sizeof(*vol), MEMF_PUBLIC | MEMF_CLEAR);
   if (vol == NULL) {
     return RETURN_FAIL;
@@ -998,6 +1182,8 @@ int main(int argc, char **argv) {
     return RETURN_FAIL;
   }
   result = run_main(vol, argc, argv);
+  if (uninhibit_mount() != 0 && result == RETURN_OK)
+    result = RETURN_FAIL;
   fatso_unbind_task_volume();
   FreeMem(vol, sizeof(*vol));
   return result;

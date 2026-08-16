@@ -345,7 +345,8 @@ static int local_stricmp(const char *a, const char *b) {
 }
 
 static ULONG clamp_fsize_to_dos_long(FSIZE_t size) {
-  return size > (FSIZE_t)FATSO_DOS_MAX_LONG ? FATSO_DOS_MAX_LONG : (ULONG)size;
+  return (QWORD)size > (QWORD)FATSO_DOS_MAX_LONG ? FATSO_DOS_MAX_LONG
+                                                 : (ULONG)size;
 }
 
 static LONG clamp_block_count_to_dos_long(struct FatsoVolume *vol,
@@ -355,16 +356,18 @@ static LONG clamp_block_count_to_dos_long(struct FatsoVolume *vol,
   if (vol->block_size == 0) {
     return 0;
   }
-  if (size > (FSIZE_t)FATSO_DOS_MAX_LONG) {
+  if ((QWORD)size > (QWORD)FATSO_DOS_MAX_LONG) {
     return (LONG)FATSO_DOS_MAX_LONG;
   }
   blocks = (size + (FSIZE_t)vol->block_size - 1) / (FSIZE_t)vol->block_size;
-  return blocks > (FSIZE_t)FATSO_DOS_MAX_LONG ? (LONG)FATSO_DOS_MAX_LONG
-                                              : (LONG)blocks;
+  return (QWORD)blocks > (QWORD)FATSO_DOS_MAX_LONG ? (LONG)FATSO_DOS_MAX_LONG
+                                                   : (LONG)blocks;
 }
 
 static int fsize_fits_dos_long(FSIZE_t size) {
-  return size <= (FSIZE_t)FATSO_DOS_MAX_LONG;
+  if (sizeof(FSIZE_t) == sizeof(ULONG) && ((ULONG)size & 0x80000000UL) != 0)
+    return FALSE;
+  return (QWORD)size <= (QWORD)FATSO_DOS_MAX_LONG;
 }
 
 static const char *fi_display_name(const FILINFO *fi) {
@@ -1589,6 +1592,7 @@ static void handle_find_file(struct FatsoVolume *vol, struct DosPacket *pkt,
   struct FatsoFile *file;
   FILINFO fi;
   FRESULT res;
+  BYTE existing_found = FALSE;
 
   if (!ensure_mounted_or_reply(vol, pkt)) {
     return;
@@ -1604,12 +1608,23 @@ static void handle_find_file(struct FatsoVolume *vol, struct DosPacket *pkt,
     return;
   }
 
-  if (resolve_existing) {
+  if (resolve_existing || (mode & FA_CREATE_ALWAYS)) {
     res = stat_with_display_fallback(path, sizeof(path), &fi);
-    if (res != FR_OK && resolve_existing == 1) {
+    if (res == FR_OK) {
+      existing_found = TRUE;
+    } else if (resolve_existing == 1) {
       ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
       return;
     }
+  }
+
+  /* Classic AmigaDOS exposes file sizes and positions as signed LONG values.
+     Oversized host-created files remain visible and manageable by pathname,
+     but no data handle may be opened, including create-always replacement. */
+  if (existing_found && !(fi.fattrib & AM_DIR) &&
+      !fsize_fits_dos_long(fi.fsize)) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_TOO_LARGE);
+    return;
   }
 
   if (can_write &&
@@ -1710,6 +1725,7 @@ void fatso_handle_fh_from_lock(struct FatsoVolume *vol, struct DosPacket *pkt,
   struct FatsoFile *file;
   BYTE can_write;
   BYTE mode;
+  FILINFO fi;
   FRESULT res;
 
   if (fh == NULL || lock == NULL || lock->is_dir) {
@@ -1723,6 +1739,16 @@ void fatso_handle_fh_from_lock(struct FatsoVolume *vol, struct DosPacket *pkt,
 
   can_write = lock->access == EXCLUSIVE_LOCK;
   if (can_write && !ensure_writable_or_reply(vol, pkt)) {
+    return;
+  }
+
+  res = f_stat(lock->path, &fi);
+  if (res != FR_OK) {
+    ReplyPkt(pkt, DOSFALSE, fatso_map_fresult(res));
+    return;
+  }
+  if (!fsize_fits_dos_long(fi.fsize)) {
+    ReplyPkt(pkt, DOSFALSE, ERROR_OBJECT_TOO_LARGE);
     return;
   }
 
@@ -1778,7 +1804,8 @@ void fatso_handle_read(struct FatsoVolume *vol, struct DosPacket *pkt) {
     return;
   }
 
-  if (!fsize_fits_dos_long(f_tell(&file->file)) ||
+  if (!fsize_fits_dos_long(f_size(&file->file)) ||
+      !fsize_fits_dos_long(f_tell(&file->file)) ||
       (FSIZE_t)requested > (FSIZE_t)FATSO_DOS_MAX_LONG - f_tell(&file->file)) {
     ReplyPkt(pkt, -1, ERROR_OBJECT_TOO_LARGE);
     return;
@@ -1813,7 +1840,8 @@ void fatso_handle_write(struct FatsoVolume *vol, struct DosPacket *pkt) {
     return;
   }
 
-  if (f_tell(&file->file) > (FSIZE_t)FATSO_DOS_MAX_LONG ||
+  if (!fsize_fits_dos_long(f_size(&file->file)) ||
+      f_tell(&file->file) > (FSIZE_t)FATSO_DOS_MAX_LONG ||
       (FSIZE_t)requested > (FSIZE_t)FATSO_DOS_MAX_LONG - f_tell(&file->file)) {
     ReplyPkt(pkt, -1, ERROR_OBJECT_TOO_LARGE);
     return;
@@ -1884,7 +1912,8 @@ void fatso_handle_seek(struct FatsoVolume *vol, struct DosPacket *pkt) {
   }
 
   old = f_tell(&file->file);
-  if (old > (FSIZE_t)FATSO_DOS_MAX_LONG) {
+  if (!fsize_fits_dos_long(f_size(&file->file)) ||
+      old > (FSIZE_t)FATSO_DOS_MAX_LONG) {
     ReplyPkt(pkt, -1, ERROR_OBJECT_TOO_LARGE);
     return;
   }
@@ -1924,6 +1953,11 @@ void fatso_handle_set_file_size(struct FatsoVolume *vol,
   }
 
   if (!ensure_mounted_or_reply_io(vol, pkt)) {
+    return;
+  }
+
+  if (!fsize_fits_dos_long(f_size(&file->file))) {
+    ReplyPkt(pkt, -1, ERROR_OBJECT_TOO_LARGE);
     return;
   }
 

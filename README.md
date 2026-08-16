@@ -32,9 +32,9 @@ Implemented and tested on the current emulator/hardfile setup:
 
 | AmigaOS | Validation |
 | --- | --- |
-| 2.05 | Hybrid RDB automount and Workbench icon behavior; full FAT12/FAT16/FAT32/exFAT `fatso-probe dostest` suites passed |
+| 2.05 | Hybrid RDB automount and Workbench icon behavior; full FAT12/FAT16/FAT32/exFAT `fatso-fstest` suites passed |
 | 3.1 | Hybrid RDB automount and identity diagnostics; full FAT12/FAT16/FAT32/exFAT `dostest` suites passed |
-| 3.2.2.1 | Hybrid RDB automount and high-address startup/packet identity diagnostics; full FAT12/FAT16/FAT32/exFAT `dostest` suites passed |
+| 3.2.2.1 | Hybrid RDB automount and high-address startup/packet identity diagnostics; full FAT12/FAT16/FAT32/exFAT `dostest` suites passed on 68030, and the rebuilt hybrid image plus the complete 153-assertion FAT16 suite passed on an explicitly configured Rev 6 68060 profile |
 
 These results are emulator/hardfile validation, not a claim of equivalent real-hardware coverage. AmigaOS 2.04 remains the minimum intended API level, but the currently recorded 2.x validation is specifically AmigaOS 2.05.
 
@@ -74,15 +74,15 @@ These results are emulator/hardfile validation, not a claim of equivalent real-h
   - `ACTION_PARENT_FH`
   - `ACTION_EXAMINE_FH`
 - FatFs `disk_initialize`, `disk_status`, `disk_read`, `disk_write`, `disk_ioctl`
-- Classic 32-bit `CMD_READ` / `CMD_WRITE` block-device path
+- Classic 32-bit `CMD_READ` / `CMD_WRITE` below 4 GiB, plus MBR-limited 64-bit block dispatch through advertised NSD64 commands or guarded legacy `TD_READ64`/`TD_WRITE64` on fixed media
 - Partition offset calculation from `DosEnvec`
 - `MaxTransfer` splitting
 - Reusable bounce buffers for every block transfer, allocated with the device's `BufMemType` and checked across their full range against `Mask`; allocation adapts from at most 64 KiB down to one sector
 - FatFs volume label get/set support
 - Standalone raw-media formatter tool (`fatso-format`) using FatFs `f_mkfs()`
-- Self-contained hybrid MBR/RDB formatting: `fatso-format ... hybrid YES` embeds `L:fatso` into an RDB `FSHD`/`LSEG` chain for boot-time import/automount
-- Hybrid/RDB converter tool (`fatso-disco`) for adding PC MBR entries to compatible existing RDB FAT/exFAT disks
-- Experimental handler-side `ACTION_FORMAT` support for AmigaDOS `Format()` / `Format DRIVE ...`, including whole-disk FAT32/exFAT hybrid promotion with embedded `L:fatso` in the RDB `FSHD`/`LSEG` chain
+- Self-contained hybrid MBR/RDB formatting: the explicitly selected `fatso-format ... hybrid YES` mode embeds `L:fatso` into an RDB `FSHD`/`LSEG` chain for boot-time import/automount
+- Hybrid/RDB converter tool (`fatso-format mirror-rdb`) for adding PC MBR entries to compatible existing RDB FAT/exFAT disks
+- Experimental volume-scoped `ACTION_FORMAT` support for AmigaDOS `Format()` / `Format DRIVE ...`; `fatso-format action ...` provides explicit FAT12/FAT16/FAT32/exFAT selectors, while topology-changing hybrid formatting remains in the standalone formatter
 - Split disk identity for compatibility: public volume nodes retain standard `ID_MSDOS_DISK` (`MSD\0`), while `InfoData` reports `ID_INTER_FFS_DISK` (`DOS\3`), following PFS3's established third-party compatibility behavior
 - Basic write safety:
   - write-protect latch/probe where supported
@@ -98,7 +98,7 @@ Known remaining gaps:
 - Full validation on real Amiga block devices, removable media, and write-protected media
 - Real-hardware validation of removable-media hot-swap/re-identification. The emulator path now polls `TD_CHANGENUM`/`TD_CHANGESTATE`, uses `ETD_*` generation guards when available, fails closed for devices identified as removable without atomic write/update guards, and separates each inserted medium into a new DOS volume epoch. `trackdisk.device` handlers also keep a persistent `TD_ADDCHANGEINT` listener so removal/insertion advances epochs without a DOS access; other removable drivers retain lazy fresh-access re-identification until their interrupt behavior is validated. Amiberry swaps have validated asynchronous A→empty→B and coalesced A→B replacement, inhibit deferral, listener teardown, stale I/O rejection, distinct volume nodes, stale close/unlock safety, and retired-node cleanup; physical drives/controllers still need testing.
 - Real-device validation of the conservative always-bounced `Mask`/`BufMemType` transfer path; emulator read/write coverage is in place, but unusual non-contiguous masks may fail cleanly if Exec cannot return a suitable range
-- Optional 64-bit block-device commands (`TD_READ64`/`TD_WRITE64`, NSD/SCSI direct)
+- Broader 64-bit device validation: Amiberry validates fixed-hardfile legacy `TD_READ64`/`TD_WRITE64` beyond 4 GiB, one-shot fallback from stale advertised NSD64 through an actual test device, generation-protected removable ETD64 reads/writes, generation-mismatch rejection before backing I/O, and fail-closed removable access without ETD64. Coverage includes cycle-exact 68000/Kickstart 2.05 with 2 MiB, cycle-exact 68020/Kickstart 3.1, and a faster 68030/Kickstart 3.2.2.1 configuration. Representative real-device coverage remains pending. SCSI-direct and GPT are outside the current MBR-limited scope
 - exFAT hardening beyond the current small-volume 32-bit-limited FatFs enablement; newly formatted exFAT volumes use the standard Windows/macOS upcase table for better host automount compatibility
 - Broader character set/Unicode policy beyond the current Western Latin-1-ish ↔ CP850 mapping
 - Full Amiga-native metadata semantics such as file comments, all protection bits, owner/group, links, and record locking
@@ -125,7 +125,7 @@ Use `make test-images-repro` to run the complete process twice and compare every
 | `misc/fat32_64M.hdf` | FAT32 | 64 MiB | `FAT32TEST` | `131072` | `131071` | `misc/DOSDrivers/FAT32` |
 | `misc/exfat64M.hdf` | exFAT | 64 MiB | `EXFAT95` | `131072` | `131071` | `misc/DOSDrivers/EXFAT` |
 
-The DOSDriver entries assume the images are attached to an emulator as raw hardfiles on `uaehf.device` units 0 through 3 respectively. Adjust `Device` and `Unit` if your emulator assigns different units. In FS-UAE, beware that `uaehf.device` unit numbers may be compacted across occupied hardfile slots: leaving an earlier hardfile slot empty can shift later images down to lower unit numbers. If `fatso-probe fatfs` reports `err=218` (`ERROR_DEVICE_NOT_MOUNTED`), first verify the actual `uaehf.device` unit with `fatso-probe io`/`fatso-probe fatfs` and update the DOSDriver `Unit` field. The handler derives its initial fallback volume name from the DOSDriver node name, so these can be mounted as `FAT12:`, `FAT16:`, `FAT32:`, and `EXFAT:` without requiring a `FAT0:` device. Install them by copying the desired files to `DEVS:DOSDrivers/`, for example:
+The DOSDriver entries assume the images are attached to an emulator as raw hardfiles on `uaehf.device` units 0 through 3 respectively. Adjust `Device` and `Unit` if your emulator assigns different units. In FS-UAE, beware that `uaehf.device` unit numbers may be compacted across occupied hardfile slots: leaving an earlier hardfile slot empty can shift later images down to lower unit numbers. If `fatso-fstest fatfs` reports `err=218` (`ERROR_DEVICE_NOT_MOUNTED`), first verify the actual `uaehf.device` unit with `fatso-devtest io`/`fatso-fstest fatfs` and update the DOSDriver `Unit` field. The handler derives its initial fallback volume name from the DOSDriver node name, so these can be mounted as `FAT12:`, `FAT16:`, `FAT32:`, and `EXFAT:` without requiring a `FAT0:` device. Install them by copying the desired files to `DEVS:DOSDrivers/`, for example:
 
 ```text
 Copy misc/DOSDrivers/FAT12 DEVS:DOSDrivers/FAT12
@@ -141,14 +141,14 @@ Mount EXFAT:
 Then run targeted tests, for example:
 
 ```text
-fatso-probe fatfs uaehf.device 0 2880 0 encoding
-fatso-probe dostest FAT12:FS_TEST
-fatso-probe fatfs uaehf.device 1 32768 0 encoding
-fatso-probe dostest FAT16:FS_TEST
-fatso-probe fatfs uaehf.device 2 131072 0 encoding
-fatso-probe dostest FAT32:FS_TEST
-fatso-probe fatfs uaehf.device 3 131072 0 encoding
-fatso-probe dostest EXFAT:FS_TEST
+fatso-fstest fatfs uaehf.device 0 2880 0 encoding
+fatso-fstest FAT12:FS_TEST
+fatso-fstest fatfs uaehf.device 1 32768 0 encoding
+fatso-fstest FAT16:FS_TEST
+fatso-fstest fatfs uaehf.device 2 131072 0 encoding
+fatso-fstest FAT32:FS_TEST
+fatso-fstest fatfs uaehf.device 3 131072 0 encoding
+fatso-fstest EXFAT:FS_TEST
 ```
 
 `misc/fat10M.hdf` is the older raw 10MB FAT16 image. On macOS, a raw `.hdf` needs the raw disk image class when attaching:
@@ -172,7 +172,7 @@ For emulator testing with the older image, add `misc/fat10M.hdf` as a raw hardfi
 Probe the hardfile device directly on the Amiga before mounting:
 
 ```text
-fatso-probe io uaehf.device 0
+fatso-devtest io uaehf.device 0
 ```
 
 A valid FAT16 image should show boot-sector bytes beginning with `EB 3C 90 ...` and contain `FAT16` later in the first sector.
@@ -180,14 +180,14 @@ A valid FAT16 image should show boot-sector bytes beginning with `EB 3C 90 ...` 
 To inspect filename encoding behavior through FatFs, run the FatFs probe with the `encoding` mode. This creates a temporary `ENC_TEST` directory, writes representative Latin-1 byte names and CP850 byte names, lists the raw bytes FatFs returns, then removes the known probe files and directory:
 
 ```text
-fatso-probe fatfs uaehf.device 3 20000 0 encoding
+fatso-fstest fatfs uaehf.device 3 20000 0 encoding
 ```
 
 Adjust device, unit, sector count, and flags to match the emulator/device under test.
 
 ### Small exFAT hardfile test image
 
-A 64 MiB raw exFAT hardfile has been tested successfully with `fatso-probe fatfs`, manual CLI create/read/delete, the manual Workbench checklist, and `fatso-probe dostest EXFAT:FS_TEST`.
+A 64 MiB raw exFAT hardfile has been tested successfully with `fatso-fstest fatfs`, manual CLI create/read/delete, the manual Workbench checklist, and `fatso-fstest EXFAT:FS_TEST`.
 
 Create and format the image on macOS:
 
@@ -228,7 +228,7 @@ BufMemType  = 0
 Probe before mounting through the handler:
 
 ```text
-fatso-probe fatfs uaehf.device 3 131072 0 encoding
+fatso-fstest fatfs uaehf.device 3 131072 0 encoding
 ```
 
 A successful exFAT probe should report `f_mount result=0` and `FF_FS_EXFAT=1`. Then mount and run a cautious CLI smoke test before Workbench testing:
@@ -241,26 +241,26 @@ Echo "hello" >EXFAT:EXFAT_TEST/hello.txt
 Type EXFAT:EXFAT_TEST/hello.txt
 Delete EXFAT:EXFAT_TEST/hello.txt
 Delete EXFAT:EXFAT_TEST
-fatso-probe dostest EXFAT:FS_TEST
+fatso-fstest EXFAT:FS_TEST
 ```
 
 ## MBR partition scanning
 
-`fatso-probe mbrscan` is a read-only helper for inspecting raw media. It opens a block device, reads sector 0, identifies raw FAT/exFAT superfloppy volumes or MBR partition entries, probes each in-bounds partition's first sector for FAT/exFAT, and prints suggested DOSDriver geometry for mounting a partition through the current `LowCyl`/`HighCyl` offset mechanism. Add `dosdrivers [prefix]` to emit MountList-style stanzas named with the selected prefix.
+`fatso-inspect mbr` is a read-only helper for inspecting raw media. It opens a block device, reads sector 0, identifies raw FAT/exFAT superfloppy volumes or MBR partition entries, probes each in-bounds partition's first sector for FAT/exFAT, and prints suggested DOSDriver geometry for mounting a partition through the current `LowCyl`/`HighCyl` offset mechanism. Add `dosdrivers [prefix]` to emit MountList-style stanzas named with the selected prefix.
 
 Syntax:
 
 ```text
-fatso-probe mbrscan <mountname:> [dosdrivers [prefix]]
-fatso-probe mbrscan <device> <unit> <sectors> [flags] [dosdrivers [prefix]]
+fatso-inspect mbr <mountname:> [dosdrivers [prefix]]
+fatso-inspect mbr <device> <unit> <sectors> [flags] [dosdrivers [prefix]]
 ```
 
 Example:
 
 ```text
-fatso-probe mbrscan FAT0:
-fatso-probe mbrscan uaehf.device 0 8388608
-fatso-probe mbrscan uaehf.device 0 8388608 0 dosdrivers FAT
+fatso-inspect mbr FAT0:
+fatso-inspect mbr uaehf.device 0 8388608
+fatso-inspect mbr uaehf.device 0 8388608 0 dosdrivers FAT
 ```
 
 For an MBR partition, it prints geometry like:
@@ -276,11 +276,11 @@ The `<mountname:>` form resolves the existing DOSDriver/mount entry and scans ex
 
 The handler also has conservative automatic single-partition MBR selection: if a DOSDriver points at a whole disk (`LowCyl=0`) and sector 0 contains exactly one supported FAT/exFAT MBR partition, `fatso` verifies that partition's first sector looks like a FAT/exFAT VBR and mounts it automatically. If `HighCyl` is omitted or left as zero with `LowCyl=0`, `fatso` asks the underlying block device for `TD_GETGEOMETRY` and uses the reported whole-device sector count.
 
-This whole-disk DOSDriver path has been validated on AmigaOS 3.2.2.1 with disposable 64 MiB hybrid FAT32 and exFAT disks. In both cases the DOSDriver retained whole-disk geometry (`LowCyl=0`, `HighCyl=131071`), the filesystem partition began at LBA 2048, the on-disk label was visible through `List`, `fatso-probe wbtrace identity` reported matching volume pointers, and the complete `fatso-probe dostest` suite passed. This validates handler-side MBR selection. Native RDB boot-time discovery of both freshly formatted hybrids was also validated after full emulator-process restarts: AmigaOS received the RDB-created `FAT32:`/`EXFAT:` DeviceNodes from the embedded `FTSO` `FSHD`/`LSEG`, activated each handler, exposed the `FAT32HYB`/`EXFATHYB` volume labels, reported matching identity pointers, and passed both complete `dostest` suites.
+This whole-disk DOSDriver path has been validated on AmigaOS 3.2.2.1 with disposable 64 MiB hybrid FAT32 and exFAT disks. In both cases the DOSDriver retained whole-disk geometry (`LowCyl=0`, `HighCyl=131071`), the filesystem partition began at LBA 2048, the on-disk label was visible through `List`, `fatso-wbtest trace identity` reported matching volume pointers, and the complete `fatso-fstest` suite passed. This validates handler-side MBR selection. Native RDB boot-time discovery of both freshly formatted hybrids was also validated after full emulator-process restarts: AmigaOS received the RDB-created `FAT32:`/`EXFAT:` DeviceNodes from the embedded `FTSO` `FSHD`/`LSEG`, activated each handler, exposed the `FAT32HYB`/`EXFATHYB` volume labels, reported matching identity pointers, and passed both complete `dostest` suites.
 
 For multi-partition MBR disks, there are two practical options:
 
-- Generate static MountList-style stanzas with `fatso-probe mbrscan ... dosdrivers [prefix]`, then adapt the desired entries for `DEVS:DOSDrivers/` or an old-style MountList.
+- Generate static MountList-style stanzas with `fatso-inspect mbr ... dosdrivers [prefix]`, then adapt the desired entries for `DEVS:DOSDrivers/` or an old-style MountList.
 - Use the boot-time helper to add live DeviceNodes for all detected FAT/exFAT MBR partitions:
 
 ```text
@@ -360,7 +360,7 @@ MBREXF
 Attach `misc/mbr_mixed.hdf` as a raw hardfile, update the `Unit` fields if your emulator assigns a different `uaehf.device` unit, then scan the whole disk:
 
 ```text
-fatso-probe mbrscan uaehf.device <unit> 311296
+fatso-inspect mbr uaehf.device <unit> 311296
 ```
 
 The scanner should report both primary partitions and the logical partitions from the EBR chain. You can then use `fatso-mount scan` for dynamic devices, or adapt generated/static DOSDrivers, mount them, and run targeted tests such as:
@@ -370,29 +370,29 @@ Mount MBR12:
 Mount MBR16:
 Mount MBR32:
 Mount MBREXF:
-fatso-probe dostest MBR12:FS_TEST
-fatso-probe dostest MBR16:FS_TEST
-fatso-probe dostest MBR32:FS_TEST
-fatso-probe dostest MBREXF:FS_TEST
+fatso-fstest MBR12:FS_TEST
+fatso-fstest MBR16:FS_TEST
+fatso-fstest MBR32:FS_TEST
+fatso-fstest MBREXF:FS_TEST
 ```
 
 ## RDB / hybrid MBR-RDB scanning
 
-`fatso-probe rdbscan` is a read-only helper for inspecting Amiga RDB-family blocks before attempting hybrid MBR/RDB writes. It scans the first RDB location blocks for `RDSK`, `PART`, `FSHD`, `LSEG`, and `BADB` identifiers, verifies block checksums, and traverses the RDB partition list when present.
+`fatso-inspect rdb` is a read-only helper for inspecting Amiga RDB-family blocks before attempting hybrid MBR/RDB writes. It scans the first RDB location blocks for `RDSK`, `PART`, `FSHD`, `LSEG`, and `BADB` identifiers, verifies block checksums, and traverses the RDB partition list when present.
 
 Syntax:
 
 ```text
-fatso-probe rdbscan <device> <unit> <sectors> [flags] [scan_blocks]
-fatso-probe rdbscan plan-mixed
+fatso-inspect rdb <device> <unit> <sectors> [flags] [scan_blocks]
+fatso-inspect rdb plan-mixed
 ```
 
 Examples:
 
 ```text
-fatso-probe rdbscan uaehf.device 2 311296
-fatso-probe rdbscan uaehf.device 2 311296 0 64
-fatso-probe rdbscan plan-mixed
+fatso-inspect rdb uaehf.device 2 311296
+fatso-inspect rdb uaehf.device 2 311296 0 64
+fatso-inspect rdb plan-mixed
 ```
 
 For the current MBR-only mixed image, the scan is expected to report no RDB-family blocks. `plan-mixed` prints the proposed non-destructive hybrid layout plan:
@@ -403,7 +403,7 @@ For the current MBR-only mixed image, the scan is expected to report no RDB-fami
 - keep FAT payload partitions at their existing LBA offsets
 - use RDB geometry `Surfaces=1`, `SectorsPerTrack=1`, so RDB cylinders map directly to LBAs
 
-This is still planning only. `fatso-probe rdbscan` does not write any disk blocks.
+This is still planning only. `fatso-inspect rdb` does not write any disk blocks.
 
 A disposable hybrid image can be generated on the host:
 
@@ -453,8 +453,8 @@ python3 tools/make_hybrid_mbr_rdb.py \
 This does not change FAT/exFAT on-disk data; it only prevents a matching pre-existing `FileSystem.resource` entry from being selected during the test. Test it with both scanners:
 
 ```text
-fatso-probe mbrscan uaehf.device <unit> 311296
-fatso-probe rdbscan uaehf.device <unit> 311296
+fatso-inspect mbr uaehf.device <unit> 311296
+fatso-inspect rdb uaehf.device <unit> 311296
 ```
 
 Caveat: the embedded filesystem header and RDB partitions use private `DosType = 0x4654534f` (`FTSO`) so AmigaOS should select the embedded `fatso` `FSHD` instead of an existing CrossDOS/FileSystem.resource entry for `ID_MSDOS_DISK`. The `RDSK` flags are set to the PFS3-style `RDBFF_LAST | RDBFF_LASTLUN | RDBFF_LASTTID` value, the `FSHD` uses a full 128-long checksum and `PatchFlags = 0x1b0` (`StackSize`, `Priority`, `SegList`, and `GlobalVec`), and the RDB `DosEnvec` table size is kept to 16. Once running, the handler retains `ID_MSDOS_DISK` on its public volume node while reporting `ID_INTER_FFS_DISK` (`DOS\3`) through `InfoData` for Workbench compatibility. This layout is intended for disposable emulator images first; validate automount behavior carefully before using it on real media.
@@ -462,8 +462,8 @@ Caveat: the embedded filesystem header and RDB partitions use private `DosType =
 If the generated hybrid image still creates RDB `PART` DeviceNodes without importing the embedded `FTSO` filesystem, repeat the same boot test with `misc/rdb_only.hdf`. If the pure-RDB image imports `FTSO` but the hybrid one does not, the blocker is the sector-0 MBR/RDB coexistence rather than the handler or FSHD payload. Capture the boot state before running any helper:
 
 ```text
-fatso-probe fsrestrace
-fatso-probe dntrace MBR32:
+fatso-inspect filesystems
+fatso-inspect devicenode MBR32:
 List MBR32:
 ```
 
@@ -471,11 +471,11 @@ Expected successful native RDB automount evidence is an `FTSO` entry in `FileSys
 
 ### Converting an existing RDB disk to hybrid MBR/RDB
 
-`fatso-disco` is a small Amiga-side disk converter. It inspects an existing RDB partition chain and, when safe, adds a PC-style MBR primary partition table plus the `0x55aa` boot signature to block 0. This can make an RDB-partitioned FAT/exFAT disk visible to PC-side tools without moving any partition payload data.
+`fatso-format mirror-rdb` is a small Amiga-side disk converter. It inspects an existing RDB partition chain and, when safe, adds a PC-style MBR primary partition table plus the `0x55aa` boot signature to block 0. This can make an RDB-partitioned FAT/exFAT disk visible to PC-side tools without moving any partition payload data.
 
 ```text
-fatso-disco <device> <unit> <sectors> [flags] [plan]
-fatso-disco <device> <unit> <sectors> [flags] write YES
+fatso-format mirror-rdb <device> <unit> <sectors> [flags] [plan]
+fatso-format mirror-rdb <device> <unit> <sectors> [flags] write YES
 ```
 
 The default mode is a dry-run plan. The write mode requires the final `YES` argument because it modifies block 0.
@@ -488,36 +488,35 @@ The first implementation is deliberately conservative:
 - It supports at most four RDB partitions, because a plain PC MBR has only four primary slots.
 - It infers each MBR type from the partition boot sector and currently accepts only FAT12 (`0x01`), FAT16 (`0x06`), FAT32 LBA (`0x0c`), and exFAT/NTFS-style (`0x07`).
 
-On a normal RDB disk, block 0 often has unused/reserved space after the checksummed RDB header. If `rdb_SummedLongs` is the common 64-long value, the checksum covers only bytes `0..255`, so the MBR table/signature area can coexist without changing the RDB checksum. `fatso-disco` checks this before writing.
+On a normal RDB disk, block 0 often has unused/reserved space after the checksummed RDB header. If `rdb_SummedLongs` is the common 64-long value, the checksum covers only bytes `0..255`, so the MBR table/signature area can coexist without changing the RDB checksum. `fatso-format mirror-rdb` checks this before writing.
 
 ## Formatting test media
 
 `fatso-format` is a standalone Amiga-side formatter. It uses the same block I/O path as the handler and FatFs `f_mkfs()`. For initial destructive tests, prefer this tool over Workbench/AmigaDOS `Format` because it avoids formatting through a live mounted handler.
 
-Layout is controlled independently from filesystem type. By default, whole-disk `fat32` and `exfat` formats create one hybrid MBR/RDB partition and format inside that partition; `fat` and `fat1216` default to raw/superfloppy layout. Add `raw` or `hybrid` before the final `YES` to override the default. In mount-name form, hybrid layout is only allowed when the resolved DOSDriver starts at `LowCyl=0` (a raw whole-disk/superfloppy mount). If the mount name already points at a partition (`LowCyl>0`), formatting defaults to partition-local raw layout.
+Layout is controlled independently from filesystem type, and every filesystem mode defaults to raw/superfloppy formatting. Hybrid MBR/RDB layout must be requested explicitly as `hybrid` before final `YES`; only one layout option is accepted. In mount-name form, hybrid layout requires `LowCyl=0` and a sector span that is either dynamic/unknown (`HighCyl=0`) or exactly matches `TD_GETGEOMETRY`. Partition mounts are never widened implicitly.
 
 Syntax:
 
 ```text
+fatso-format action <mountname:> <fat|fat1216|fat32|exfat> <label> YES
 fatso-format <mountname:> <fat|fat1216|fat32|exfat> <label> [raw|hybrid] YES
 fatso-format <device> <unit> <sectors> <fat|fat1216|fat32|exfat> <label> [flags] [raw|hybrid] YES
 ```
 
-The final `YES` argument is required because formatting destroys existing data. In the mount-name form, `fatso-format` resolves the DOSDriver/mount entry and uses its `Device`, `Unit`, `Flags`, and geometry, so it can be used with names such as `FAT0:`, `FAT1:`, `PC0:`, or `PC1:` without manually counting emulator units. If a mount entry has `LowCyl=0` and omitted/zero `HighCyl`, `fatso-format` also uses `TD_GETGEOMETRY` to discover the whole-device size. This makes the common raw exFAT/FAT32 removable-media case simple: mount the card as `EXFAT:` or `FAT32:`, then run `fatso-format EXFAT: exfat LABEL YES` or `fatso-format FAT32: fat32 LABEL YES` to convert a raw whole-disk FAT volume into a hybrid MBR/RDB single-partition disk. To keep a raw/superfloppy layout instead, add `raw` before `YES`.
+The final `YES` argument is required because formatting destroys existing data. The `action` form first performs a private non-destructive handler query, then calls DOS `Format()` with a selector understood by fatso's handler and always formats only the mounted volume; non-fatso targets are refused before inhibition. This is the user-facing way to request exFAT on blank or non-exFAT media. The standalone mount-name form resolves the DOSDriver entry and uses its `Device`, `Unit`, `Flags`, and geometry. Raw/superfloppy layout is the default. Hybrid MBR/RDB formatting repartitions an entire raw device, so it must be selected explicitly as `hybrid`; mount-name hybrid mode is accepted only when `LowCyl=0` and the configured sector span is dynamic/unknown or equals `TD_GETGEOMETRY`. Logical `fatso.device` views and `mfm.device` are refused by this mode. For a partition-mounted volume, use the device/unit form only after separately quiescing every volume on that device.
 
 Examples matching the checked-in test images:
 
 ```text
+fatso-format action FAT0: exfat NEWEXFAT YES
 fatso-format FAT0: fat NEWLABEL YES
-fatso-format FAT32: fat32 FAT32TEST YES          ; default hybrid on whole-disk FAT32
-fatso-format EXFAT: exfat EXFATTEST YES          ; default hybrid on whole-disk exFAT
-fatso-format FAT32: fat32 FAT32TEST raw YES      ; explicit raw/SFD FAT32
+fatso-format FAT32: fat32 FAT32TEST YES                   ; raw/SFD FAT32
+fatso-format EXFAT: exfat EXFATTEST YES                   ; raw/SFD exFAT
 fatso-format uaehf.device 0 2880 fat FAT12TEST YES
-fatso-format uaehf.device 1 32768 fat FAT16TEST hybrid YES ; hybrid FAT12/FAT16 auto
-fatso-format uaehf.device 2 131072 fat32 FAT32TEST YES     ; default hybrid MBR/RDB
-fatso-format uaehf.device 3 131072 exfat EXFATTEST YES     ; default hybrid MBR/RDB
-fatso-format uaehf.device 2 131072 fat32 FAT32TEST raw YES ; explicit raw/SFD FAT32
-fatso-format uaehf.device 3 131072 exfat EXFATTEST raw YES ; explicit raw/SFD exFAT
+fatso-format uaehf.device 1 32768 fat FAT16TEST hybrid YES
+fatso-format uaehf.device 2 131072 fat32 FAT32TEST hybrid YES
+fatso-format uaehf.device 3 131072 exfat EXFATTEST hybrid YES
 ```
 
 Mode behavior:
@@ -529,9 +528,9 @@ Mode behavior:
 
 Layout options:
 
-- default/no option: raw for `fat`/`fat1216`; hybrid for whole-disk `fat32`/`exfat`; partition-local raw when formatting an existing partition mount.
-- `raw`: raw/superfloppy layout, with no MBR/RDB metadata.
-- `hybrid`: create one MBR/RDB partition starting at LBA 2048, then format inside it. For auto FAT modes, `fatso-format` refreshes the MBR partition type and RDB partition name after formatting once it knows whether FatFs created FAT12, FAT16, or FAT32.
+- default/no option: raw/superfloppy layout, with no MBR/RDB metadata.
+- `raw`: explicitly request the default raw/superfloppy layout.
+- `hybrid`: repartition the entire selected raw device with one MBR/RDB partition starting at LBA 2048, then format inside it. The final `YES` confirmation remains mandatory. For auto FAT modes, `fatso-format` refreshes the MBR partition type and RDB partition name after formatting once it knows whether FatFs created FAT12, FAT16, or FAT32.
 
 For hybrid formatting, the MBR partition type is `0x01` for FAT12, `0x06` for FAT16, `0x0c` for FAT32, and `0x07` for exFAT. The RDB side writes an `RDSK`, one automountable non-bootable `PART` with `DosType=0x4654534f` (`FTSO`), and an embedded `FSHD`/`LSEG` chain containing `L:fatso`. This makes the disk self-contained for RDB boot-time import and automounting; it should not require `fatso-mount` after reboot. Because the handler is embedded from `L:fatso`, hybrid formatting fails if that file is missing or unreadable, and users should make sure `L:fatso` is the current canonical `fatso` binary before formatting. After formatting, the tool mounts the new filesystem through FatFs, sets the label, syncs, remounts, refreshes hybrid metadata if needed, and prints the detected filesystem type.
 
@@ -545,28 +544,29 @@ Validated formatter results on the checked-in test image sizes:
 | `fat` on 32768 sectors | FAT16 |
 | `fat32 raw` on 131072 sectors | FAT32 raw/SFD |
 | `exfat raw` on 131072 sectors | exFAT raw/SFD |
-| `fat32` on 131072 sectors, device/unit form | FAT32 inside hybrid MBR/RDB partition |
-| `exfat` on 131072 sectors, device/unit form | exFAT inside hybrid MBR/RDB partition |
+| `fat32 hybrid` on 131072 sectors | FAT32 inside hybrid MBR/RDB partition |
+| `exfat hybrid` on 131072 sectors | exFAT inside hybrid MBR/RDB partition |
 
-Freshly formatted FAT12/FAT16/FAT32/exFAT images have passed `fatso-probe fatfs`, `List`, and `fatso-probe dostest`. Both the raw device form and the mount-name form, such as `fatso-format FAT0: fat TESTVOL YES`, have been validated on disposable images.
+Freshly formatted FAT12/FAT16/FAT32/exFAT images have passed `fatso-fstest fatfs`, `List`, and `fatso-fstest`. Both the raw device form and the mount-name form, such as `fatso-format FAT0: fat TESTVOL YES`, have been validated on disposable images.
 
 ### AmigaDOS `Format` / handler-side `ACTION_FORMAT`
 
-The handler also implements experimental `ACTION_FORMAT`, so AmigaDOS formatting tools can call `Format()` on a mounted fatso device. If the mounted handler covers a raw whole disk (`LowCyl=0`) and the selected/preserved format is FAT32 or exFAT, handler-side formatting promotes the media to a single hybrid MBR/RDB partition before formatting. Existing partition mounts remain partition-local. For whole-disk FAT32/exFAT promotion, the handler now reads `L:fatso` and embeds it into an RDB `FSHD`/`LSEG` chain, matching standalone `fatso-format ... hybrid YES` so the resulting disk is self-contained for RDB boot-time import/automount. Because the live handler reads `L:fatso`, make sure `L:fatso` is installed and current before using AmigaDOS `Format` to create hybrid media. The filesystem type selection is intentionally not based on the public device name (`FAT0:`, `PC0:`, etc.):
+The handler implements experimental volume-scoped `ACTION_FORMAT`, so AmigaDOS formatting tools can call `Format()` on a mounted fatso device. It never repartitions the containing device. The filesystem type selection is intentionally not based on the public device name (`FAT0:`, `PC0:`, etc.):
 
 - If the target already contains a readable exFAT filesystem, handler-side format preserves exFAT.
 - FAT targets use FatFs automatic FAT12/FAT16/FAT32 selection from geometry, so FAT32 is selected when the media is too large for FAT16.
 - Blank/unreadable media also use FAT12/FAT16/FAT32 auto-selection unless a custom caller passes one of fatso's private format `dostype` values.
 
-Private `dostype` values for custom callers are:
+Private volume-format `dostype` values are:
 
 ```c
-FATSO_FORMAT_DOSTYPE_FAT   /* 'FAT ' */
-FATSO_FORMAT_DOSTYPE_FAT32 /* 'FA32' */
-FATSO_FORMAT_DOSTYPE_EXFAT /* 'EXFA' */
+FATSO_FORMAT_DOSTYPE_FAT     /* 'FAT '  - FAT12/FAT16/FAT32 auto */
+FATSO_FORMAT_DOSTYPE_FAT1216 /* 'F126'  - FAT12/FAT16 only */
+FATSO_FORMAT_DOSTYPE_FAT32   /* 'FA32'  - FAT32 */
+FATSO_FORMAT_DOSTYPE_EXFAT   /* 'EXFA'  - exFAT */
 ```
 
-The normal Amiga `Format` command may not expose arbitrary `dostype` selection for these private values, so `fatso-format` remains the explicit tool for choosing exFAT on blank media. FAT32 can be selected automatically for large FAT media or explicitly with `fatso-format`.
+The normal Amiga `Format` command does not expose arbitrary private `dostype` values. Use `fatso-format action <mountname:> <mode> <label> YES` to send an explicit selector through DOS `Format()`; for example, `fatso-format action FAT0: exfat NEWEXFAT YES`. The command requires dos.library V37+, verifies the target is a live fatso handler, inhibits it for the call, and treats an uninhibit failure as a command failure rather than reporting a false success. Every action selector remains scoped to the mounted volume.
 
 Example CLI usage should be through the normal AmigaDOS syntax, such as:
 
@@ -577,11 +577,14 @@ Format DRIVE EXFAT: NAME EXFATTEST
 
 Important limitations:
 
-- FAT32/exFAT whole-disk targets are promoted to single-partition hybrid MBR/RDB media with an embedded `L:fatso` handler; existing partition mounts stay partition-local.
+- `ACTION_FORMAT` changes only the mounted volume. It does not widen explicit partitions, replace an MBR, or create RDB metadata.
+- Automatic handler-side hybrid conversion was removed after it triggered an AmigaOS Guru: embedding the handler required DOS pathname I/O on `L:fatso` while servicing a filesystem packet, which can reenter dos.library. The original MBR remained unpublished during the failed experiment.
+- Use standalone `fatso-format ... hybrid YES` for topology changes. It runs as an ordinary process, can safely read `L:fatso`, and publishes sector zero last.
 - The target must not have open files/locks/Workbench windows; the handler returns `ERROR_OBJECT_IN_USE` if it sees active user objects.
-- Start with disposable images and verify afterwards with `fatso-probe fatfs`, `fatso-probe mbrscan`, `fatso-probe rdbscan`, `List`, and `fatso-probe dostest`.
+- Standalone `hybrid` formatting remains the explicit path for repartitioning other whole raw devices. A mount-name target must already describe the whole disk; partition-mounted callers must use an explicitly identified device/unit only after quiescing every sibling volume.
+- Start with disposable images and verify afterwards with `fatso-fstest fatfs`, `fatso-inspect mbr`, `fatso-inspect rdb`, `List`, and `fatso-fstest`.
 
-CLI `Format DRIVE ... NAME ...` and `QUICK` formatting have been validated on disposable images, including a whole-disk FAT32 hybrid promotion whose RDB `FSHD`/`LSEG` chain was checksum-clean and mounted on both AmigaOS and Windows/macOS as an MBR disk.
+CLI `Format DRIVE ... NAME ...`, `QUICK`, and explicit `fatso-format action ... exfat` formatting have been validated on disposable images. Confirmed standalone exFAT hybrid formatting produced checksum-clean MBR/RDB/FSHD/LSEG metadata, boot-time RDB import after an emulator-process restart, and a complete passing `dostest` suite.
 
 ## Charset policy
 
@@ -628,27 +631,24 @@ Workbench `.info` sidecar icons are included for `docs/fatso.guide` and the moun
 
 ## Installing from a release archive
 
-The Amiga release archive is `dist/fatso-<version>.lha`. It contains `fatso.guide`, `Install-fatso`, `L/fatso`, `C/fatso-format`, `C/fatso-probe`, `C/fatso-mount`, `C/fatso-disco`, Workbench icons, and example `DOSDrivers/` entries. The archive also includes a drawer icon for the extracted `fatso-<version>` folder.
+The production archive is `dist/fatso-<version>.lha`. It contains `fatso.guide`, the `Install-fatso` Commodore Installer script and Project icon, `L/fatso`, `C/fatso-format`, `C/fatso-mount`, Workbench icons, and example `DOSDrivers/` entries. Diagnostics are released separately as `dist/fatso-diag-<version>.lha`, containing its own `Install-fatso-diag` Installer entry point, the diagnostic command suite, test-only `fatso-test.device`, experimental `NSDTEST` entry, and `fatso-diag.guide`. Release targets recreate only their `dist/` staging trees and preserve emulator images and other retained artifacts under `build/`.
 
 On AmigaOS, extract the archive and enter the drawer:
 
 ```text
-lha x fatso-0.1-alpha10.lha RAM:
-CD RAM:fatso-0.1-alpha10
+lha x fatso-0.1-alpha11.lha RAM:
+CD RAM:fatso-0.1-alpha11
 ```
 
-The included AmigaDOS script installs the core handler and tools:
+From Workbench, double-click the `Install-fatso` Project icon. It uses the standard Commodore Installer and supports both installation/update and removal. The `Installer` command must be available on the Amiga; Fatso does not redistribute the separately licensed Installer executable. For Shell-based testing, the equivalent invocation is:
 
 ```text
-Execute Install-fatso
+Installer Install-fatso "Fatso 0.1-alpha11" AVERAGE AVERAGE
 ```
 
-By default it copies only `L/fatso` and the `C:` tools. DOSDrivers are site-specific and may auto-mount devices on the next boot, so they are optional. For most MBR disks you can skip static DOSDrivers and use `fatso-mount scan` instead:
+The safe default copies only `L:fatso` and the `C:` tools. Raw/superfloppy and MBR DOSDriver examples are separate unchecked options because their device names, units, and geometry are site-specific. The MBR examples are installed in `DEVS:DOSDrivers/MBR`, where they are not automatically mounted. For most MBR disks, leave both options off and use `fatso-mount scan` instead.
 
-```text
-Execute Install-fatso DOSDRIVERS      ; also copy raw/superfloppy DOSDrivers
-Execute Install-fatso DOSDRIVERS MBR  ; also copy MBR DOSDrivers
-```
+The same Installer script can remove the handler and tools. Removing DOSDriver examples requires another explicit choice and deletes only Fatso's known example filenames; it does not remove unrelated files or the containing drawers.
 
 Manual core install is simply:
 
@@ -661,13 +661,23 @@ Then copy only the DOSDrivers you actually want to `DEVS:DOSDrivers/` or keep th
 
 ## Versioning and release archive
 
+### 0.1-alpha11
+
+- Split the former all-in-one probe into focused `fatso-diag`, `fatso-check`, `fatso-fstest`, `fatso-devtest`, `fatso-inspect`, and `fatso-wbtest` commands with no legacy compatibility aliases
+- Separated production and diagnostic LHA packages, keeping test-only device infrastructure out of the normal release
+- Expanded the read-only `fatso-check` report with handler identity, filesystem and mount state, media class, 64-bit block range, selected I/O paths, latest command/error details, fallback count, and actionable fail-closed guidance
+- Hardened NSD64/ETD64 fallback and removable-media generation handling, backed by the test-only `fatso-test.device` proxy and validated on 68000, 68020, and 68030 profiles
+- Integrated RDB-to-MBR mirroring as `fatso-format mirror-rdb`, removed the separate `fatso-disco` command, and made FAT12/FAT16 inference use validated BPB cluster counts rather than optional filesystem-label text
+- Added separate production and diagnostic Commodore Installer projects with safe defaults, Pretend support, targeted removal, and explicitly optional DOSDriver/test-device installation
+- Validated `fatso-check` and the complete 153-assertion filesystem regression suite on AmigaOS 2.05, 3.1, and 3.2.2.1, including a cycle-exact 68000 A600 with 2 MiB RAM and the rebuilt hybrid MBR/RDB image on an explicitly configured Rev 6 68060 profile
+
 ### 0.1-alpha10
 
 - Reduced per-handler heap use by keeping the long-lived volume context on the configured 16 KiB handler stack; command-line tools still allocate their context because the invoking shell stack is uncontrolled
 - Routed mounted FatFs sector I/O directly through the owning embedded `FATFS` context, avoiding task-registry lookup on normal read/write paths and reducing formatter/probe state allocation
 - Corrected formatter-created hybrid RDB data partitions to be automountable but non-bootable, matching the canonical hybrid image generator
 - Validated conservative whole-disk single-partition MBR selection for FAT32 and exFAT on AmigaOS 3.2.2.1
-- Validated complete FAT32 and exFAT hybrid formatting, MBR/RDB metadata, embedded-handler boot discovery, volume identity, and `fatso-probe dostest` after full Amiberry restarts
+- Validated complete FAT32 and exFAT hybrid formatting, MBR/RDB metadata, embedded-handler boot discovery, volume identity, and `fatso-fstest` after full Amiberry restarts
 - Documented that Amiberry hybrid/RDB hardfiles require geometry autodetection (`0,0,0`) rather than an explicit synthetic whole-disk geometry
 
 ### 0.1-alpha9
@@ -683,7 +693,7 @@ Then copy only the DOSDrivers you actually want to `DEVS:DOSDrivers/` or keep th
 ### 0.1-alpha8
 
 - Eliminated redundant hybrid-RDB `MBR*:MSD` Workbench icons by reporting the established `DOS\3` compatibility type through `InfoData`, while preserving accurate `MSD\0` public volume identity and private `FTSO` RDB identity
-- Stabilized volume identity across lazy remounts and added `fatso-probe wbtrace identity` diagnostics to compare all public volume-pointer paths
+- Stabilized volume identity across lazy remounts and added `fatso-wbtest trace identity` diagnostics to compare all public volume-pointer paths
 - Hardened destructive formatting: mounted devices are inhibited around raw access, partition offsets and geometry are honored, numeric/range inputs are validated strictly, and FAT/exFAT labels are rejected before writes when invalid
 - Enforced partition bounds and complete block transfers, and made `ACTION_FLUSH` sync open writable files before flushing the device
 - Corrected canonical `ACTION_SET_PROTECT` packet decoding and tightened hidden leading-dot name fallback
@@ -763,39 +773,45 @@ The FatFs configuration is size/memory oriented while keeping write, exFAT, LFN,
 
 ## Amiga-side diagnostics and regression tests
 
-`fatso-probe` contains the Amiga-side diagnostic and regression helpers:
+Diagnostics are distributed separately in `fatso-diag-<version>.lha`. Its `Install-fatso-diag` Project installs only the six `C:` commands by default. The test-only `fatso-test.device` and `NSDTEST` entry require explicit selection, and `NSDTEST` is placed in `DEVS:DOSDrivers/Experimental` so it is not mounted by the normal startup scan. `fatso-diag` is a small index that points to focused commands:
 
 ```text
-fatso-probe io          ; low-level OpenDevice/CMD_READ probe
-fatso-probe fatfs       ; FatFs mount/encoding probe
-fatso-probe mbrscan     ; raw/VBR/MBR scanner
-fatso-probe rdbscan     ; RDB/PART/FSHD/LSEG scanner
-fatso-probe dntrace     ; inspect a DOS DeviceNode
-fatso-probe fsrestrace  ; inspect FileSystem.resource
-fatso-probe dostest     ; AmigaDOS filesystem regression tests
-fatso-probe epoch       ; hold stale objects across a controlled media swap
-fatso-probe wbtrace     ; Workbench-style lock/rename trace
-fatso-probe voltrace    ; inspect DOS volume list
+fatso-check <mountname:>     ; read-only handler/media/I/O-path status
+fatso-fstest [mode] [path]   ; AmigaDOS filesystem regression tests
+fatso-fstest fatfs ...       ; direct FatFs mount/encoding probe
+fatso-devtest io ...         ; raw OpenDevice and opt-in TD64 tests
+fatso-devtest devproxy ...   ; test-only NSD64/ETD64 proxy control
+fatso-inspect mbr ...        ; raw/VBR/MBR scanner
+fatso-inspect rdb ...        ; RDB/PART/FSHD/LSEG scanner
+fatso-inspect devicenode ... ; inspect a DOS DeviceNode
+fatso-inspect filesystems    ; inspect FileSystem.resource
+fatso-inspect volumes        ; inspect the DOS volume list
+fatso-wbtest epoch ...       ; removable-media epoch tests
+fatso-wbtest trace ...       ; Workbench-style lock/rename traces
 ```
 
-For removable-media testing, `fatso-probe epoch FAT0: <eject-marker> <insert-marker>` opens a file and lock on the current medium, then waits for host-created marker files around an A→empty→B swap. It checks stale I/O rejection, repeated `ACTION_DISK_CHANGE`, distinct DOS volume nodes, stale lock rejection, replacement-media writes across stale close/unlock, and removal of the retired node after its final reference. `fatso-probe epoch auto FAT0:` performs the same swap through ordinary root access with no explicit disk-change packets, while `auto-direct` tests direct A→B replacement without an empty-drive access. `fatso-probe epoch async FAT0:` verifies that the `trackdisk.device` interrupt listener retires A and publishes B in the DOS volume list before the probe accesses `FAT0:`. The default markers are `Share:fatso/build/epoch-eject.go` and `Share:fatso/build/epoch-insert.go`; the waits yield and time out after roughly two minutes. One-shot `reidentify`, `inhibit`, and `die` modes exercise their corresponding packets.
+`fatso-devtest io read64 <device> <unit> <offset-high> <offset-low> [flags]` performs a read-only legacy `TD_READ64` and prints the first 16 bytes. `fatso-devtest io write64check <device> <unit> <offset-high> <offset-low> [flags] YES` performs a destructive-in-principle diagnostic outside the filesystem handler: it reads one 512-byte sector with legacy `TD_READ64`, writes the exact same bytes back with `TD_WRITE64`, then rereads and compares. Use `write64check` only on disposable, unmounted media; although the payload is unchanged, the physical write is real.
 
-`fatso-probe dostest` is an AmigaDOS regression test subcommand built into `build/fatso-probe`. It accepts the following modes (the mode and target may be given in either order):
+`fatso-check <mountname:>` is the read-only first-line health check. It verifies Fatso handler identity, root lock/examine and volume information, and reports the handler release, volume label, FAT/exFAT type, validation/write-protection state, media class, block range, selected high-offset read/write paths, latest block command, and fallback count. Its private status packet is versioned and size-negotiated; ordinary root checks may cause normal filesystem reads, but the checker performs no writes or DOS file logging. On removable media above 4 GiB without ETD64 it explains the deliberate fail-closed result and points to `fatso-devtest`. The 15.9 KiB checker runs alongside one active handler on a stock 2 MiB A600; on a classic lazy MountList entry, access the volume once first so DOS does not need to load the handler and checker simultaneously. The test-only `make test-device` target also builds small standalone `fatso-devproxy` and `fatso-iostatus` tools for 2 MiB systems that cannot load a grouped diagnostic after the handler has mounted.
+
+For removable-media testing, `fatso-wbtest epoch FAT0: <eject-marker> <insert-marker>` opens a file and lock on the current medium, then waits for host-created marker files around an A→empty→B swap. It checks stale I/O rejection, repeated `ACTION_DISK_CHANGE`, distinct DOS volume nodes, stale lock rejection, replacement-media writes across stale close/unlock, and removal of the retired node after its final reference. `fatso-wbtest epoch auto FAT0:` performs the same swap through ordinary root access with no explicit disk-change packets, while `auto-direct` tests direct A→B replacement without an empty-drive access. `fatso-wbtest epoch async FAT0:` verifies that the `trackdisk.device` interrupt listener retires A and publishes B in the DOS volume list before the probe accesses `FAT0:`. The default markers are `Share:fatso/build/epoch-eject.go` and `Share:fatso/build/epoch-insert.go`; the waits yield and time out after roughly two minutes. One-shot `reidentify`, `inhibit`, and `die` modes exercise their corresponding packets.
+
+`fatso-fstest` is the AmigaDOS regression-test executable. It accepts the following modes (the mode and target may be given in either order):
 
 ```text
-fatso-probe dostest [volume:path]
-fatso-probe dostest sharing [volume:path]
-fatso-probe dostest names [volume:path]
-fatso-probe dostest root [volume:path]
-fatso-probe dostest metadata [volume:path]
-fatso-probe dostest semantics [volume:path]
-fatso-probe dostest observe [volume:path]
-fatso-probe dostest diskfull [volume:path]
-fatso-probe dostest writeprotect-create [volume:path]
-fatso-probe dostest writeprotect-check [volume:path]
-fatso-probe dostest writeprotect-cleanup [volume:path]
-fatso-probe dostest persist-create [volume:path]
-fatso-probe dostest persist-check [volume:path]
+fatso-fstest [volume:path]
+fatso-fstest sharing [volume:path]
+fatso-fstest names [volume:path]
+fatso-fstest root [volume:path]
+fatso-fstest metadata [volume:path]
+fatso-fstest semantics [volume:path]
+fatso-fstest observe [volume:path]
+fatso-fstest diskfull [volume:path]
+fatso-fstest writeprotect-create [volume:path]
+fatso-fstest writeprotect-check [volume:path]
+fatso-fstest writeprotect-cleanup [volume:path]
+fatso-fstest persist-create [volume:path]
+fatso-fstest persist-check [volume:path]
 ```
 
 `semantics` combines the `sharing`, `names`, `root`, and `metadata` suites. Lines beginning with `OBSERVE` record platform behavior whose policy is not yet asserted; they do not affect the pass/fail result.
@@ -812,9 +828,8 @@ Typical emulator workflow:
 Copy build/fatso L:fatso
 Copy build/fatso-format C:fatso-format
 Copy build/fatso-mount C:fatso-mount
-Copy build/fatso-probe C:fatso-probe
 Mount FAT0:
-fatso-probe dostest
+fatso-fstest
 ```
 
 The default test suite covers:
@@ -852,9 +867,9 @@ The focused semantic suites add coverage for multiple locks and open-object muta
 Persistence test mode:
 
 ```text
-fatso-probe dostest persist-create
+fatso-fstest persist-create
 ; reboot or remount the volume
-fatso-probe dostest persist-check
+fatso-fstest persist-check
 ```
 
 `fatso` replies to `ACTION_SAME_LOCK` using the compatibility values needed for public `SameLock()` to match the documented `LOCK_SAME` / `LOCK_SAME_VOLUME` behavior on the tested AmigaOS 2.x Workbench path.
@@ -888,12 +903,14 @@ FatFs configuration:
 
 Current validation covers a 64 MiB raw exFAT hardfile on `uaehf.device` with:
 
-- `fatso-probe fatfs uaehf.device 3 131072 0 encoding`
+- `fatso-fstest fatfs uaehf.device 3 131072 0 encoding`
 - manual CLI create/read/delete
 - the same manual Workbench create/rename/delete behavior observed on FAT12/16/32
-- `fatso-probe dostest EXFAT:FS_TEST` passing with `ALL TESTS PASSED`
+- `fatso-fstest EXFAT:FS_TEST` passing with `ALL TESTS PASSED`
 
-This support is intentionally limited to exFAT images/devices that fit within the existing classic 32-bit Amiga block I/O path. Larger media will need a separate 64-bit I/O strategy, likely involving `TD_READ64`/`TD_WRITE64`, NSD, or SCSI-direct style commands depending on the device.
+Fatso now plans and dispatches block I/O across the classic 4 GiB byte-offset boundary. It prefers NSD-advertised 64-bit commands and uses legacy `TD_READ64`/`TD_WRITE64` conservatively on fixed media; removable high-offset access requires generation-protected NSD ETD64 commands. The supported address model is deliberately limited to 512-byte MBR LBAs through `0xffffffff` (approximately 2 TiB). GPT and larger address spaces are unsupported.
+
+Disk capacity and individual-file capacity are separate. Classic AmigaDOS file sizes and positions are signed `LONG` values, so Fatso permits data access only for files through `0x7fffffff` bytes (2 GiB minus one). Larger host-created FAT/exFAT files remain visible with a saturated reported size of `0x7fffffff` and may be locked, examined, renamed, or deleted, but input, update, replacement/truncating opens, reads, writes, seeks, and `SetFileSize()` are rejected with `ERROR_OBJECT_TOO_LARGE`. Ordinary writes and resizing are prevented from crossing the same limit; Fatso never exposes a misleading readable prefix of an oversized file. A sparse Amiberry hardfile with a FAT16 partition beginning at LBA 8,388,609—512 bytes beyond the 4 GiB boundary—mounted read/write and passed a create/read/delete smoke test plus the complete `fatso-fstest`. The private `iostatus` query proved that Amiberry used successful legacy `TD_READ64`/`TD_WRITE64`. The test-only `fatso-test.device` proxy then validated one-shot stale advertised-NSD64 read/write fallback, removable ETD64 read/write success without legacy fallback, generation-mismatch rejection before backing I/O, and fail-closed removable access when ETD64 is unavailable. Representative real-device validation remains pending.
 
 Classic AmigaDOS 2.x packet APIs still expose many file sizes, offsets, and disk block counts as 32-bit `LONG`. `fatso` now clamps public metadata where possible and rejects file offsets/sizes or classic `CMD_READ`/`CMD_WRITE` byte offsets that would overflow current 32-bit assumptions, but large exFAT files/volumes still need fuller policy and 64-bit I/O before large-media behavior should be considered supported.
 

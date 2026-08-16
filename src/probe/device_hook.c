@@ -219,7 +219,7 @@ int main(int argc, char **argv) {
     action = argv[2];
     drive_number = strtoul(argv[3], NULL, 0);
   } else {
-    printf("usage: fatso-probe devhook [fatso.device] "
+    printf("usage: fatso-devtest devhook [fatso.device] "
            "<install|status|trace|scan> [drive]\n");
     return RETURN_ERROR;
   }

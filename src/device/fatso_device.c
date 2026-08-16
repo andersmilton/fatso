@@ -31,7 +31,7 @@
 #include "version.h"
 
 #define FATSO_DEVICE_VERSION 0
-#define FATSO_DEVICE_REVISION 11
+#define FATSO_DEVICE_REVISION 12
 #define FATSO_PHYSICAL_DEVICE "trackdisk.device"
 #define FATSO_SECTOR_SIZE 512
 #define FATSO_CLASSIFY_ATTEMPTS 3
@@ -103,6 +103,7 @@ struct FatsoDrive {
   APTR scheduled_monitor_caller;
   APTR monitor_proof_caller;
   struct FatsoCauseTrace cause_trace;
+  struct DriveGeometry fat_geometry;
   UBYTE *sector;
   ULONG physical_change;
   ULONG provisional_native_change;
@@ -127,6 +128,7 @@ struct FatsoDrive {
   BYTE change_failed;
   BYTE change_ready;
   BYTE monitor_proof_state;
+  BYTE fat_geometry_valid;
   BYTE media_valid;
   volatile BYTE media_dirty;
 };
@@ -230,7 +232,7 @@ static ULONG __attribute__((noinline, used))
 cause_gate_interrupt(register struct FatsoCauseGate *gate __asm("a1"));
 
 static const char device_id[] =
-    "$VER: fatso.device 0.8 (14.08.2026) fatso " FATSO_VERSION;
+    "$VER: fatso.device 0.9 (16.08.2026) fatso " FATSO_VERSION;
 
 static const APTR device_vectors[]
     __attribute__((used)) = {(APTR)device_open,
@@ -440,6 +442,13 @@ static void clear_bytes(UBYTE *bytes, ULONG length) {
 
   for (index = 0; index < length; index++)
     bytes[index] = 0;
+}
+
+static void __attribute__((noinline)) copy_bytes(volatile UBYTE *destination,
+                                                 const volatile UBYTE *source,
+                                                 ULONG length) {
+  while (length-- != 0)
+    *destination++ = *source++;
 }
 
 static int map_public_unit(ULONG unit_number, ULONG *drive_number,
@@ -828,8 +837,13 @@ static LONG refresh_media(struct FatsoDrive *drive) {
   ULONG second_change;
   ULONG observed_serial;
   ULONG absent;
+  struct DriveGeometry fat_geometry;
+  struct DriveGeometry physical_geometry;
+  struct FatsoLogicalGeometry logical_geometry;
+  struct FatsoMediaInfo media_info;
   enum FatsoMediaClass media_class;
   LONG error;
+  int fat_geometry_valid;
   int attempt;
 
   for (attempt = 0; attempt < FATSO_CLASSIFY_ATTEMPTS; attempt++) {
@@ -865,14 +879,42 @@ static LONG refresh_media(struct FatsoDrive *drive) {
     error = query_physical_value(drive, TD_CHANGESTATE, &absent);
     if (error != 0)
       goto failed;
+    fat_geometry_valid = FALSE;
+    clear_bytes((UBYTE *)&fat_geometry, sizeof(fat_geometry));
     if (absent != 0) {
       media_class = FATSO_MEDIA_ABSENT;
     } else {
+      LONG geometry_error;
+
+      clear_bytes((UBYTE *)&physical_geometry, sizeof(physical_geometry));
+      geometry_error =
+          physical_command(drive, TD_GETGEOMETRY, &physical_geometry,
+                           sizeof(physical_geometry), 0);
+      if (geometry_error != 0 && geometry_error != IOERR_NOCMD) {
+        error = geometry_error;
+        goto failed;
+      }
       error = read_classification_sector(drive);
       if (error != 0)
         goto failed;
-      media_class = fatso_sector_is_fat(drive->sector) ? FATSO_MEDIA_FAT
-                                                       : FATSO_MEDIA_NATIVE;
+      if (fatso_classify_sector(drive->sector, &media_info) &&
+          geometry_error == 0 &&
+          fatso_build_logical_geometry(
+              &media_info, physical_geometry.dg_SectorSize,
+              physical_geometry.dg_TotalSectors, &logical_geometry)) {
+        copy_bytes((UBYTE *)&fat_geometry, (const UBYTE *)&physical_geometry,
+                   sizeof(fat_geometry));
+        fat_geometry.dg_SectorSize = logical_geometry.sector_size;
+        fat_geometry.dg_TotalSectors = logical_geometry.total_sectors;
+        fat_geometry.dg_Cylinders = logical_geometry.cylinders;
+        fat_geometry.dg_CylSectors = logical_geometry.cylinder_sectors;
+        fat_geometry.dg_Heads = logical_geometry.heads;
+        fat_geometry.dg_TrackSectors = logical_geometry.track_sectors;
+        fat_geometry_valid = TRUE;
+        media_class = FATSO_MEDIA_FAT;
+      } else {
+        media_class = FATSO_MEDIA_NATIVE;
+      }
     }
 
     error = query_physical_value(drive, TD_CHANGENUM, &second_change);
@@ -904,6 +946,11 @@ static LONG refresh_media(struct FatsoDrive *drive) {
         bump_logical_epochs(drive);
       drive->physical_change = second_change;
       drive->media_class = media_class;
+      if (fat_geometry_valid) {
+        copy_bytes((UBYTE *)&drive->fat_geometry, (const UBYTE *)&fat_geometry,
+                   sizeof(drive->fat_geometry));
+      }
+      drive->fat_geometry_valid = fat_geometry_valid;
       drive->media_valid = TRUE;
       drive->published_serial = observed_serial;
       drive->media_dirty = FALSE;
@@ -932,6 +979,7 @@ static LONG refresh_media(struct FatsoDrive *drive) {
 failed:
   Disable();
   drive->media_dirty = TRUE;
+  drive->fat_geometry_valid = FALSE;
   if (drive->pending_native_interrupt != NULL &&
       drive->base->hook.original_cause != NULL)
     drive->base->hook.original_cause(drive->pending_native_interrupt, SysBase);
@@ -1008,6 +1056,21 @@ static void forward_command(struct FatsoDrive *drive,
         return;
       }
       inner_ext->iotd_SecLabel = outer_ext->iotd_SecLabel;
+    }
+  }
+
+  if (logical->view == FATSO_VIEW_FAT &&
+      (physical == ETD_READ || physical == ETD_WRITE)) {
+    if (!drive->fat_geometry_valid) {
+      outer->io_Error = TDERR_DiskChanged;
+      outer->io_Actual = 0;
+      return;
+    }
+    if (!fatso_logical_byte_range_valid(drive->fat_geometry.dg_TotalSectors,
+                                        outer->io_Offset, outer->io_Length)) {
+      outer->io_Error = TDERR_BadSecPreamble;
+      outer->io_Actual = 0;
+      return;
     }
   }
 
@@ -1758,6 +1821,21 @@ static void route_command(struct FatsoDrive *drive, struct IORequest *io) {
       return;
     }
     break;
+  case TD_GETGEOMETRY:
+    if (logical->view == FATSO_VIEW_FAT && visible) {
+      if (!drive->fat_geometry_valid) {
+        io->io_Error = TDERR_DiskChanged;
+      } else if (outer->io_Data == NULL ||
+                 outer->io_Length < sizeof(struct DriveGeometry)) {
+        io->io_Error = IOERR_BADLENGTH;
+      } else {
+        copy_bytes((UBYTE *)outer->io_Data, (const UBYTE *)&drive->fat_geometry,
+                   sizeof(struct DriveGeometry));
+        outer->io_Actual = sizeof(struct DriveGeometry);
+      }
+      return;
+    }
+    break;
   default:
     break;
   }
@@ -1994,6 +2072,7 @@ device_init(register struct FatsoDeviceBase *base __asm("d0"),
     drive->cause_trace.size = sizeof(drive->cause_trace);
     drive->cause_trace.total = 0;
     drive->cause_trace.count = 0;
+    clear_bytes((UBYTE *)&drive->fat_geometry, sizeof(drive->fat_geometry));
     drive->sector = NULL;
     drive->physical_change = 0;
     drive->provisional_native_change = 0;
@@ -2017,6 +2096,7 @@ device_init(register struct FatsoDeviceBase *base __asm("d0"),
     drive->change_failed = FALSE;
     drive->change_ready = FALSE;
     drive->monitor_proof_state = FATSO_MONITOR_PROOF_NONE;
+    drive->fat_geometry_valid = FALSE;
     drive->media_valid = FALSE;
     drive->media_dirty = TRUE;
     for (view = 0; view < FATSO_VIEW_COUNT; view++) {

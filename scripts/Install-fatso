@@ -1,52 +1,198 @@
-; $VER: Install-fatso 0.1-alpha10 (13.08.2026)
-; Simple AmigaDOS installer for the fatso release archive.
-;
-; Usage from the extracted fatso drawer:
-;
-;   Execute Install-fatso
-;   Execute Install-fatso DOSDRIVERS
-;   Execute Install-fatso DOSDRIVERS MBR
-;
-; The default install copies only L:fatso and the C: tools.  DOSDriver
-; examples are installed only when DOSDRIVERS and/or MBR are requested.
+; $VER: Install-fatso 0.1-alpha11 (16.08.2026)
+; Commodore Installer script for the Fatso production package.
 
-.key DOSDRIVERS/S,MBR/S
-.bra {
-.ket }
+(set @default-dest "")
+(set #action 1)
+(set #options 0)
+(set #remove-examples 0)
 
-FailAt 20
+(welcome
+  "Fatso is an AmigaDOS FAT/exFAT filehandler. This procedure can install "
+  "or remove the handler and command-line tools. DOSDriver examples are "
+  "optional because device names and unit numbers are specific to each system.")
 
-Echo ""
-Echo "fatso release installer"
-Echo "Copying handler and tools..."
+(complete 0)
 
-Copy L/fatso L:fatso
-Copy C/fatso-format C:fatso-format
-Copy C/fatso-mount C:fatso-mount
-Copy C/fatso-disco C:fatso-disco
-Copy C/fatso-probe C:fatso-probe
+; Novice mode performs the safe default: install only the handler and tools.
+(if (> @user-level 0)
+  (set #action
+    (askchoice
+      (prompt "What would you like to do?")
+      (help
+        "Install or update copies the Fatso handler and tools to L: and C:. "
+        "Remove deletes only files with Fatso's installed names. It does not "
+        "remove or alter files on FAT/exFAT volumes.")
+      (choices "Install or update Fatso" "Remove Fatso")
+      (default 0)))
+)
 
-If "{DOSDRIVERS}" EQ "1"
-  Echo "Copying raw/superfloppy DOSDriver examples to DEVS:DOSDrivers..."
-  Copy DOSDrivers/FAT12 DEVS:DOSDrivers/FAT12
-  Copy DOSDrivers/FAT16 DEVS:DOSDrivers/FAT16
-  Copy DOSDrivers/FAT32 DEVS:DOSDrivers/FAT32
-  Copy DOSDrivers/EXFAT DEVS:DOSDrivers/EXFAT
-EndIf
+(if (= #action 1)
+(
+  (if (> @user-level 0)
+    (set #options
+      (askoptions
+        (prompt "Which optional DOSDriver examples should be installed?")
+        (help
+          "Most users should leave both choices off and use 'fatso-mount scan' "
+          "for MBR disks. Static DOSDrivers contain example device and unit "
+          "settings that must be checked before use. MBR examples are placed "
+          "in a subdrawer and are not mounted automatically.")
+        (choices
+          "Raw/superfloppy examples in DEVS:DOSDrivers"
+          "MBR examples in DEVS:DOSDrivers/MBR")
+        (default 0)))
+  )
 
-If "{MBR}" EQ "1"
-  If NOT EXISTS DEVS:DOSDrivers/MBR
-    MakeDir DEVS:DOSDrivers/MBR
-  EndIf
-  Echo "Copying MBR DOSDriver examples to DEVS:DOSDrivers/MBR..."
-  Copy DOSDrivers/MBR/#? DEVS:DOSDrivers/MBR/ ALL
-EndIf
+  (transcript "Installing Fatso handler and command-line tools.")
+  (complete 10)
 
-Echo ""
-Echo "fatso core install complete."
-Echo ""
-Echo "Optional next steps:"
-Echo "  - copy selected DOSDrivers from this drawer to DEVS:DOSDrivers"
-Echo "  - run: fatso-mount scan uaehf.device"
-Echo "  - open: MultiView fatso.guide"
-Echo ""
+  (copyfiles
+    (prompt "Installing the Fatso filehandler in L:.")
+    (help
+      "L:fatso is the filesystem handler referenced by Fatso DOSDrivers and "
+      "by dynamically mounted Fatso volumes.")
+    (source "L/fatso")
+    (dest "L:")
+    (optional "force" "askuser")
+    (confirm 2))
+
+  (complete 35)
+
+  (copyfiles
+    (prompt "Installing fatso-format in C:.")
+    (help
+      "fatso-format formats FAT/exFAT media and manages Fatso hybrid layouts. "
+      "Formatting operations require explicit command-line confirmation.")
+    (source "C/fatso-format")
+    (dest "C:")
+    (optional "force" "askuser")
+    (confirm 2))
+
+  (complete 55)
+
+  (copyfiles
+    (prompt "Installing fatso-mount in C:.")
+    (help
+      "fatso-mount discovers and mounts FAT/exFAT media, including partitions "
+      "inside PC MBR disks. Its Workbench icon is installed with it.")
+    (source "C/fatso-mount")
+    (dest "C:")
+    (infos)
+    (noposition)
+    (optional "force" "askuser")
+    (confirm 2))
+
+  (complete 70)
+
+  (if (<> (BITAND #options 1) 0)
+    (copyfiles
+      (prompt "Installing raw and superfloppy DOSDriver examples.")
+      (help
+        "These entries are examples. Check Device, Unit, geometry, and other "
+        "settings before mounting them. They are installed with Activate=0.")
+      (source "DOSDrivers")
+      (dest "DEVS:DOSDrivers")
+      (choices "FAT12" "FAT16" "FAT32" "EXFAT")
+      (files)
+      (optional "force" "askuser")
+      (confirm 2))
+  )
+
+  (complete 82)
+
+  (if (<> (BITAND #options 2) 0)
+    (copyfiles
+      (prompt "Installing MBR DOSDriver examples.")
+      (help
+        "These example entries use fixed partition offsets and must be adapted "
+        "to the target disk. The MBR subdrawer prevents automatic mounting.")
+      (source "DOSDrivers/MBR")
+      (dest "DEVS:DOSDrivers/MBR")
+      (all)
+      (infos)
+      (noposition)
+      (optional "force" "askuser")
+      (confirm 2))
+  )
+
+  (complete 100)
+  (exit
+    "Fatso installation is complete. Read fatso.guide before configuring a "
+    "static mount. For most MBR media, start with 'fatso-mount scan'.")
+)
+(
+  (if (> @user-level 0)
+    (set #remove-examples
+      (askbool
+        (prompt "Also remove Fatso's installed DOSDriver examples?")
+        (help
+          "Choose No if you edited or repurposed any of these files. Choosing "
+          "Yes removes only FAT12, FAT16, FAT32, EXFAT, and the four named MBR "
+          "examples; other DOSDrivers and subdrawer contents are untouched.")
+        (default 0)))
+  )
+
+  (transcript "Removing Fatso handler and command-line tools.")
+  (complete 10)
+
+  (if (exists "L:fatso")
+    (delete "L:fatso"
+      (prompt "Removing L:fatso.")
+      (help "Removes the installed Fatso filehandler program.")
+      (optional "force" "askuser")
+      (confirm 2))
+  )
+
+  (complete 35)
+
+  (if (exists "C:fatso-format")
+    (delete "C:fatso-format"
+      (prompt "Removing C:fatso-format.")
+      (help "Removes the installed Fatso formatting command.")
+      (optional "force" "askuser")
+      (confirm 2))
+  )
+
+  (complete 50)
+
+  (if (exists "C:fatso-mount")
+    (delete "C:fatso-mount"
+      (prompt "Removing C:fatso-mount and its icon.")
+      (help "Removes the installed Fatso mounting command and matching icon.")
+      (infos)
+      (optional "force" "askuser")
+      (confirm 2))
+  )
+
+  (complete 65)
+
+  (if #remove-examples
+  (
+    (if (exists "DEVS:DOSDrivers/FAT12")
+      (delete "DEVS:DOSDrivers/FAT12" (optional "force" "askuser")))
+    (if (exists "DEVS:DOSDrivers/FAT16")
+      (delete "DEVS:DOSDrivers/FAT16" (optional "force" "askuser")))
+    (if (exists "DEVS:DOSDrivers/FAT32")
+      (delete "DEVS:DOSDrivers/FAT32" (optional "force" "askuser")))
+    (if (exists "DEVS:DOSDrivers/EXFAT")
+      (delete "DEVS:DOSDrivers/EXFAT" (optional "force" "askuser")))
+    (if (exists "DEVS:DOSDrivers/MBR/MBR12")
+      (delete "DEVS:DOSDrivers/MBR/MBR12"
+        (infos) (optional "force" "askuser")))
+    (if (exists "DEVS:DOSDrivers/MBR/MBR16")
+      (delete "DEVS:DOSDrivers/MBR/MBR16"
+        (infos) (optional "force" "askuser")))
+    (if (exists "DEVS:DOSDrivers/MBR/MBR32")
+      (delete "DEVS:DOSDrivers/MBR/MBR32"
+        (infos) (optional "force" "askuser")))
+    (if (exists "DEVS:DOSDrivers/MBR/MBREXF")
+      (delete "DEVS:DOSDrivers/MBR/MBREXF"
+        (infos) (optional "force" "askuser")))
+  ))
+
+  (complete 100)
+  (exit
+    "Fatso removal is complete. Existing mounted volumes may remain active "
+    "until reboot. No data on FAT/exFAT volumes was changed.")
+)
+)

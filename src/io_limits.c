@@ -85,6 +85,16 @@ enum FatsoGeometryResult fatso_calculate_geometry(
   return FATSO_GEOMETRY_OK;
 }
 
+enum FatsoGeometryResult fatso_validate_mbr_geometry(uint32_t first_block,
+                                                     uint32_t block_count,
+                                                     uint32_t block_size) {
+  if (block_count == 0 || block_size != FATSO_CLASSIC_IO_SECTOR_SIZE)
+    return FATSO_GEOMETRY_INVALID;
+  if (!fatso_u32_add(first_block, block_count - 1, 0))
+    return FATSO_GEOMETRY_TOO_LARGE;
+  return FATSO_GEOMETRY_OK;
+}
+
 enum FatsoGeometryResult fatso_validate_classic_geometry(uint32_t first_block,
                                                          uint32_t block_count,
                                                          uint32_t block_size) {
@@ -128,4 +138,47 @@ int fatso_plan_transfer_chunk(uint32_t first_block, uint32_t block_count,
       !fatso_u32_mul(block, block_size, &result->offset))
     return 0;
   return 1;
+}
+
+int fatso_plan_transfer_chunk64(uint32_t first_block, uint32_t block_count,
+                                uint32_t block_size, uint32_t max_transfer,
+                                uint32_t sector, uint32_t sectors_left,
+                                struct FatsoTransferChunk64 *result) {
+  uint32_t sectors;
+  uint32_t block;
+
+  if (result == 0 || block_size != FATSO_CLASSIC_IO_SECTOR_SIZE ||
+      block_count == 0 || sectors_left == 0 || sector >= block_count ||
+      sectors_left > block_count - sector ||
+      !fatso_u32_add(first_block, sector, &block) ||
+      sectors_left - 1 > UINT32_MAX - block)
+    return 0;
+
+  sectors = sectors_left;
+  if (max_transfer != 0 && sectors > max_transfer / block_size) {
+    sectors = max_transfer / block_size;
+    if (sectors == 0)
+      sectors = 1;
+  }
+
+  result->requires_64 = block > FATSO_CLASSIC_IO_MAX_SECTOR;
+  if (!result->requires_64) {
+    uint32_t classic_sectors = FATSO_CLASSIC_IO_MAX_SECTOR - block + 1;
+    if (sectors > classic_sectors)
+      sectors = classic_sectors;
+  }
+
+  result->sectors = sectors;
+  if (!fatso_u32_mul(sectors, block_size, &result->bytes))
+    return 0;
+  result->offset_low = block << 9;
+  result->offset_high = block >> 23;
+  return 1;
+}
+
+int fatso_should_retry_legacy_td64(int error_is_nocmd, int media_removable,
+                                   int command_is_nsd_td64,
+                                   int legacy_known_unsupported) {
+  return error_is_nocmd && !media_removable && command_is_nsd_td64 &&
+         !legacy_known_unsupported;
 }
