@@ -442,7 +442,12 @@ Dynamic scan
 This scans units 0 through 15 of uaehf.device.  For each unit that can
 be opened, it reads the MBR, follows primary and extended/logical
 partition entries, verifies that each candidate first sector looks like
-FAT or exFAT, and adds devices named FAT0:, FAT1:, FAT2:, ...
+FAT or exFAT, and adds devices named FAT0:, FAT1:, FAT2:, ...  Scan is an
+explicit read-only discovery request, so it permits a guarded low-sector probe
+when a raw removable driver does not return usable geometry.  Real
+compactflash.device 1.21 testing passed dynamic FAT0: creation, CFRDB mounting,
+duplicate suppression, default ALL-unit scanning, fatso-check, and the complete
+filesystem suite.
 
 Explicit unit:
 

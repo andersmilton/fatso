@@ -2,9 +2,9 @@
 
    No card size or partition offset is hard-coded. LowCyl=0/HighCyl=0 asks
    Fatso to query TD_GETGEOMETRY, then select one supported FAT/exFAT MBR
-   partition. Control="FTHY" (0x46544859) also permits that path on Fatso
-   hybrid MBR/RDB cards when compactflash.device does not perform native RDB
-   discovery.
+   partition. If geometry is unavailable, Control="FTHY" (0x46544859) permits
+   a guarded low-sector probe and also allows that path on Fatso hybrid MBR/RDB
+   cards when compactflash.device does not perform native RDB discovery.
 
    Install as DEVS:DOSDrivers/CF0 for boot-time mounting, or mount manually
    from the release drawer with: Mount path/to/CF0

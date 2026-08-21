@@ -885,6 +885,10 @@ static LONG setup_scan_volume(struct FatsoVolume *vol, const char *device,
   vol->de_copy.de_MaxTransfer = 0x1fe00;
   vol->de_copy.de_Mask = 0x7ffffffe;
   vol->de_copy.de_DosType = FATSO_DOSTYPE;
+  /* scan is an explicit read-only partition-discovery request. Permit the
+     same guarded low-sector fallback used by the generic CF0 profile when a
+     raw removable driver cannot report usable TD_GETGEOMETRY data. */
+  vol->de_copy.de_Control = FATSO_CONTROL_ALLOW_HYBRID;
   vol->de = &vol->de_copy;
   return fatso_disk_open(vol);
 }
@@ -1090,6 +1094,13 @@ static int scan_one_unit(struct FatsoVolume *vol, struct MbrMountContext *ctx,
          ctx->unit, err, vol->block_size, vol->block_count, vol->first_block);
   if (err != 0)
     return explicit_unit ? -1 : 0;
+
+  err = fatso_disk_begin_partition_probe(vol);
+  if (err != 0) {
+    printf("scan unit=%lu partition probe refused err=%ld\n", ctx->unit, err);
+    fatso_disk_close(vol);
+    return explicit_unit ? -1 : 0;
+  }
 
   ctx->total_sectors = vol->block_count;
   scan_mbr_devices(ctx);

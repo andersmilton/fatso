@@ -299,7 +299,9 @@ If you know the exact unit, you can still scan only that one:
 fatso-mount scan uaehf.device 2 0 0 FAT
 ```
 
-This registers `L:fatso` in `FileSystem.resource`, scans primary and logical MBR partitions, verifies each candidate VBR as FAT/exFAT, adds device names such as `FAT0:`, `FAT1:`, etc., and asks `expansion.library` to start each added device immediately. This is intentionally similar in spirit to fat95's documented partition-selection approach: fat95 uses `DosType=0x46415401`, `0x46415402`, etc. with `LowCyl=0`/`HighCyl=1` to select FAT partitions from PC partition tables rather than relying on native RDB `FSHD` import.
+This registers `L:fatso` in `FileSystem.resource`, scans primary and logical MBR partitions, verifies each candidate VBR as FAT/exFAT, adds device names such as `FAT0:`, `FAT1:`, etc., and asks `expansion.library` to start each added device immediately. Because invoking `scan` is an explicit read-only discovery request, it also enables the guarded low-sector fallback used by the generic CF0 profile when a raw removable driver cannot return usable geometry. This is intentionally similar in spirit to fat95's documented partition-selection approach: fat95 uses `DosType=0x46415401`, `0x46415402`, etc. with `LowCyl=0`/`HighCyl=1` to select FAT partitions from PC partition tables rather than relying on native RDB `FSHD` import.
+
+Real `compactflash.device` 1.21 testing validated explicit-unit and default `ALL` scan modes, dynamic `FAT0:` creation, `CFRDB` mounting, repeat-run duplicate suppression, clean skipping of unavailable units 1–15, `fatso-check`, and the complete filesystem regression suite.
 
 ### Clean Workbench preference planner (experimental)
 
