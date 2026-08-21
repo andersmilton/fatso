@@ -23,6 +23,14 @@ static const char *td_error_name(LONG err) {
   switch (err) {
   case 0:
     return "OK";
+  case IOERR_OPENFAIL:
+    return "IOERR_OPENFAIL";
+  case IOERR_ABORTED:
+    return "IOERR_ABORTED";
+  case IOERR_NOCMD:
+    return "IOERR_NOCMD";
+  case IOERR_BADLENGTH:
+    return "IOERR_BADLENGTH";
   case TDERR_NotSpecified:
     return "TDERR_NotSpecified";
   case TDERR_NoSecHdr:
@@ -182,6 +190,80 @@ static LONG read_sector(const char *device, ULONG unit, ULONG open_flags,
   return open_err == 0 ? RETURN_OK : RETURN_FAIL;
 }
 
+static void media_value_command(struct IOStdReq *io, UWORD command,
+                                const char *name) {
+  io->io_Command = command;
+  io->io_Flags = 0;
+  io->io_Data = NULL;
+  io->io_Length = 0;
+  io->io_Offset = 0;
+  io->io_Actual = 0;
+  DoIO((struct IORequest *)io);
+  printf("%-16s command=%lu io_Error=%ld (%s) io_Actual=%lu (0x%08lx)\n", name,
+         (ULONG)command, (LONG)io->io_Error, td_error_name(io->io_Error),
+         io->io_Actual, io->io_Actual);
+}
+
+static int media_capability_probe(const char *device, ULONG unit,
+                                  ULONG open_flags) {
+  struct MsgPort *port;
+  struct IOStdReq *io;
+  struct DriveGeometry geometry;
+  LONG open_error;
+  int result = RETURN_FAIL;
+
+  port = CreateMsgPort();
+  if (port == NULL)
+    return RETURN_FAIL;
+  io = (struct IOStdReq *)CreateIORequest(port, sizeof(struct IOExtTD));
+  if (io == NULL) {
+    DeleteMsgPort(port);
+    return RETURN_FAIL;
+  }
+
+  printf("fatso-devtest io media device=%s unit=%lu flags=%lu\n", device, unit,
+         open_flags);
+  open_error = OpenDevice((CONST_STRPTR)device, unit, (struct IORequest *)io,
+                          open_flags);
+  printf("OpenDevice result: %ld\n", open_error);
+  if (open_error != 0)
+    goto done;
+
+  memset(&geometry, 0, sizeof(geometry));
+  io->io_Command = TD_GETGEOMETRY;
+  io->io_Flags = 0;
+  io->io_Data = &geometry;
+  io->io_Length = sizeof(geometry);
+  io->io_Offset = 0;
+  io->io_Actual = 0;
+  DoIO((struct IORequest *)io);
+  printf("TD_GETGEOMETRY   command=%lu io_Error=%ld (%s) io_Actual=%lu\n",
+         (ULONG)TD_GETGEOMETRY, (LONG)io->io_Error, td_error_name(io->io_Error),
+         io->io_Actual);
+  if (io->io_Error == 0) {
+    printf("  sector-size=%lu total-sectors=%lu cylinders=%lu heads=%lu "
+           "track-sectors=%lu bufmemtype=0x%08lx type=%u flags=0x%02lx%s\n",
+           geometry.dg_SectorSize, geometry.dg_TotalSectors,
+           geometry.dg_Cylinders, geometry.dg_Heads, geometry.dg_TrackSectors,
+           geometry.dg_BufMemType, (unsigned int)geometry.dg_DeviceType,
+           (ULONG)geometry.dg_Flags,
+           (geometry.dg_Flags & DGF_REMOVABLE) != 0 ? " REMOVABLE" : " FIXED");
+  }
+
+  media_value_command(io, TD_CHANGENUM, "TD_CHANGENUM #1");
+  media_value_command(io, TD_CHANGESTATE, "TD_CHANGESTATE");
+  media_value_command(io, TD_CHANGENUM, "TD_CHANGENUM #2");
+  media_value_command(io, TD_PROTSTATUS, "TD_PROTSTATUS");
+  media_value_command(io, TD_GETDRIVETYPE, "TD_GETDRIVETYPE");
+  CloseDevice((struct IORequest *)io);
+  result = RETURN_OK;
+
+done:
+  DeleteIORequest((struct IORequest *)io);
+  DeleteMsgPort(port);
+  return result;
+}
+
 static int legacy_read64_dump(const char *device, ULONG unit, ULONG offset_high,
                               ULONG offset_low, ULONG open_flags) {
   struct MsgPort *port;
@@ -333,6 +415,19 @@ int main(int argc, char **argv) {
   ULONG open_flags = 1;
   int is_mfm;
 
+  if (argc > 1 && strcmp(argv[1], "media") == 0) {
+    ULONG media_flags = 0;
+
+    if (argc != 4 && argc != 5) {
+      printf("usage: fatso-devtest io media <device> <unit> [flags]\n");
+      return RETURN_ERROR;
+    }
+    if (argc == 5)
+      media_flags = strtoul(argv[4], NULL, 0);
+    return media_capability_probe(argv[2], strtoul(argv[3], NULL, 0),
+                                  media_flags);
+  }
+
   if (argc > 1 && strcmp(argv[1], "read64") == 0) {
     ULONG check_flags = 0;
 
@@ -381,8 +476,9 @@ int main(int argc, char **argv) {
   if (argc > 5)
     open_flags = strtoul(argv[5], NULL, 0);
 
-  printf("fatso-devtest io device=%s unit=%lu offset=%lu length=%lu flags=%lu\n",
-         device, unit, offset, length, open_flags);
+  printf(
+      "fatso-devtest io device=%s unit=%lu offset=%lu length=%lu flags=%lu\n",
+      device, unit, offset, length, open_flags);
 
   if (!is_mfm) {
     printf("\nHard/block-device PUBLIC buffer test:\n");

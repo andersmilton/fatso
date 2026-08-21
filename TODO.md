@@ -121,6 +121,7 @@
 ### Real-device and media correctness
 
 - [ ] Validate write/flush behavior on real trackdisk, mfm.device, and hardfile devices.
+- [x] Validate a real 68060 A1200 PCMCIA CompactFlash card through `compactflash.device` 1.21: identify missing `TD_CHANGENUM`, add automatic classic-range legacy-removable compatibility with `FTLR`/`FTSTRICT` overrides, pass read/write/delete, the complete filesystem suite, clean dismount/remount persistence, asynchronous physical removal/reinsertion, stale-object rejection/release, replacement writes, retired-node cleanup, reboot automount, status diagnostics, and read-only request-size benchmarking.
 - [ ] Test removable-media behavior on actual removable hardware:
   - [ ] disk removed while mounted
   - [ ] disk changed while mounted
@@ -147,8 +148,10 @@
 - [x] Honor explicit `BufMemType` for transfer buffers, use device geometry as the fallback when the environment omits it, and request `MEMF_24BITDMA` when needed/available.
 - [ ] Validate `Mask`/`BufMemType` allocation and transfers on real devices; emulator read/write coverage is complete.
 - [x] Improve `MaxTransfer` splitting.
+- [x] Report configured/effective transfer settings through `fatso-check` status ABI v3, append media-tracking/legacy-removable fields in ABI v4, and complete RDB PART `DosEnvec` fields through `fatso-inspect rdb`.
+- [x] Add read-only `fatso-devtest iobench` request-size benchmarking through the lesser of configured `MaxTransfer` and 256 KiB, with exact-length checks, cross-size checksums, and live Fatso-range selection.
 - [x] Add optional legacy `TD_READ64`/`TD_WRITE64` and advertised `NSCMD_TD_*64`/`NSCMD_ETD_*64` support within the 512-byte MBR-LBA model.
-- [ ] Add optional SCSI-direct support for devices without TD64/NSD64, if target hardware requires it.
+- [ ] Add optional SCSI-direct support for devices without TD64/NSD64 only if target hardware requires it; see [`docs/scsi-direct-plan.md`](docs/scsi-direct-plan.md).
 
 ### Lock/mutation semantics hardening
 
@@ -183,7 +186,7 @@
 - [x] Derive initial fallback volume name from the DOSDriver node name instead of hardcoded `FAT0`.
 - [x] Split diagnostics by purpose and memory footprint into `fatso-diag`, `fatso-check`, `fatso-fstest`, `fatso-devtest`, `fatso-inspect`, and `fatso-wbtest`; keep production and diagnostic release archives separate.
 - [x] Add deterministic, privilege-free scripted test-image regeneration through a host build of Fatso's patched FatFs core, including raw FAT12/FAT16/FAT32/exFAT images, mixed MBR and hybrid MBR/RDB composition, structural/payload/LSEG validation, SHA-256 manifests, and byte-for-byte reproducibility checks.
-- [ ] Revisit character encoding policy for exFAT/LFN Unicode names.
+- [ ] Revisit character encoding policy for exFAT/LFN Unicode names after 0.1; see [`docs/unicode-policy.md`](docs/unicode-policy.md).
 
 ## Documentation / release
 
@@ -198,6 +201,7 @@
 - [x] Tag and publish `v0.1-alpha1` / `v0.1-alpha2` Forgejo releases with `.lha` assets.
 - [x] Prepare `0.1-alpha3` packaging polish: release drawer icon, initial `Install-fatso` AmigaDOS copy script, release-first docs, source-build section with repository URL, and direct Makefile support for `VBCC`/`NDK32_INC`/`NDK32_LIB`.
 - [x] Replace the copy script with separate production and diagnostic Commodore Installer projects, including safe defaults, opt-in DOSDriver/test-device installation, Pretend support, and targeted removal.
+- [x] Fix both Installer action menus so choice 0 installs and choice 1 removes; the alpha11 scripts had these branches inverted.
 - [x] Prepare `0.1-alpha11` production and diagnostic archives with focused diagnostic commands, expanded `fatso-check`, `fatso-format mirror-rdb`, native Installer compilation checks, complete 153-assertion regression passes on AmigaOS 2.05, 3.1, and 3.2.2.1, and rebuilt hybrid MBR/RDB validation on an explicitly configured Rev 6 68060 profile.
 - [x] Tag and publish `v0.1-alpha11` with both `.lha` assets.
 - [ ] For the final `0.1` release, switch versioned binaries from Installer `copyfiles` to `copylib`; keep configuration and DOSDriver examples on explicit `copyfiles` operations.

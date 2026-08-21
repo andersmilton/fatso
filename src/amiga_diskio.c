@@ -462,6 +462,59 @@ static void probe_write_protect(struct FatsoVolume *vol) {
 #endif
 }
 
+static int control_text_matches(const UBYTE *text, const char *expected,
+                                ULONG length) {
+  ULONG index;
+
+  if (text == NULL)
+    return FALSE;
+  for (index = 0; index <= length + 2; index++) {
+    if (TypeOfMem((APTR)(text + index)) == 0)
+      return FALSE;
+  }
+
+  if (text[0] == length) {
+    for (index = 0; index < length; index++) {
+      if (text[index + 1] != (UBYTE)expected[index])
+        break;
+    }
+    if (index == length)
+      return TRUE;
+  }
+  if (text[0] == length + 2 && text[1] == '"' && text[length + 2] == '"') {
+    for (index = 0; index < length; index++) {
+      if (text[index + 2] != (UBYTE)expected[index])
+        break;
+    }
+    if (index == length)
+      return TRUE;
+  }
+  for (index = 0; index < length; index++) {
+    if (text[index] != (UBYTE)expected[index])
+      break;
+  }
+  return index == length && text[length] == '\0';
+}
+
+static ULONG decode_mount_control(struct DosEnvec *de) {
+  ULONG control = envec_value(de, DE_CONTROL, 0);
+  const UBYTE *text;
+
+  if (control == FATSO_CONTROL_LEGACY_REMOVABLE ||
+      control == FATSO_CONTROL_STRICT_REMOVABLE)
+    return control;
+  if (control == 0)
+    return 0;
+
+  text = (const UBYTE *)BADDR((BPTR)control);
+  if (control_text_matches(text, "FTLR", 4))
+    return FATSO_CONTROL_LEGACY_REMOVABLE;
+  if (control_text_matches(text, "FTSTRICT", 8) ||
+      control_text_matches(text, "FTST", 4))
+    return FATSO_CONTROL_STRICT_REMOVABLE;
+  return 0;
+}
+
 static enum FatsoGeometryResult
 init_geometry_from_envec(struct FatsoVolume *vol) {
   ULONG size_block_longs;
@@ -488,7 +541,67 @@ init_geometry_from_envec(struct FatsoVolume *vol) {
   vol->mask = envec_value(vol->de, DE_MASK, 0xffffffffUL);
   vol->buf_mem_type_explicit = envec_has_value(vol->de, DE_BUFMEMTYPE);
   vol->buf_mem_type = envec_value(vol->de, DE_BUFMEMTYPE, MEMF_PUBLIC);
+  vol->mount_control = decode_mount_control(vol->de);
   return result;
+}
+
+static int legacy_removable_io_enabled(const struct FatsoVolume *vol) {
+  return vol->legacy_removable_mode != FATSO_LEGACY_REMOVABLE_NONE;
+}
+
+static int selected_range_is_classic(const struct FatsoVolume *vol) {
+  const ULONG last_classic_sector = 0x007fffffUL;
+
+  if (vol->block_size != 512 || vol->block_count == 0 ||
+      vol->first_block > last_classic_sector)
+    return FALSE;
+  return vol->block_count - 1 <= last_classic_sector - vol->first_block;
+}
+
+static void configure_legacy_removable_mode(struct FatsoVolume *vol) {
+  vol->legacy_removable_mode = FATSO_LEGACY_REMOVABLE_NONE;
+  if (!vol->media_removable ||
+      vol->mount_control == FATSO_CONTROL_STRICT_REMOVABLE ||
+      vol->change_state_support != FATSO_CAP_SUPPORTED ||
+      !selected_range_is_classic(vol))
+    return;
+
+  vol->legacy_removable_mode =
+      vol->mount_control == FATSO_CONTROL_LEGACY_REMOVABLE
+          ? FATSO_LEGACY_REMOVABLE_EXPLICIT
+          : FATSO_LEGACY_REMOVABLE_AUTOMATIC;
+}
+
+LONG fatso_disk_begin_partition_probe(struct FatsoVolume *vol) {
+  if (vol == NULL || vol->io == NULL)
+    return ERROR_DEVICE_NOT_MOUNTED;
+  if (!vol->media_removable)
+    return 0;
+  if (vol->mount_control == FATSO_CONTROL_STRICT_REMOVABLE)
+    return vol->change_number_support == FATSO_CAP_SUPPORTED
+               ? 0
+               : ERROR_DISK_NOT_VALIDATED;
+  if (vol->change_state_support == FATSO_CAP_SUPPORTED) {
+    vol->legacy_removable_mode =
+        vol->mount_control == FATSO_CONTROL_LEGACY_REMOVABLE
+            ? FATSO_LEGACY_REMOVABLE_EXPLICIT
+            : FATSO_LEGACY_REMOVABLE_AUTOMATIC;
+    return 0;
+  }
+  return vol->change_number_support == FATSO_CAP_SUPPORTED
+             ? 0
+             : ERROR_DISK_NOT_VALIDATED;
+}
+
+LONG fatso_disk_finalize_removable_policy(struct FatsoVolume *vol) {
+  if (vol == NULL || vol->io == NULL)
+    return ERROR_DEVICE_NOT_MOUNTED;
+  configure_legacy_removable_mode(vol);
+  if (vol->media_removable &&
+      vol->change_number_support != FATSO_CAP_SUPPORTED &&
+      !legacy_removable_io_enabled(vol))
+    return ERROR_DISK_NOT_VALIDATED;
+  return 0;
 }
 
 static void probe_device_flags(struct FatsoVolume *vol) {
@@ -891,6 +1004,7 @@ LONG fatso_disk_open(struct FatsoVolume *vol) {
     fatso_disk_close(vol);
     return err;
   }
+  configure_legacy_removable_mode(vol);
   probe_write_protect(vol);
   return 0;
 }
@@ -929,6 +1043,7 @@ void fatso_disk_close(struct FatsoVolume *vol) {
   vol->legacy_read64_support = FATSO_CAP_UNKNOWN;
   vol->legacy_write64_support = FATSO_CAP_UNKNOWN;
   vol->media_removable = FALSE;
+  vol->legacy_removable_mode = FATSO_LEGACY_REMOVABLE_NONE;
 }
 
 LONG fatso_disk_sync(struct FatsoVolume *vol) {
@@ -947,7 +1062,8 @@ LONG fatso_disk_sync(struct FatsoVolume *vol) {
   if (fatso_disk_check_media(vol) != 0)
     return vol->media_error;
   if (vol->media_removable &&
-      vol->change_number_support != FATSO_CAP_SUPPORTED) {
+      vol->change_number_support != FATSO_CAP_SUPPORTED &&
+      !legacy_removable_io_enabled(vol)) {
     latch_media_error(vol, ERROR_DISK_NOT_VALIDATED);
     vol->write_error = vol->media_error;
     return vol->write_error;
@@ -971,7 +1087,7 @@ LONG fatso_disk_sync(struct FatsoVolume *vol) {
   fatso_do_io((struct IORequest *)io);
   if (io->io_Error == IOERR_NOCMD && io->io_Command == ETD_UPDATE) {
     vol->extended_update_support = FATSO_CAP_UNSUPPORTED;
-    if (vol->media_removable) {
+    if (vol->media_removable && !legacy_removable_io_enabled(vol)) {
       latch_media_error(vol, ERROR_DISK_NOT_VALIDATED);
       vol->write_error = vol->media_error;
       return vol->write_error;
@@ -1106,7 +1222,8 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
   if (fatso_disk_check_media(vol) != 0)
     return RES_NOTRDY;
   if (vol->media_removable &&
-      vol->change_number_support != FATSO_CAP_SUPPORTED) {
+      vol->change_number_support != FATSO_CAP_SUPPORTED &&
+      !legacy_removable_io_enabled(vol)) {
     latch_media_error(vol, ERROR_DISK_NOT_VALIDATED);
     if (command == CMD_WRITE)
       vol->write_error = vol->media_error;
@@ -1224,9 +1341,10 @@ static DRESULT transfer(struct FatsoVolume *vol, ULONG command, FF_BYTE *buff,
     if (!using_64bit && io->io_Error == IOERR_NOCMD &&
         (io_command == ETD_READ || io_command == ETD_WRITE)) {
       *extended_support = FATSO_CAP_UNSUPPORTED;
-      if (command == CMD_WRITE && vol->media_removable) {
+      if (vol->media_removable && !legacy_removable_io_enabled(vol)) {
         latch_media_error(vol, ERROR_DISK_NOT_VALIDATED);
-        vol->write_error = vol->media_error;
+        if (command == CMD_WRITE)
+          vol->write_error = vol->media_error;
         return RES_NOTRDY;
       }
       if (fatso_disk_check_media(vol) != 0)

@@ -123,6 +123,24 @@ static ULONG env_value(const BYTE *env, ULONG offset, ULONG table_size,
   return be32(env + offset * 4);
 }
 
+static int ulong_mul_ok(ULONG a, ULONG b, ULONG *result) {
+  ULONG max_value = (ULONG) ~(ULONG)0;
+
+  if (a != 0 && b > max_value / a)
+    return 0;
+  *result = a * b;
+  return 1;
+}
+
+static int ulong_add_ok(ULONG a, ULONG b, ULONG *result) {
+  ULONG max_value = (ULONG) ~(ULONG)0;
+
+  if (b > max_value - a)
+    return 0;
+  *result = a + b;
+  return 1;
+}
+
 static void print_partition_block(const BYTE *buf, ULONG block_no) {
   ULONG summed = field32(buf, offsetof(struct PartitionBlock, pb_SummedLongs));
   ULONG next = field32(buf, offsetof(struct PartitionBlock, pb_Next));
@@ -130,15 +148,33 @@ static void print_partition_block(const BYTE *buf, ULONG block_no) {
   ULONG dev_flags = field32(buf, offsetof(struct PartitionBlock, pb_DevFlags));
   const BYTE *env = buf + offsetof(struct PartitionBlock, pb_Environment);
   ULONG table_size = be32(env + DE_TABLESIZE * 4);
+  ULONG size_block = env_value(env, DE_SIZEBLOCK, table_size, 0);
+  ULONG sec_org = env_value(env, DE_SECORG, table_size, 0);
   ULONG surfaces = env_value(env, DE_NUMHEADS, table_size, 0);
+  ULONG sectors_per_block = env_value(env, DE_SECSPERBLK, table_size, 0);
   ULONG blocks_per_track = env_value(env, DE_BLKSPERTRACK, table_size, 0);
+  ULONG reserved = env_value(env, DE_RESERVEDBLKS, table_size, 0);
+  ULONG prealloc = env_value(env, DE_PREFAC, table_size, 0);
+  ULONG interleave = env_value(env, DE_INTERLEAVE, table_size, 0);
   ULONG low_cyl = env_value(env, DE_LOWCYL, table_size, 0);
   ULONG high_cyl = env_value(env, DE_UPPERCYL, table_size, 0);
+  ULONG num_buffers = env_value(env, DE_NUMBUFFERS, table_size, 0);
+  ULONG buf_mem_type = env_value(env, DE_BUFMEMTYPE, table_size, 0);
+  ULONG max_transfer = env_value(env, DE_MAXTRANSFER, table_size, 0);
+  ULONG mask = env_value(env, DE_MASK, table_size, 0);
+  ULONG boot_pri = env_value(env, DE_BOOTPRI, table_size, 0);
   ULONG dos_type = env_value(env, DE_DOSTYPE, table_size, 0);
-  ULONG low_block = low_cyl * surfaces * blocks_per_track;
-  ULONG high_block = (high_cyl + 1) * surfaces * blocks_per_track - 1;
+  ULONG baud = env_value(env, DE_BAUD, table_size, 0);
+  ULONG control = env_value(env, DE_CONTROL, table_size, 0);
+  ULONG boot_blocks = env_value(env, DE_BOOTBLOCKS, table_size, 0);
+  ULONG logical_block_size = 0;
+  ULONG blocks_per_cyl;
+  ULONG low_block;
+  ULONG high_block_base;
+  ULONG high_block;
   LONG sum;
   int ok;
+  int logical_block_size_ok = 0;
 
   ok = checksum_ok(buf, summed, &sum);
   printf("PART block=%lu summed_longs=%lu checksum=%s sum=%ld next=%lu\n",
@@ -146,11 +182,123 @@ static void print_partition_block(const BYTE *buf, ULONG block_no) {
   printf("  flags=0x%08lx dev_flags=0x%08lx\n", flags, dev_flags);
   print_bstr_name("  drive_name",
                   buf + offsetof(struct PartitionBlock, pb_DriveName), 32);
-  printf("  env table_size=%lu surfaces=%lu sectors/track=%lu low_cyl=%lu "
-         "high_cyl=%lu dos_type=0x%08lx\n",
-         table_size, surfaces, blocks_per_track, low_cyl, high_cyl, dos_type);
-  if (surfaces != 0 && blocks_per_track != 0 && high_cyl >= low_cyl)
-    printf("  block range=%lu..%lu\n", low_block, high_block);
+
+  printf("  env TableSize=%lu", table_size);
+  if (table_size >= DE_SIZEBLOCK)
+    printf(" SizeBlock=%lu", size_block);
+  if (table_size >= DE_SECORG)
+    printf(" SecOrg=%lu", sec_org);
+  printf("\n");
+  if (table_size >= DE_NUMHEADS) {
+    printf("    Surfaces=%lu", surfaces);
+    if (table_size >= DE_SECSPERBLK)
+      printf(" SectorPerBlock=%lu", sectors_per_block);
+    if (table_size >= DE_BLKSPERTRACK)
+      printf(" BlocksPerTrack=%lu", blocks_per_track);
+    printf("\n");
+  }
+  if (table_size >= DE_RESERVEDBLKS) {
+    printf("    Reserved=%lu", reserved);
+    if (table_size >= DE_PREFAC)
+      printf(" PreAlloc=%lu", prealloc);
+    if (table_size >= DE_INTERLEAVE)
+      printf(" Interleave=%lu", interleave);
+    printf("\n");
+  }
+  if (table_size >= DE_LOWCYL) {
+    printf("    LowCyl=%lu", low_cyl);
+    if (table_size >= DE_UPPERCYL)
+      printf(" HighCyl=%lu", high_cyl);
+    printf("\n");
+  }
+  if (table_size >= DE_NUMBUFFERS) {
+    printf("    NumBuffers=%lu", num_buffers);
+    if (table_size >= DE_BUFMEMTYPE)
+      printf(" BufMemType=0x%08lx", buf_mem_type);
+    printf("\n");
+  }
+  if (table_size >= DE_MAXTRANSFER) {
+    printf("    MaxTransfer=%lu (0x%08lx)", max_transfer, max_transfer);
+    if (table_size >= DE_MASK)
+      printf(" Mask=0x%08lx", mask);
+    printf("\n");
+  }
+  if (table_size >= DE_BOOTPRI) {
+    printf("    BootPri=%ld", (LONG)boot_pri);
+    if (table_size >= DE_DOSTYPE)
+      printf(" DosType=0x%08lx", dos_type);
+    printf("\n");
+  }
+  if (table_size >= DE_BAUD) {
+    printf("    Baud=%lu", baud);
+    if (table_size >= DE_CONTROL)
+      printf(" Control=0x%08lx", control);
+    if (table_size >= DE_BOOTBLOCKS)
+      printf(" BootBlocks=%lu", boot_blocks);
+    printf("\n");
+  }
+
+  if (table_size < DE_NUMBUFFERS)
+    printf("  WARNING: TableSize=%lu ends before required NumBuffers field\n",
+           table_size);
+  else if (table_size > DE_BOOTBLOCKS)
+    printf("  NOTE: TableSize=%lu contains extended fields after BootBlocks\n",
+           table_size);
+
+  if (table_size < DE_BLKSPERTRACK) {
+    printf("  WARNING: environment ends before complete block geometry\n");
+  } else if (size_block == 0 || sectors_per_block == 0 || surfaces == 0 ||
+             blocks_per_track == 0) {
+    printf("  WARNING: zero block geometry SizeBlock=%lu SectorPerBlock=%lu "
+           "Surfaces=%lu BlocksPerTrack=%lu\n",
+           size_block, sectors_per_block, surfaces, blocks_per_track);
+  }
+
+  if (table_size >= DE_SECORG && sec_org != 0)
+    printf("  WARNING: SecOrg=%lu is unsupported; expected zero\n", sec_org);
+  if (table_size >= DE_SECSPERBLK && sectors_per_block != 1)
+    printf("  WARNING: SectorPerBlock=%lu is unsupported; expected one\n",
+           sectors_per_block);
+  if (table_size >= DE_PREFAC && prealloc != 0)
+    printf("  WARNING: PreAlloc=%lu is unsupported; expected zero\n", prealloc);
+
+  if (table_size >= DE_SIZEBLOCK && size_block != 0) {
+    if (ulong_mul_ok(size_block, (ULONG)sizeof(ULONG), &logical_block_size)) {
+      logical_block_size_ok = 1;
+      printf("  logical block size=%lu bytes\n", logical_block_size);
+    } else {
+      printf("  WARNING: SizeBlock overflows logical block size\n");
+    }
+  }
+
+  if (table_size < DE_UPPERCYL) {
+    printf("  WARNING: environment ends before complete cylinder range\n");
+  } else if (high_cyl < low_cyl) {
+    printf("  WARNING: invalid cylinder range LowCyl=%lu HighCyl=%lu\n",
+           low_cyl, high_cyl);
+  } else if (surfaces != 0 && blocks_per_track != 0) {
+    if (!ulong_mul_ok(surfaces, blocks_per_track, &blocks_per_cyl) ||
+        !ulong_mul_ok(low_cyl, blocks_per_cyl, &low_block) ||
+        !ulong_mul_ok(high_cyl, blocks_per_cyl, &high_block_base) ||
+        !ulong_add_ok(high_block_base, blocks_per_cyl - 1, &high_block)) {
+      printf("  WARNING: block range overflows 32-bit geometry\n");
+    } else {
+      printf("  block range=%lu..%lu\n", low_block, high_block);
+    }
+  }
+
+  if (table_size >= DE_MAXTRANSFER && logical_block_size_ok &&
+      max_transfer != 0) {
+    if (max_transfer < logical_block_size) {
+      printf("  WARNING: MaxTransfer=%lu is below logical block size %lu\n",
+             max_transfer, logical_block_size);
+    } else if (max_transfer % logical_block_size != 0) {
+      printf("  NOTE: MaxTransfer=%lu is not a whole number of logical blocks; "
+             "effective sector-aligned ceiling=%lu\n",
+             max_transfer,
+             (max_transfer / logical_block_size) * logical_block_size);
+    }
+  }
 }
 
 static void scan_lseg_chain(ULONG first_block, ULONG total_sectors) {

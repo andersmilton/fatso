@@ -677,9 +677,10 @@ Block transfer constraints
   DosEnvec BufMemType, aligned and checked across its full range against Mask,
   and limited by MaxTransfer.  Allocation starts at no more than 64 KiB and
   falls back to smaller sector-aligned buffers when memory is tight.  This path
-  has read/write emulator coverage; real-device validation remains outstanding.
-  Unusual non-contiguous masks can fail mount cleanly if Exec cannot return a
-  suitable memory range.
+  has read/write emulator coverage and has passed the complete filesystem suite
+  on a real 68060 A1200 using compactflash.device, public memory,
+  Mask=0xfffffffe, and MaxTransfer=0x1fe00.  Unusual non-contiguous masks can
+  still fail mount cleanly if Exec cannot return a suitable memory range.
 
 Individual file-size policy
 
@@ -696,10 +697,31 @@ Removable-media safety
   Fatso samples TD_CHANGENUM and TD_CHANGESTATE when the device supports them.
   Enhanced ETD_READ, ETD_WRITE, and ETD_UPDATE commands carry the sampled media
   generation so capable removable devices can reject a swap atomically.  Fixed
-  devices may fall back to classic commands; devices successfully identified
-  as removable fail closed if a change counter or atomic enhanced writes and
-  updates are unavailable.  A detected removal or
-  replacement latches ERROR_NO_DISK or ERROR_DISK_NOT_VALIDATED, invalidates
+  devices may fall back to classic commands.  Removable devices without a usable
+  generation-protected path fail closed unless automatic or explicit legacy mode
+  is available under the constraints below.
+
+  For a removable driver with working TD_CHANGESTATE and a selected range wholly
+  below the 4 GiB byte-offset boundary, Fatso automatically enables a legacy
+  compatibility fallback when generation-protected commands are unavailable.
+  It checks TD_CHANGESTATE before operations, uses classic commands only below
+  4 GiB, and leaves high-offset removable I/O unavailable.  The policy can be
+  selected explicitly or disabled:
+
+      Control = "FTLR"      ; explicitly permit legacy-removable fallback
+      Control = "FTSTRICT"  ; require generation-protected removable I/O
+
+  Legacy mode cannot atomically bind a request to one media generation.  Avoid
+  removing or replacing media during I/O; dismounting remains the safest option
+  but is not mandatory.  Fatso uses change notifications where available,
+  retires a removed medium's volume epoch, rejects stale objects, and publishes a
+  fresh epoch after insertion.  A real 68060 A1200 with compactflash.device 1.21
+  has passed the complete filesystem suite, dismount/remount and reboot
+  persistence, plus asynchronous physical removal/reinsertion with stale locks
+  and a successful replacement-epoch write.
+
+  A detected removal or replacement latches ERROR_NO_DISK or
+  ERROR_DISK_NOT_VALIDATED, invalidates
   FatFs status, and blocks stale file/lock operations while still allowing
   handles and locks to be closed.
 
@@ -741,12 +763,25 @@ Diagnostics are distributed separately in fatso-diag-<version>.lha.
 fatso-diag is a small index; the focused commands are:
 
   fatso-devtest io
-      Low-level OpenDevice and CMD_READ probe.  The read64 mode performs a
-      read-only legacy TD_READ64 and prints the first 16 bytes.  The explicit
+      Low-level OpenDevice and CMD_READ probe.  The media mode reports geometry,
+      removable flags, TD_CHANGENUM, TD_CHANGESTATE, protection status, and
+      drive type without writing.  The read64 mode performs a read-only legacy
+      TD_READ64 and prints the first 16 bytes.  The explicit
       write64check mode reads one 512-byte sector with legacy TD_READ64,
       writes the exact same bytes back with TD_WRITE64, and rereads for
       comparison.  It requires final YES and must only be used on disposable
       unmounted media.
+
+  fatso-devtest iobench
+      Read-only request-size benchmark for an existing DOS mount.  It resolves
+      the DeviceNode's device, unit, MaxTransfer, Mask, and BufMemType, prefers
+      a live Fatso-selected partition range, compares sector-aligned maximum
+      request sizes through the lesser of MaxTransfer, selected partition size,
+      and 256 KiB, and verifies matching checksums.  It measures performance,
+      not the controller's safe maximum.  Keep the volume idle.  The initial
+      CMD_READ implementation refuses selected ranges beginning at or above the
+      classic 4 GiB boundary, unclassified devices, and removable devices unless
+      a live status ABI v4 handler reports automatic or explicit legacy mode.
 
   fatso-fstest fatfs
       Opens a device through fatso's block I/O glue and asks FatFs to
@@ -758,7 +793,9 @@ fatso-diag is a small index; the focused commands are:
       stanzas for static mounting.
 
   fatso-inspect rdb
-      Read-only RDB/PART/FSHD/LSEG scanner.
+      Read-only RDB/PART/FSHD/LSEG scanner.  PART reports include complete
+      available DosEnvec geometry and transfer settings, plus structural and
+      MaxTransfer diagnostics.
 
   fatso-inspect devicenode
       Inspect an AmigaDOS DeviceNode.
@@ -779,8 +816,11 @@ fatso-diag is a small index; the focused commands are:
       Recommended read-only first-line health check.  It verifies handler
       identity, root lock/examine, and volume information, then reports the
       handler release, FAT/exFAT type, validation state, media class, block
-      range, selected high-offset paths, latest I/O, capabilities, and
-      fallback count.  It performs no writes or handler-side file logging.
+      range, selected high-offset paths, latest I/O, capabilities, fallback
+      count, MaxTransfer, effective transfer-buffer size, Mask/alignment,
+      memory types, block size, unit, device flags, media-change capabilities,
+      and automatic/explicit/strict legacy-removable policy.  It performs no
+      writes or handler-side file logging.
       The test-only make test-device target also builds small standalone
       fatso-devproxy and fatso-iostatus tools for 2 MiB test systems that
       cannot load a grouped diagnostic after the handler has mounted.
@@ -789,6 +829,7 @@ Examples
 
   fatso-devtest io uaehf.device 2
   fatso-devtest io read64 uaehf.device 2 1 0x200
+  fatso-devtest iobench FAT0:
   fatso-fstest fatfs uaehf.device 2 131072 0 encoding
   fatso-inspect mbr uaehf.device 2 311296
   fatso-inspect rdb uaehf.device 2 311296

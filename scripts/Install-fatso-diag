@@ -2,7 +2,7 @@
 ; Commodore Installer script for the separate Fatso diagnostic package.
 
 (set @default-dest "")
-(set #action 1)
+(set #action 0)
 (set #install-proxy 0)
 (set #remove-proxy 0)
 
@@ -26,7 +26,7 @@
       (default 0)))
 )
 
-(if (= #action 1)
+(if (= #action 0)
 (
   (if (> @user-level 0)
     (set #install-proxy

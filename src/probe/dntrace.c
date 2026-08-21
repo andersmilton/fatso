@@ -126,6 +126,24 @@ int main(int argc, char **argv) {
            envec_value(de, DE_MAXTRANSFER, 0), envec_value(de, DE_MASK, 0),
            (LONG)envec_value(de, DE_BOOTPRI, 0),
            envec_value(de, DE_BOOTBLOCKS, 0));
+    if (envec_value(de, DE_TABLESIZE, 0) >= DE_BAUD) {
+      ULONG control = envec_value(de, DE_CONTROL, 0);
+      const UBYTE *control_text = (const UBYTE *)BADDR((BPTR)control);
+      ULONG index;
+
+      printf("  baud=%lu control=0x%08lx addr=0x%08lx bytes=",
+             envec_value(de, DE_BAUD, 0), control, (ULONG)control_text);
+      if (control_text == NULL || TypeOfMem((APTR)control_text) == 0) {
+        printf("<invalid>");
+      } else {
+        for (index = 0; index < 8; index++) {
+          if (TypeOfMem((APTR)(control_text + index)) == 0)
+            break;
+          printf("%02lx", (ULONG)control_text[index]);
+        }
+      }
+      printf("\n");
+    }
   }
 
   UnLockDosList(LDF_DEVICES | LDF_READ);

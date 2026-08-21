@@ -122,7 +122,7 @@ build/version.h: VERSION | build
 	  echo '#endif'; \
 	} > $@
 
-build/handler.o: src/handler.c $(FATSO_HEADER_DEPS) src/trace.h build/version.h | build
+build/handler.o: src/handler.c $(FATSO_HEADER_DEPS) src/io_limits.h src/trace.h build/version.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c src/handler.c -o $@
 
 build/amiga_diskio.o: src/amiga_diskio.c $(FATSO_HEADER_DEPS) src/io_limits.h src/trace.h | build
@@ -223,6 +223,9 @@ build/wbtest_dispatch.o: src/probe/wbtest_dispatch.c build/version.h | build
 build/probe_io.o: src/probe/probe.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_io_main -c src/probe/probe.c -o $@
 
+build/probe_iobench.o: src/probe/iobench.c | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_iobench_main -c $< -o $@
+
 build/probe_device_queue.o: src/probe/device_queue.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Dmain=fatso_probe_device_queue_main -c $< -o $@
 
@@ -277,7 +280,7 @@ build/fatso-fstest: build/fstest_dispatch.o build/probe_fatfs.o build/probe_dost
 	$(CC) $(LDFLAGS) $^ -o $@
 
 build/fatso-devtest: build/devtest_dispatch.o build/probe_io.o \
-		build/probe_device_queue.o build/probe_device_route.o \
+		build/probe_iobench.o build/probe_device_queue.o build/probe_device_route.o \
 		build/probe_device_hook.o build/probe_device_proxy.o | build
 	$(CC) $(LDFLAGS) $^ -o $@
 

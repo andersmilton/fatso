@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "fatso.h"
+#include "io_limits.h"
 #include "trace.h"
 #include "version.h"
 
@@ -915,9 +916,18 @@ LONG fatso_ensure_mounted(struct FatsoVolume *vol) {
       return err;
   }
 
-  err = auto_select_single_mbr_partition(vol, NULL);
+  err = fatso_disk_begin_partition_probe(vol);
   if (err != 0) {
     return err;
+  }
+  {
+    LONG probe_err = auto_select_single_mbr_partition(vol, NULL);
+    LONG policy_err = fatso_disk_finalize_removable_policy(vol);
+
+    if (probe_err != 0)
+      return probe_err;
+    if (policy_err != 0)
+      return policy_err;
   }
 
   TRACE0("f_mount begin");
@@ -1878,6 +1888,20 @@ static void handle_query_io_status(struct FatsoVolume *vol,
   snapshot.read_only = vol->read_only != 0;
   snapshot.inhibited = vol->inhibited;
   strncpy(snapshot.release, FATSO_VERSION, sizeof(snapshot.release) - 1);
+  snapshot.max_transfer = vol->max_transfer;
+  snapshot.mask = vol->mask;
+  snapshot.buf_mem_type = vol->buf_mem_type;
+  snapshot.io_bounce_size = vol->io_bounce_size;
+  snapshot.io_bounce_actual_mem_type =
+      vol->io_bounce != NULL ? TypeOfMem(vol->io_bounce) : 0;
+  snapshot.block_size = vol->block_size;
+  snapshot.mask_alignment = fatso_mask_alignment(vol->mask);
+  snapshot.device_unit = vol->unit;
+  snapshot.device_flags = vol->flags;
+  snapshot.mount_control = vol->mount_control;
+  snapshot.change_number_support = vol->change_number_support;
+  snapshot.change_state_support = vol->change_state_support;
+  snapshot.legacy_removable_io = vol->legacy_removable_mode;
   memcpy(status, &snapshot, write_size);
   ReplyPkt(pkt, DOSTRUE, 0);
 }

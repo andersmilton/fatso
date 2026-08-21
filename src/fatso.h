@@ -9,6 +9,8 @@
 #ifndef FATSO_H
 #define FATSO_H
 
+#include <stddef.h>
+
 #include <exec/types.h>
 #include <exec/io.h>
 #include <exec/ports.h>
@@ -57,9 +59,19 @@
 #define FATSO_QUERY_RESULT 0x4654534fUL /* 'FTSO' */
 #define FATSO_IO_STATUS_TOKEN 0x4654494fUL /* 'FTIO' */
 #define FATSO_IO_STATUS_MAGIC 0x46545349UL /* 'FTSI' */
-#define FATSO_IO_STATUS_VERSION 2
+#define FATSO_IO_STATUS_VERSION 4
 #define FATSO_IO_STATUS_V1_SIZE 36UL
 #define FATSO_IO_STATUS_V2_SIZE 84UL
+#define FATSO_IO_STATUS_V3_SIZE 120UL
+#define FATSO_IO_STATUS_V4_SIZE 128UL
+
+/* Optional DosEnvec Control policies for legacy removable drivers. */
+#define FATSO_CONTROL_LEGACY_REMOVABLE 0x46544c52UL /* 'FTLR' */
+#define FATSO_CONTROL_STRICT_REMOVABLE 0x46545354UL /* 'FTST' */
+
+#define FATSO_LEGACY_REMOVABLE_NONE 0
+#define FATSO_LEGACY_REMOVABLE_AUTOMATIC 1
+#define FATSO_LEGACY_REMOVABLE_EXPLICIT 2
 
 #define FATSO_CAP_UNKNOWN 0
 #define FATSO_CAP_SUPPORTED 1
@@ -94,9 +106,32 @@ struct FatsoIOStatus {
     BYTE read_only;
     BYTE inhibited;
     char release[32];
+    ULONG max_transfer;
+    ULONG mask;
+    ULONG buf_mem_type;
+    ULONG io_bounce_size;
+    ULONG io_bounce_actual_mem_type;
+    ULONG block_size;
+    ULONG mask_alignment;
+    ULONG device_unit;
+    ULONG device_flags;
+    ULONG mount_control;
+    BYTE change_number_support;
+    BYTE change_state_support;
+    BYTE legacy_removable_io;
+    BYTE reserved_v4;
 };
-typedef char FatsoIOStatusV2SizeCheck[
-    sizeof(struct FatsoIOStatus) == FATSO_IO_STATUS_V2_SIZE ? 1 : -1];
+typedef char FatsoIOStatusV1PrefixSizeCheck[
+    offsetof(struct FatsoIOStatus, first_block) == FATSO_IO_STATUS_V1_SIZE ? 1
+                                                                          : -1];
+typedef char FatsoIOStatusV2PrefixSizeCheck[
+    offsetof(struct FatsoIOStatus, max_transfer) == FATSO_IO_STATUS_V2_SIZE ? 1
+                                                                           : -1];
+typedef char FatsoIOStatusV3PrefixSizeCheck[
+    offsetof(struct FatsoIOStatus, mount_control) == FATSO_IO_STATUS_V3_SIZE ? 1
+                                                                            : -1];
+typedef char FatsoIOStatusV4SizeCheck[
+    sizeof(struct FatsoIOStatus) == FATSO_IO_STATUS_V4_SIZE ? 1 : -1];
 
 /* AmigaOS 2.x DOS packets expose file sizes, positions, and many block counts
    as signed LONG values. Keep those public interfaces bounded even though the
@@ -150,6 +185,7 @@ struct FatsoVolume {
     ULONG max_transfer;
     ULONG mask;
     ULONG buf_mem_type;
+    ULONG mount_control;
     APTR io_bounce_allocation;
     ULONG io_bounce_allocation_size;
     UBYTE *io_bounce;
@@ -178,6 +214,7 @@ struct FatsoVolume {
     BYTE legacy_read64_support;
     BYTE legacy_write64_support;
     BYTE media_removable;
+    BYTE legacy_removable_mode;
     BYTE media_change_pending;
     BYTE mounted;
     BYTE inhibited;
@@ -198,6 +235,8 @@ void fatso_unbind_task_volume(void);
 LONG fatso_disk_open(struct FatsoVolume *vol);
 void fatso_disk_close(struct FatsoVolume *vol);
 LONG fatso_disk_refresh_geometry(struct FatsoVolume *vol);
+LONG fatso_disk_begin_partition_probe(struct FatsoVolume *vol);
+LONG fatso_disk_finalize_removable_policy(struct FatsoVolume *vol);
 LONG fatso_disk_sync(struct FatsoVolume *vol);
 LONG fatso_disk_check_media(struct FatsoVolume *vol);
 int fatso_disk_has_change_number(struct FatsoVolume *vol);

@@ -13,12 +13,14 @@ int fatso_probe_device_queue_main(int argc, char **argv);
 int fatso_probe_device_route_main(int argc, char **argv);
 int fatso_probe_device_hook_main(int argc, char **argv);
 int fatso_probe_device_proxy_main(int argc, char **argv);
+int fatso_probe_iobench_main(int argc, char **argv);
 
 static void usage(void) {
   printf("fatso-devtest %s\n", FATSO_VERSION);
-  printf("usage: fatso-devtest <io|devicequeue|devroute|devhook|devproxy> "
-         "[...]\n");
+  printf("usage: fatso-devtest "
+         "<io|iobench|devicequeue|devroute|devhook|devproxy> [...]\n");
   printf("  io          raw device and opt-in legacy TD64 tests\n");
+  printf("  iobench     read-only transfer benchmark for a DOS device\n");
   printf("  devicequeue asynchronous device request handling\n");
   printf("  devroute    device visibility and logical epochs\n");
   printf("  devhook     experimental trackdisk hook\n");
@@ -40,6 +42,8 @@ int main(int argc, char **argv) {
   argv++;
   if (strcmp(command, "io") == 0)
     return fatso_probe_io_main(argc, argv);
+  if (strcmp(command, "iobench") == 0)
+    return fatso_probe_iobench_main(argc, argv);
   if (strcmp(command, "devicequeue") == 0)
     return fatso_probe_device_queue_main(argc, argv);
   if (strcmp(command, "devroute") == 0)

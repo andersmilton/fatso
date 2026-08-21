@@ -96,13 +96,54 @@ static int range_requires_64(const struct FatsoIOStatus *status) {
   return status->block_count - 1 > last_classic_sector - status->first_block;
 }
 
+static int status_has_v4(const struct FatsoIOStatus *status) {
+  return status->version >= 4 && status->size >= FATSO_IO_STATUS_V4_SIZE;
+}
+
+static int legacy_removable_enabled(const struct FatsoIOStatus *status) {
+  return status_has_v4(status) &&
+         status->legacy_removable_io != FATSO_LEGACY_REMOVABLE_NONE;
+}
+
+static const char *
+legacy_removable_mode_name(const struct FatsoIOStatus *status) {
+  if (!status_has_v4(status))
+    return "unavailable";
+  switch (status->legacy_removable_io) {
+  case FATSO_LEGACY_REMOVABLE_AUTOMATIC:
+    return "automatic";
+  case FATSO_LEGACY_REMOVABLE_EXPLICIT:
+    return "explicit FTLR";
+  default:
+    return status->mount_control == FATSO_CONTROL_STRICT_REMOVABLE
+               ? "disabled by FTSTRICT"
+               : "disabled";
+  }
+}
+
 static const char *read_route(const struct FatsoIOStatus *status) {
-  if (!range_requires_64(status))
-    return status->media_removable ? "ETD_READ or CMD_READ" : "CMD_READ";
-  if (status->media_removable)
+  if (!range_requires_64(status)) {
+    if (!status->media_removable)
+      return "CMD_READ";
+    if (status_has_v4(status)) {
+      if (status->change_number_support == FATSO_CAP_SUPPORTED)
+        return legacy_removable_enabled(status)
+                   ? "ETD_READ (legacy CMD_READ fallback)"
+                   : "ETD_READ";
+      return legacy_removable_enabled(status)
+                 ? "CMD_READ (legacy-removable mode)"
+                 : "unavailable";
+    }
+    return "ETD_READ or CMD_READ";
+  }
+  if (status->media_removable) {
+    if (status_has_v4(status) &&
+        status->change_number_support != FATSO_CAP_SUPPORTED)
+      return "unavailable";
     return status->nsd_extended_read64_support == FATSO_CAP_SUPPORTED
                ? "NSCMD_ETD_READ64"
                : "unavailable";
+  }
   if (status->nsd_read64_support == FATSO_CAP_SUPPORTED)
     return "NSCMD_TD_READ64";
   if (status->legacy_read64_support == FATSO_CAP_SUPPORTED)
@@ -111,12 +152,28 @@ static const char *read_route(const struct FatsoIOStatus *status) {
 }
 
 static const char *write_route(const struct FatsoIOStatus *status) {
-  if (!range_requires_64(status))
-    return status->media_removable ? "ETD_WRITE or CMD_WRITE" : "CMD_WRITE";
-  if (status->media_removable)
+  if (!range_requires_64(status)) {
+    if (!status->media_removable)
+      return "CMD_WRITE";
+    if (status_has_v4(status)) {
+      if (status->change_number_support == FATSO_CAP_SUPPORTED)
+        return legacy_removable_enabled(status)
+                   ? "ETD_WRITE (legacy CMD_WRITE fallback)"
+                   : "ETD_WRITE";
+      return legacy_removable_enabled(status)
+                 ? "CMD_WRITE (legacy-removable mode)"
+                 : "unavailable";
+    }
+    return "ETD_WRITE or CMD_WRITE";
+  }
+  if (status->media_removable) {
+    if (status_has_v4(status) &&
+        status->change_number_support != FATSO_CAP_SUPPORTED)
+      return "unavailable";
     return status->nsd_extended_write64_support == FATSO_CAP_SUPPORTED
                ? "NSCMD_ETD_WRITE64"
                : "unavailable";
+  }
   if (status->nsd_write64_support == FATSO_CAP_SUPPORTED)
     return "NSCMD_TD_WRITE64";
   if (status->legacy_write64_support == FATSO_CAP_SUPPORTED)
@@ -142,6 +199,8 @@ int main(int argc, char **argv) {
   int examine_ok = FALSE;
   int info_ok = FALSE;
   int status_v2;
+  int status_v3;
+  int status_v4;
   int healthy = TRUE;
 
   if (argc != 2) {
@@ -224,6 +283,8 @@ int main(int argc, char **argv) {
     goto done;
   }
   status_v2 = status->version >= 2 && status->size >= FATSO_IO_STATUS_V2_SIZE;
+  status_v3 = status->version >= 3 && status->size >= FATSO_IO_STATUS_V3_SIZE;
+  status_v4 = status_has_v4(status);
 
   printf("fatso-check %s\n\n", argv[1]);
   printf("Handler:     fatso%s%s\n",
@@ -248,9 +309,35 @@ int main(int argc, char **argv) {
   printf("Last I/O:    %s (0x%04lx), error=%ld, high=0x%08lx\n",
          command_name(status->last_command), status->last_command,
          status->last_error, status->last_offset_high);
-  printf("Fallbacks:   %lu\n\n", status->fallback_count);
+  printf("Fallbacks:   %lu\n", status->fallback_count);
 
-  printf("Basic checks:\n");
+  if (status_v3) {
+    printf("\nTransfer configuration:\n");
+    printf("  MaxTransfer: %lu bytes (0x%08lx)", status->max_transfer,
+           status->max_transfer);
+    if (status->max_transfer != 0 && status->block_size != 0)
+      printf(", %lu blocks", status->max_transfer / status->block_size);
+    printf("\n");
+    printf("  Buffer:      %lu bytes", status->io_bounce_size);
+    if (status->block_size != 0)
+      printf(", %lu blocks", status->io_bounce_size / status->block_size);
+    printf("\n");
+    printf("  Mask:        0x%08lx, alignment=%lu bytes\n", status->mask,
+           status->mask_alignment);
+    printf("  BufMemType:  configured=0x%08lx allocated=0x%08lx\n",
+           status->buf_mem_type, status->io_bounce_actual_mem_type);
+    printf("  Device:      unit=%lu flags=0x%08lx block-size=%lu bytes\n",
+           status->device_unit, status->device_flags, status->block_size);
+  }
+  if (status_v4) {
+    printf("  Control:     0x%08lx\n", status->mount_control);
+    printf("  Legacy mode: %s\n", legacy_removable_mode_name(status));
+    printf("  Media track: change-number=%s change-state=%s\n",
+           capability_name(status->change_number_support),
+           capability_name(status->change_state_support));
+  }
+
+  printf("\nBasic checks:\n");
   printf("  %s handler identity\n", "PASS");
   printf("  %s root lock\n", root_ok ? "PASS" : "FAIL");
   printf("  %s root examine\n", examine_ok ? "PASS" : "FAIL");
@@ -268,8 +355,18 @@ int main(int argc, char **argv) {
     healthy = FALSE;
 
   printf("\nOverall: %s\n", healthy ? "OK" : "FAILED");
+  if (status_v4 && legacy_removable_enabled(status)) {
+    printf("\nWARNING: legacy-removable compatibility is %s. I/O is not "
+           "atomically bound to a media generation.\n",
+           status->legacy_removable_io == FATSO_LEGACY_REMOVABLE_AUTOMATIC
+               ? "automatic"
+               : "explicitly enabled");
+    printf("Avoid removing or replacing the medium during I/O. Hot removal is "
+           "best effort; high-offset I/O remains unavailable.\n");
+  }
   if (status_v2 && status->media_removable && range_requires_64(status) &&
-      (status->nsd_extended_read64_support != FATSO_CAP_SUPPORTED ||
+      ((status_v4 && status->change_number_support != FATSO_CAP_SUPPORTED) ||
+       status->nsd_extended_read64_support != FATSO_CAP_SUPPORTED ||
        status->nsd_extended_write64_support != FATSO_CAP_SUPPORTED)) {
     printf("\nRemovable media above 4 GiB requires advertised ETD64 read and "
            "write.\n");
@@ -292,6 +389,12 @@ int main(int argc, char **argv) {
          capability_name(status->legacy_read64_support));
   printf("  legacy TD64 write: %s\n",
          capability_name(status->legacy_write64_support));
+  if (status_v4) {
+    printf("  TD_CHANGENUM:     %s\n",
+           capability_name(status->change_number_support));
+    printf("  TD_CHANGESTATE:   %s\n",
+           capability_name(status->change_state_support));
+  }
 
 done:
   if (root != 0)

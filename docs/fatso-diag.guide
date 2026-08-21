@@ -60,7 +60,10 @@ Diagnostic tools
       root lock/examine and volume information, then reports the handler
       release, volume label, FAT/exFAT type, validation/write-protection
       state, media class, block range, selected high-offset paths, latest I/O,
-      capabilities, and fallback count.  It performs no writes.  On a very
+      capabilities, fallback count, MaxTransfer, effective transfer-buffer
+      size, Mask/alignment, memory types, block size, unit, flags, media-change
+      support, and automatic/explicit/strict legacy-removable policy.  It
+      performs no writes.  On a very
       low-memory classic MountList setup, start a lazy handler with one normal
       volume access before running fatso-check; loading both programs at once
       may exceed available memory.
@@ -72,12 +75,32 @@ Diagnostic tools
         fatso-fstest fatfs <device> <unit> <sectors> [flags] [encoding]
 
   fatso-devtest <command> [...]
-      Low-level device tests.  Commands are io, devicequeue, devroute,
-      devhook, and devproxy.  Run without arguments for details.
+      Low-level device tests.  Commands are io, iobench, devicequeue,
+      devroute, devhook, and devproxy.  Run without arguments for details.
+      The read-only media capability probe is:
+
+        fatso-devtest io media <device> <unit> [flags]
+
+      The read-only benchmark resolves an existing mount's device and RDB or
+      MountList limits, prefers a live Fatso-selected partition range, compares
+      maximum request sizes up to the lesser of MaxTransfer and 256 KiB, and
+      verifies that every size returns the same bytes:
+
+        fatso-devtest iobench <mountname:>
+
+      It measures performance only.  It cannot discover a controller's safe
+      maximum transfer size; keep the mounted volume idle while it runs.  This
+      initial CMD_READ benchmark refuses selected ranges beginning at or above
+      the classic 4 GiB byte-offset boundary and unclassified devices.  It also
+      refuses removable devices unless a live status ABI v4 Fatso handler reports
+      automatic or explicit legacy-removable mode; in that case the medium must
+      not be removed or replaced while the benchmark is running.
 
   fatso-inspect <command> [...]
       Read-only structural inspection.  Commands are mbr, rdb, devicenode,
-      filesystems, and volumes.
+      filesystems, and volumes.  RDB PART reports include complete available
+      DosEnvec geometry, MaxTransfer, Mask, BufMemType, buffers, boot priority,
+      DosType, and diagnostics for malformed, rounded, or incompatible values.
 
   fatso-wbtest <command> [...]
       Media-change and Workbench integration tests.  Commands are epoch and
@@ -93,7 +116,9 @@ combined diagnostic after mounting a handler.
 @TOC MAIN
 Safety
 
-fatso-check and the ordinary fatso-inspect commands are read-only.
+fatso-check, fatso-devtest iobench, and the ordinary fatso-inspect commands
+are read-only.  iobench bypasses the filesystem cache to read the mounted
+partition directly, so keep the volume idle for stable checksum comparisons.
 
 Some fatso-fstest modes create, modify, or delete files under the selected
 test path.  Use a disposable directory or volume.

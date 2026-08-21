@@ -23,7 +23,8 @@ int main(int argc, char **argv) {
   printf("      AmigaDOS filesystem regression tests.\n\n");
   printf("Block devices and 64-bit I/O:\n");
   printf("  fatso-devtest <command> [...]\n");
-  printf("      Raw I/O, device routing, hooks, and fault injection.\n\n");
+  printf("      Raw I/O, read benchmarking, routing, hooks, and fault "
+         "injection.\n\n");
   printf("Disk and DOS inspection:\n");
   printf("  fatso-inspect <command> [...]\n");
   printf("      MBR, RDB, DeviceNode, filesystem-resource, and volume "
