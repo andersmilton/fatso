@@ -68,7 +68,7 @@ Or copy the core drawers manually:
 For a multi-partition PC/MBR hardfile or removable device on
 uaehf.device, let fatso-mount find all FAT/exFAT partitions:
 
-  fatso-mount scan uaehf.device
+  fatso-mount scan mbr uaehf.device
   Assign
   Info
   List FAT0:
@@ -113,11 +113,11 @@ its live blank-label fallback.
 
 For a known unit only:
 
-  fatso-mount scan uaehf.device 2 0 0 FAT
+  fatso-mount scan mbr uaehf.device 2 0 0 FAT
 
 For a raw driver that exposes RDB sectors but does not import them:
 
-  fatso-mount rdb compactflash.device 0
+  fatso-mount scan rdb compactflash.device 0
 
 Do not run RDB mode while another DOSDriver has the same writable partition
 mounted.
@@ -197,6 +197,10 @@ Installed files
       devices for MBR FAT/exFAT partitions, and can strictly import FTSO
       PART/FSHD/LSEG metadata from raw RDB devices.
 
+  C:fatso-monitor
+      Small resident removable-media watcher.  It invokes fatso-mount scan mbr
+      or scan rdb when media is initially present or later inserted.
+
   C:fatso-format
       Standalone formatter for raw media, mounted fatso devices, and
       self-contained hybrid MBR/RDB layouts.
@@ -269,13 +273,14 @@ Choose Install or update Fatso.  The safe default copies:
   L/fatso             to L:fatso
   C/fatso-format      to C:fatso-format
   C/fatso-mount       to C:fatso-mount
+  C/fatso-monitor     to C:fatso-monitor
 
 DOSDrivers are site-specific, so both example groups are unchecked options.
 Raw/superfloppy examples are copied to DEVS:DOSDrivers only when selected.
 MBR examples are copied to DEVS:DOSDrivers/MBR, where the normal startup scan
 does not mount them automatically.  Check Device, Unit, geometry, and other
 settings before use.  For most MBR disks, leave both choices off and use
-fatso-mount scan instead.
+fatso-mount scan mbr instead.
 
 The same Installer script offers removal.  Handler and tool removal does not
 touch data on FAT/exFAT volumes.  Removing the known DOSDriver example files
@@ -298,7 +303,7 @@ keep them in Storage/DOSDrivers and mount manually.  Example:
 For dynamic MBR mounting, add a startup command after the handler and
 tools are installed:
 
-  fatso-mount scan uaehf.device
+  fatso-mount scan mbr uaehf.device
 
 This is often the easiest setup for PC-style disks with one or more
 MBR partitions.
@@ -365,6 +370,7 @@ The production build outputs are:
 
   build/fatso
   build/fatso-mount
+  build/fatso-monitor
   build/fatso-format
 
 The separate diagnostic build outputs are fatso-diag, fatso-check,
@@ -432,12 +438,12 @@ two ways to mount these:
   1. Static DOSDrivers with LowCyl and HighCyl set to the partition
      LBA range.
 
-  2. fatso-mount scan, which dynamically creates DeviceNodes for all
+  2. fatso-mount scan mbr, which dynamically creates DeviceNodes for all
      detected FAT/exFAT MBR partitions.
 
 Dynamic scan
 
-  fatso-mount scan uaehf.device
+  fatso-mount scan mbr uaehf.device
 
 This scans units 0 through 15 of uaehf.device.  For each unit that can
 be opened, it reads the MBR, follows primary and extended/logical
@@ -451,11 +457,11 @@ filesystem suite.
 
 Explicit unit:
 
-  fatso-mount scan uaehf.device 2 0 0 FAT
+  fatso-mount scan mbr uaehf.device 2 0 0 FAT
 
 Syntax:
 
-  fatso-mount scan <device> [unit|ALL] [sectors] [flags] [prefix]
+  fatso-mount scan mbr <device> [unit|ALL] [sectors] [flags] [prefix]
 
 Defaults:
 
@@ -466,7 +472,7 @@ Defaults:
 
 Duplicate protection
 
-If you accidentally run fatso-mount scan more than once, it checks
+If you accidentally run fatso-mount scan mbr more than once, it checks
 existing DOS device nodes and skips partitions already mounted with
 the same device, unit, flags, LowCyl, and HighCyl.
 
@@ -476,7 +482,7 @@ If a static DOSDriver points at the whole disk with LowCyl = 0 and
 HighCyl = 0 or omitted, and sector 0 contains exactly one supported
 FAT/exFAT MBR partition, the handler internally shifts to that
 partition.  Multi-partition MBR disks are not auto-selected by the
-handler; use fatso-mount scan or static DOSDrivers.
+handler; use fatso-mount scan mbr or static DOSDrivers.
 
 Hybrid MBR/RDB disks
 
@@ -492,8 +498,8 @@ Controllers that participate in native RDB discovery can import it at boot.
 Raw drivers such as compactflash.device 1.21 expose those sectors but do not
 create PART DeviceNodes or import FSHD/LSEG metadata.  Use:
 
-  fatso-mount rdb <device> [unit|ALL] [sectors] [flags] [prefix]
-  fatso-mount rdb compactflash.device 0
+  fatso-mount scan rdb <device> [unit|ALL] [sectors] [flags] [prefix]
+  fatso-mount scan rdb compactflash.device 0
 
 RDB mode validates checksums, chain bounds and cycles, FTSO PART geometry and
 no-overlap rules, and the restricted Fatso FSHD patch contract before changing
@@ -505,6 +511,27 @@ not load arbitrary third-party DosTypes.
 Do not mount the same writable partition through both RDB mode and a static or
 generic DOSDriver.  An RDB checksum is not authentication: importing LSEG code
 executes a binary supplied by the media.
+
+Removable-media monitor
+
+fatso-monitor waits for one numeric device unit and invokes the corresponding
+scan when media is initially present or later inserted or changed:
+
+  fatso-monitor mbr <device> <unit> [sectors] [flags] [prefix]
+  fatso-monitor rdb <device> <unit> [sectors] [flags] [prefix]
+
+Start it asynchronously from S:User-Startup so startup can continue:
+
+  Run >NIL: C:fatso-monitor rdb compactflash.device 0
+
+It prefers TD_ADDCHANGEINT and TD_CHANGESTATE, with conservative polling when
+those commands are unavailable.  It does not dismount media; an active Fatso
+handler owns removal handling.  Stop a foreground monitor with Ctrl-C.  For a
+background monitor, use Status to find its process number and then run:
+
+  Break <process-number> C
+
+Stop monitors before replacing or removing fatso-monitor or fatso-mount.
 
 The host-side generator normally writes FTSO into both the FSHD and
 partition DosEnvec values.  Its data partitions are automounted but are not
@@ -653,7 +680,7 @@ participates in AmigaOS RDB discovery.  A raw block driver may expose the RDB
 sectors without scanning PART/FSHD/LSEG or creating DeviceNodes.  Real
 compactflash.device 1.21 testing confirmed that distinction: hybrid formatting
 and structural reads work, but neither reboot nor first OpenDevice imports the
-RDB.  Use fatso-mount rdb for dynamic import, or the release CF0 example for a
+RDB.  Use fatso-mount scan rdb for dynamic import, or the release CF0 example for a
 generic single-partition MBR bootstrap.  Hybrid formatting fails if L:fatso is
 missing or unreadable, so install the current canonical handler before creating
 hybrid disks.  exFAT formatting uses the standard Windows/macOS upcase
@@ -1038,7 +1065,7 @@ fatso integrates with Workbench as a normal volume:
 
 Suggested Workbench smoke test
 
-  1. Boot with the DOSDriver active or run fatso-mount scan.
+  1. Boot with the DOSDriver active or run fatso-mount scan mbr.
   2. Confirm the volume icon appears.
   3. Open the volume.
   4. Create a drawer.
@@ -1087,7 +1114,7 @@ List says the device is not mounted
     fatso-inspect devicenode FAT0:
     fatso-inspect filesystems
 
-Running fatso-mount scan again creates extra devices
+Running fatso-mount scan mbr again creates extra devices
 
   Current fatso-mount checks existing device/unit/flags/LowCyl/HighCyl
   and should skip duplicates.  If duplicates still appear, inspect the
@@ -1101,7 +1128,7 @@ Running fatso-mount scan again creates extra devices
 No Workbench icon appears
 
   If using static DOSDrivers, check Activate = 1 or access the device
-  from Shell first.  For dynamic MBR partitions, run fatso-mount scan
+  from Shell first.  For dynamic MBR partitions, run fatso-mount scan mbr
   and then check Info and Assign.
 
 Format refuses with object in use
@@ -1149,25 +1176,36 @@ existing RDB-created DeviceNodes.
 
 fatso-mount scan
 
-  fatso-mount scan <device> [unit|ALL] [sectors] [flags] [prefix]
+  fatso-mount scan <mbr|rdb> <device> [unit|ALL] [sectors] [flags] [prefix]
 
 Examples:
 
-  fatso-mount scan uaehf.device
-  fatso-mount scan uaehf.device ALL 0 0 FAT
-  fatso-mount scan uaehf.device 2 0 0 FAT
-
-fatso-mount rdb
-
-  fatso-mount rdb <device> [unit|ALL] [sectors] [flags] [prefix]
-
-Examples:
-
-  fatso-mount rdb compactflash.device 0
-  fatso-mount rdb uaehf.device ALL 0 0 FAT
+  fatso-mount scan mbr uaehf.device
+  fatso-mount scan mbr uaehf.device ALL 0 0 FAT
+  fatso-mount scan mbr uaehf.device 2 0 0 FAT
+  fatso-mount scan rdb compactflash.device 0
+  fatso-mount scan rdb uaehf.device ALL 0 0 FAT
 
 RDB mode is FTSO-only and executes the validated embedded Fatso LSEG.  Do not
-run it for a partition already mounted by another DOSDriver.
+run it for a partition already mounted by another DOSDriver.  The older
+fatso-mount scan <device> and fatso-mount rdb forms remain compatibility aliases
+and print a deprecation warning.
+
+fatso-monitor
+
+  fatso-monitor <mbr|rdb> <device> <unit> [sectors] [flags] [prefix]
+
+Examples:
+
+  fatso-monitor mbr compactflash.device 0
+  fatso-monitor rdb compactflash.device 0
+  Run >NIL: C:fatso-monitor rdb compactflash.device 0
+
+The monitor accepts one numeric unit, prefers change notifications, and invokes
+fatso-mount scan when present media needs discovery.  It does not dismount on
+removal.  Stop a foreground monitor with Ctrl-C.  For a background monitor,
+find it with Status and use Break <process-number> C.  Stop monitors before
+updating or removing fatso-monitor or fatso-mount.
 
 Workbench tool icon
 
@@ -1176,7 +1214,8 @@ Workbench tool icon
   fatso-mount from Workbench.  Edit the icon with Workbench
   Information... and change these Tool Types:
 
-    MODE=SCAN          ; SCAN, RDB, or PATCH
+    MODE=SCAN          ; SCAN or PATCH
+    TYPE=MBR           ; MBR or RDB in SCAN mode
     DEVICE=uaehf.device
     UNIT=ALL           ; ALL or a numeric unit
     SECTORS=0          ; 0 means TD_GETGEOMETRY

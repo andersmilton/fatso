@@ -95,7 +95,7 @@
 - [x] Add conservative handler-side automatic MBR selection for whole-disk mounts with exactly one supported FAT/exFAT partition.
 - [x] Validate whole-disk DOSDriver auto-mount of single-partition MBR FAT32 media on AmigaOS 3.2.2.1 (`LowCyl=0`, partition at LBA 2048, identity and `dostest` passed).
 - [x] Validate whole-disk DOSDriver auto-mount of single-partition MBR exFAT media on AmigaOS 3.2.2.1 (`LowCyl=0`, partition at LBA 2048, identity and `dostest` passed).
-- [x] Add practical multi-partition MBR mounting strategy via `fatso-mount scan` and `fatso-inspect mbr ... dosdrivers`.
+- [x] Add practical multi-partition MBR mounting through `fatso-mount scan mbr`, with `scan rdb` as the parallel strict RDB importer and `fatso-monitor mbr|rdb` for removable-media insertion.
 - [x] Add standalone formatter support for creating single-partition hybrid MBR/RDB FAT32/exFAT disposable images.
 - [x] Complete final FAT32 hybrid validation on AmigaOS 3.2.2.1: formatter, `mbrscan`, `rdbscan`, live partition mount, whole-disk DOSDriver selection, native RDB boot-time discovery from the embedded `FSHD`/`LSEG`, volume-name `List`, identity, and `dostest` passed.
 - [x] Complete final exFAT hybrid validation on AmigaOS 3.2.2.1: formatter, `mbrscan`, `rdbscan`, live partition mount, whole-disk DOSDriver selection, native RDB boot-time discovery from the embedded `FSHD`/`LSEG`, volume-name `List`, identity, and `dostest` passed.

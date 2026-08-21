@@ -89,7 +89,7 @@ INSTALLER_ICONS = icons/Install-fatso.info icons/Install-fatso-diag.info
 	release-all diag diag-tools debug debug-break debug-break-image \
 	device-proof test-device test-images test-images-repro unsafe-log
 
-all: check-fatfs-submodule build/fatso build/fatso-format build/fatso-mount
+all: check-fatfs-submodule build/fatso build/fatso-format build/fatso-mount build/fatso-monitor
 
 diag-tools: $(DIAG_TOOLS)
 
@@ -316,6 +316,9 @@ build/fatso-patchdn: src/mount/patchdn.c | build
 build/fatso-mount: src/mount/mount.c src/mount/rdb_mount.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c build/io_limits.o build/version.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount/mount.c src/mount/rdb_mount.c src/amiga_diskio.c build/io_limits.o -o $@
 
+build/fatso-monitor: src/mount/monitor.c build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $< -o $@
+
 
 build/io-limits-test: src/host/io_limits_test.c src/io_limits.c src/io_limits.h | build
 	$(HOSTCC) $(HOSTCFLAGS) -Isrc src/host/io_limits_test.c src/io_limits.c -o $@
@@ -349,7 +352,7 @@ release: all icons/Install-fatso.info
 	mkdir -p $(DIST_DIR)/C $(DIST_DIR)/L $(DIST_DIR)/DOSDrivers/MBR $(DIST_DIR)/DOSDrivers/Examples
 	cp icons/fatso-drawer.info $(DIST_DIR).info
 	cp build/fatso $(DIST_DIR)/L/fatso
-	cp build/fatso-format build/fatso-mount $(DIST_DIR)/C/
+	cp build/fatso-format build/fatso-mount build/fatso-monitor $(DIST_DIR)/C/
 	cp icons/fatso-mount.info $(DIST_DIR)/C/fatso-mount.info
 	cp VERSION LICENSE THIRD_PARTY_NOTICES docs/fatso.guide docs/fatso.guide.info scripts/Install-fatso $(DIST_DIR)/
 	cp icons/Install-fatso.info $(DIST_DIR)/Install-fatso.info

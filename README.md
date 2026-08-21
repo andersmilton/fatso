@@ -284,19 +284,19 @@ For multi-partition MBR disks, there are two practical options:
 - Use the boot-time helper to add live DeviceNodes for all detected FAT/exFAT MBR partitions:
 
 ```text
-fatso-mount scan uaehf.device [unit|ALL] [sectors] [flags] [prefix]
+fatso-mount scan mbr uaehf.device [unit|ALL] [sectors] [flags] [prefix]
 ```
 
 The scan mode defaults to `unit=ALL`, `sectors=0` (use `TD_GETGEOMETRY`), `flags=0`, and `prefix=FAT`, so a typical startup command can scan all units exposed by the device:
 
 ```text
-fatso-mount scan uaehf.device
+fatso-mount scan mbr uaehf.device
 ```
 
 If you know the exact unit, you can still scan only that one:
 
 ```text
-fatso-mount scan uaehf.device 2 0 0 FAT
+fatso-mount scan mbr uaehf.device 2 0 0 FAT
 ```
 
 This registers `L:fatso` in `FileSystem.resource`, scans primary and logical MBR partitions, verifies each candidate VBR as FAT/exFAT, adds device names such as `FAT0:`, `FAT1:`, etc., and asks `expansion.library` to start each added device immediately. Because invoking `scan` is an explicit read-only discovery request, it also enables the guarded low-sector fallback used by the generic CF0 profile when a raw removable driver cannot return usable geometry. This is intentionally similar in spirit to fat95's documented partition-selection approach: fat95 uses `DosType=0x46415401`, `0x46415402`, etc. with `LowCyl=0`/`HighCyl=1` to select FAT partitions from PC partition tables rather than relying on native RDB `FSHD` import.
@@ -365,7 +365,7 @@ Attach `misc/mbr_mixed.hdf` as a raw hardfile, update the `Unit` fields if your 
 fatso-inspect mbr uaehf.device <unit> 311296
 ```
 
-The scanner should report both primary partitions and the logical partitions from the EBR chain. You can then use `fatso-mount scan` for dynamic devices, or adapt generated/static DOSDrivers, mount them, and run targeted tests such as:
+The scanner should report both primary partitions and the logical partitions from the EBR chain. You can then use `fatso-mount scan mbr` for dynamic devices, or adapt generated/static DOSDrivers, mount them, and run targeted tests such as:
 
 ```text
 Mount MBR12:
@@ -472,15 +472,32 @@ List MBR32:
 Expected successful native RDB automount evidence is an `FTSO` entry in `FileSystem.resource` at boot and RDB-created DeviceNodes with the patched handler fields (`dn_StackSize`, `dn_SegList`, and `dn_GlobalVec`). The legacy default `fatso-mount` mode still registers `L:fatso` and patches matching DeviceNodes that already exist. For raw drivers that expose RDB sectors but do not perform discovery, use:
 
 ```text
-fatso-mount rdb <device> [unit|ALL] [sectors] [flags] [prefix]
-fatso-mount rdb compactflash.device 0
+fatso-mount scan rdb <device> [unit|ALL] [sectors] [flags] [prefix]
+fatso-mount scan rdb compactflash.device 0
 ```
 
-The RDB mode defaults to `unit=ALL`, `sectors=0`, `flags=0`, and fallback prefix `FAT`. It strictly validates checksums, bounds, cycles, PART environments and overlaps before changing the DOS list. It imports only Fatso's private `FTSO` FSHD/LSEG contract, selects the highest compatible filesystem version, preserves each PART environment and `pb_DevFlags`, prefers the RDB drive name, and starts the resulting DeviceNodes. Running it again detects the same physical device/unit/flags/range and skips the existing node. Do not run `fatso-mount rdb` while a static or generic DOSDriver already has the same writable partition mounted.
+The RDB mode defaults to `unit=ALL`, `sectors=0`, `flags=0`, and fallback prefix `FAT`. It strictly validates checksums, bounds, cycles, PART environments and overlaps before changing the DOS list. It imports only Fatso's private `FTSO` FSHD/LSEG contract, selects the highest compatible filesystem version, preserves each PART environment and `pb_DevFlags`, prefers the RDB drive name, and starts the resulting DeviceNodes. Running it again detects the same physical device/unit/flags/range and skips the existing node. Do not run `fatso-mount scan rdb` while a static or generic DOSDriver already has the same writable partition mounted.
 
 RDB checksums detect corruption, not hostile code. Importing an embedded LSEG executes code supplied by the media. RDB mode therefore deliberately refuses arbitrary third-party DosTypes and unsafe FSHD patch fields, but it does not authenticate the embedded Fatso binary.
 
 Real `compactflash.device` 1.21 testing distinguishes raw RDB access from native RDB discovery. On a 68060 A1200, `fatso-format ... hybrid YES` successfully created a checksum-clean 3.9 GiB hybrid card with one `FTSO` PART, an embedded 114-block handler LSEG chain, and matching FAT32 MBR partition. Reboot and first `OpenDevice` did not import that RDB. The new helper successfully scanned it through the physical driver, reconstructed and loaded the embedded handler, published the `FTSO` resource, added `FAT32:`, mounted the `CFRDB` FAT32 volume, passed handler checks and write/read/delete, and skipped the partition as a duplicate on a second invocation.
+
+### Monitoring removable devices
+
+`fatso-monitor` is a small resident companion that watches one numeric device unit and invokes the corresponding one-shot scan when media is initially present or later inserted/changed:
+
+```text
+fatso-monitor mbr <device> <unit> [sectors] [flags] [prefix]
+fatso-monitor rdb <device> <unit> [sectors] [flags] [prefix]
+```
+
+For startup use, launch it asynchronously so `S:User-Startup` can continue:
+
+```text
+Run >NIL: C:fatso-monitor rdb compactflash.device 0
+```
+
+It prefers `TD_ADDCHANGEINT`, verifies presence with `TD_CHANGESTATE`, and falls back to conservative polling when those commands are unavailable. It never dismounts on removal; an active Fatso handler owns removal and replacement-volume handling. `fatso-monitor` accepts a numeric unit only, while one-shot `fatso-mount scan` supports `ALL`. Stop a foreground monitor with Ctrl-C. For a background monitor, use `Status` to find its process number, then `Break <number> C`. Stop running monitors before replacing or removing either `fatso-monitor` or `fatso-mount`.
 
 ### Converting an existing RDB disk to hybrid MBR/RDB
 
@@ -640,11 +657,11 @@ The examples use `DosType = 0x4d534400` (`ID_MSDOS_DISK`, `MSD\0`). If you alrea
 MultiView fatso.guide
 ```
 
-Workbench `.info` sidecar icons are included for `docs/fatso.guide` and the mount examples. The source tree keeps the `fatso-mount.info` Tool icon in `icons/`; the release archive installs it as `C/fatso-mount.info`. Edit its Tool Types with Workbench `Information...` to configure `MODE`, `DEVICE`, `UNIT`, `SECTORS`, `FLAGS`, `PREFIX`, or `HANDLER` for Workbench-launched scans.
+Workbench `.info` sidecar icons are included for `docs/fatso.guide` and the mount examples. The source tree keeps the `fatso-mount.info` Tool icon in `icons/`; the release archive installs it as `C/fatso-mount.info`. Edit its Tool Types with Workbench `Information...` to configure `MODE=SCAN`, `TYPE=MBR|RDB`, `DEVICE`, `UNIT`, `SECTORS`, `FLAGS`, `PREFIX`, or `HANDLER` for Workbench-launched scans.
 
 ## Installing from a release archive
 
-The production archive is `dist/fatso-<version>.lha`. It contains `fatso.guide`, the `Install-fatso` Commodore Installer script and Project icon, `L/fatso`, `C/fatso-format`, `C/fatso-mount`, Workbench icons, and example `DOSDrivers/` entries. Diagnostics are released separately as `dist/fatso-diag-<version>.lha`, containing its own `Install-fatso-diag` Installer entry point, the diagnostic command suite, test-only `fatso-test.device`, experimental `NSDTEST` entry, and `fatso-diag.guide`. Release targets recreate only their `dist/` staging trees and preserve emulator images and other retained artifacts under `build/`.
+The production archive is `dist/fatso-<version>.lha`. It contains `fatso.guide`, the `Install-fatso` Commodore Installer script and Project icon, `L/fatso`, `C/fatso-format`, `C/fatso-mount`, `C/fatso-monitor`, Workbench icons, and example `DOSDrivers/` entries. Diagnostics are released separately as `dist/fatso-diag-<version>.lha`, containing its own `Install-fatso-diag` Installer entry point, the diagnostic command suite, test-only `fatso-test.device`, experimental `NSDTEST` entry, and `fatso-diag.guide`. Release targets recreate only their `dist/` staging trees and preserve emulator images and other retained artifacts under `build/`.
 
 On AmigaOS, extract the archive and enter the drawer:
 
@@ -659,7 +676,7 @@ From Workbench, double-click the `Install-fatso` Project icon. It uses the stand
 Installer Install-fatso "Fatso 0.1-alpha11" AVERAGE AVERAGE
 ```
 
-The safe default copies only `L:fatso` and the `C:` tools. Raw/superfloppy and MBR DOSDriver examples are separate unchecked options because their device names, units, and geometry are site-specific. The MBR examples are installed in `DEVS:DOSDrivers/MBR`, where they are not automatically mounted. For most MBR disks, leave both options off and use `fatso-mount scan` instead.
+The safe default copies only `L:fatso` and the `C:` tools. Raw/superfloppy and MBR DOSDriver examples are separate unchecked options because their device names, units, and geometry are site-specific. The MBR examples are installed in `DEVS:DOSDrivers/MBR`, where they are not automatically mounted. For most MBR disks, leave both options off and use `fatso-mount scan mbr` instead.
 
 The same Installer script can remove the handler and tools. Removing DOSDriver examples requires another explicit choice and deletes only Fatso's known example filenames; it does not remove unrelated files or the containing drawers.
 
@@ -844,6 +861,7 @@ Typical emulator workflow:
 Copy build/fatso L:fatso
 Copy build/fatso-format C:fatso-format
 Copy build/fatso-mount C:fatso-mount
+Copy build/fatso-monitor C:fatso-monitor
 Mount FAT0:
 fatso-fstest
 ```

@@ -33,7 +33,7 @@
       (askoptions
         (prompt "Which optional DOSDriver examples should be installed?")
         (help
-          "Most users should leave both choices off and use 'fatso-mount scan' "
+          "Most users should leave both choices off and use 'fatso-mount scan mbr' "
           "for MBR disks. Static DOSDrivers contain example device and unit "
           "settings that must be checked before use. MBR examples are placed "
           "in a subdrawer and are not mounted automatically.")
@@ -84,6 +84,18 @@
 
   (complete 70)
 
+  (copyfiles
+    (prompt "Installing fatso-monitor in C:.")
+    (help
+      "fatso-monitor waits for removable media and invokes fatso-mount scan "
+      "for the selected MBR or RDB discovery mode.")
+    (source "C/fatso-monitor")
+    (dest "C:")
+    (optional "force" "askuser")
+    (confirm 2))
+
+  (complete 78)
+
   (if (<> (BITAND #options 1) 0)
     (copyfiles
       (prompt "Installing raw and superfloppy DOSDriver examples.")
@@ -98,7 +110,7 @@
       (confirm 2))
   )
 
-  (complete 82)
+  (complete 88)
 
   (if (<> (BITAND #options 2) 0)
     (copyfiles
@@ -118,7 +130,7 @@
   (complete 100)
   (exit
     "Fatso installation is complete. Read fatso.guide before configuring a "
-    "static mount. For most MBR media, start with 'fatso-mount scan'.")
+    "static mount. For most MBR media, start with 'fatso-mount scan mbr'.")
 )
 (
   (if (> @user-level 0)
@@ -132,7 +144,9 @@
         (default 0)))
   )
 
-  (transcript "Removing Fatso handler and command-line tools.")
+  (transcript
+    "Removing Fatso handler and command-line tools. Stop any running "
+    "fatso-monitor process first with Status and Break <process> C.")
   (complete 10)
 
   (if (exists "L:fatso")
@@ -165,6 +179,18 @@
   )
 
   (complete 65)
+
+  (if (exists "C:fatso-monitor")
+    (delete "C:fatso-monitor"
+      (prompt "Removing C:fatso-monitor.")
+      (help
+        "Stop every running fatso-monitor process before removal. Use Status "
+        "to find its process number, then Break <process> C.")
+      (optional "force" "askuser")
+      (confirm 2))
+  )
+
+  (complete 75)
 
   (if #remove-examples
   (

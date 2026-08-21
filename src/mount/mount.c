@@ -77,6 +77,21 @@ static UWORD ld_le16(const BYTE *p) {
   return (UWORD)((UBYTE)p[0] | ((UWORD)(UBYTE)p[1] << 8));
 }
 
+static int text_equals_ci(const char *left, const char *right) {
+  while (*left != '\0' && *right != '\0') {
+    UBYTE a = (UBYTE)*left++;
+    UBYTE b = (UBYTE)*right++;
+
+    if (a >= 'A' && a <= 'Z')
+      a += 'a' - 'A';
+    if (b >= 'A' && b <= 'Z')
+      b += 'a' - 'A';
+    if (a != b)
+      return 0;
+  }
+  return *left == *right;
+}
+
 static ULONG ld_le32(const BYTE *p) {
   return (ULONG)(UBYTE)p[0] | ((ULONG)(UBYTE)p[1] << 8) |
          ((ULONG)(UBYTE)p[2] << 16) | ((ULONG)(UBYTE)p[3] << 24);
@@ -86,11 +101,11 @@ static void usage(void) {
   printf("fatso-mount %s\n", FATSO_VERSION);
   printf("usage:\n");
   printf("  fatso-mount [handler-path] [dostype] [device-name|ALL]\n");
-  printf("  fatso-mount scan <device> [unit|ALL] [sectors] [flags] [prefix]\n");
-  printf("  fatso-mount rdb <device> [unit|ALL] [sectors] [flags] [prefix]\n");
+  printf("  fatso-mount scan <mbr|rdb> <device> [unit|ALL] [sectors] "
+         "[flags] [prefix]\n");
   printf("  fatso-mount icon-cleanup [APPLY] [alias-prefix]\n");
   printf("defaults: fatso-mount L:fatso 0x4654534f ALL\n");
-  printf("scan/rdb defaults: unit=ALL, sectors=0 (TD_GETGEOMETRY), flags=0, "
+  printf("scan defaults: unit=ALL, sectors=0 (TD_GETGEOMETRY), flags=0, "
          "prefix=FAT\n");
 }
 
@@ -1230,6 +1245,7 @@ static int run_workbench(struct FatsoVolume *vol, struct WBStartup *wbs) {
   struct DiskObject *dobj;
   BPTR old_dir;
   const char *mode;
+  const char *scan_type;
   int result;
 
   char *scan_argv[7];
@@ -1252,31 +1268,70 @@ static int run_workbench(struct FatsoVolume *vol, struct WBStartup *wbs) {
   }
 
   mode = tooltype_value(dobj, "MODE", "SCAN");
-  if (strcmp(mode, "PATCH") == 0 || strcmp(mode, "patch") == 0) {
+  if (text_equals_ci(mode, "PATCH")) {
     patch_argv[0] = "fatso-mount";
     patch_argv[1] =
         (char *)tooltype_value(dobj, "HANDLER", DEFAULT_HANDLER_PATH);
     patch_argv[2] = (char *)tooltype_value(dobj, "DOSTYPE", "0x4654534f");
     patch_argv[3] = (char *)tooltype_value(dobj, "TARGET", "ALL");
     result = run_patch(4, patch_argv);
-  } else {
-    int rdb_mode = strcmp(mode, "RDB") == 0 || strcmp(mode, "rdb") == 0;
+  } else if (text_equals_ci(mode, "SCAN") || text_equals_ci(mode, "RDB")) {
+    int rdb_mode;
 
-    g_scan_handler_path = tooltype_value(dobj, "HANDLER", DEFAULT_HANDLER_PATH);
-    scan_argv[0] = "fatso-mount";
-    scan_argv[1] = rdb_mode ? "rdb" : "scan";
-    scan_argv[2] = (char *)tooltype_value(dobj, "DEVICE", "uaehf.device");
-    scan_argv[3] = (char *)tooltype_value(dobj, "UNIT", "ALL");
-    scan_argv[4] = (char *)tooltype_value(dobj, "SECTORS", "0");
-    scan_argv[5] = (char *)tooltype_value(dobj, "FLAGS", "0");
-    scan_argv[6] = (char *)tooltype_value(dobj, "PREFIX", DEFAULT_PREFIX);
-    result = rdb_mode ? fatso_mount_rdb(vol, 7, scan_argv)
-                      : run_scan(vol, 7, scan_argv);
+    scan_type = tooltype_value(dobj, "TYPE", "MBR");
+    if (!text_equals_ci(mode, "RDB") && !text_equals_ci(scan_type, "MBR") &&
+        !text_equals_ci(scan_type, "RDB")) {
+      printf("invalid fatso-mount TYPE '%s'; expected MBR or RDB\n", scan_type);
+      result = RETURN_ERROR;
+    } else {
+      rdb_mode =
+          text_equals_ci(mode, "RDB") || text_equals_ci(scan_type, "RDB");
+      g_scan_handler_path =
+          tooltype_value(dobj, "HANDLER", DEFAULT_HANDLER_PATH);
+      scan_argv[0] = "fatso-mount";
+      scan_argv[1] = rdb_mode ? "rdb" : "scan";
+      scan_argv[2] = (char *)tooltype_value(dobj, "DEVICE", "uaehf.device");
+      scan_argv[3] = (char *)tooltype_value(dobj, "UNIT", "ALL");
+      scan_argv[4] = (char *)tooltype_value(dobj, "SECTORS", "0");
+      scan_argv[5] = (char *)tooltype_value(dobj, "FLAGS", "0");
+      scan_argv[6] = (char *)tooltype_value(dobj, "PREFIX", DEFAULT_PREFIX);
+      result = rdb_mode ? fatso_mount_rdb(vol, 7, scan_argv)
+                        : run_scan(vol, 7, scan_argv);
+    }
+  } else {
+    printf("invalid fatso-mount MODE '%s'; expected SCAN or PATCH\n", mode);
+    result = RETURN_ERROR;
   }
 
   FreeDiskObject(dobj);
   CloseLibrary(IconBase);
   return result;
+}
+
+static int run_scan_command(struct FatsoVolume *vol, int argc, char **argv) {
+  char *normalized[7];
+  int normalized_argc;
+  int i;
+
+  if (argc >= 3 &&
+      (text_equals_ci(argv[2], "mbr") || text_equals_ci(argv[2], "rdb"))) {
+    if (argc < 4 || argc > 8) {
+      usage();
+      return RETURN_ERROR;
+    }
+    normalized[0] = argv[0];
+    normalized[1] = text_equals_ci(argv[2], "rdb") ? "rdb" : "scan";
+    for (i = 3; i < argc; i++)
+      normalized[i - 1] = argv[i];
+    normalized_argc = argc - 1;
+    return text_equals_ci(argv[2], "rdb")
+               ? fatso_mount_rdb(vol, normalized_argc, normalized)
+               : run_scan(vol, normalized_argc, normalized);
+  }
+
+  printf("warning: 'fatso-mount scan <device>' is deprecated; use "
+         "'fatso-mount scan mbr <device>'\n");
+  return run_scan(vol, argc, argv);
 }
 
 static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
@@ -1290,9 +1345,12 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
   }
 
   if (argc > 1 && strcmp(argv[1], "scan") == 0)
-    return run_scan(vol, argc, argv);
-  if (argc > 1 && strcmp(argv[1], "rdb") == 0)
+    return run_scan_command(vol, argc, argv);
+  if (argc > 1 && strcmp(argv[1], "rdb") == 0) {
+    printf("warning: 'fatso-mount rdb' is deprecated; use "
+           "'fatso-mount scan rdb'\n");
     return fatso_mount_rdb(vol, argc, argv);
+  }
   if (argc > 1 && strcmp(argv[1], "icon-cleanup") == 0)
     return run_icon_cleanup(argc, argv);
 
