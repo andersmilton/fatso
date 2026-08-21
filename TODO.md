@@ -208,6 +208,8 @@
 - [x] Fix both Installer action menus so choice 0 installs and choice 1 removes; the alpha11 scripts had these branches inverted.
 - [x] Prepare `0.1-alpha11` production and diagnostic archives with focused diagnostic commands, expanded `fatso-check`, `fatso-format mirror-rdb`, native Installer compilation checks, complete 153-assertion regression passes on AmigaOS 2.05, 3.1, and 3.2.2.1, and rebuilt hybrid MBR/RDB validation on an explicitly configured Rev 6 68060 profile.
 - [x] Tag and publish `v0.1-alpha11` with both `.lha` assets.
+- [x] Add idempotent production-Installer choices for MBR/RDB `fatso-monitor` startup management, defaulting to no `S:User-Startup` change.
+- [x] Add a combined distribution ADF with one Installer for production Fatso, diagnostics, optional test infrastructure, and version-aware opt-in installation of stable `compactflash.device` 1.44 from the maintained `pulchart/cfd` fork, with 68000 and 68020+ tiers; keep that third-party driver out of both normal LHA archives.
 - [ ] For the final `0.1` release, switch versioned binaries from Installer `copyfiles` to `copylib`; keep configuration and DOSDriver examples on explicit `copyfiles` operations.
 - [x] Tag and publish `v0.1-alpha3` Forgejo release with `.lha` asset.
 - [x] Prepare `0.1-alpha4` bug-fix packaging for standard exFAT upcase generation, formatting/hybrid embedding, and Windows fixed-VHD test-image wrapping.

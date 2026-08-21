@@ -211,12 +211,18 @@ Installed files
 
 Diagnostic programs are distributed separately in fatso-diag-<version>.lha.
 That archive includes fatso-diag.guide and does not need to be installed for
-normal filesystem use.
+normal filesystem use.  The optional fatso-complete-<version>.adf distribution
+disk contains both packages and one combined Installer.
 
   Install-fatso
-      Commodore Installer script and Project icon included in release
-      archives.  It installs, updates, or removes the handler and tools.
-      DOSDriver examples require explicit selection.
+      Commodore Installer script and Project icon included in the production
+      archive.  It installs, updates, or removes the handler and tools.
+      DOSDriver examples and User-Startup monitor changes require explicit
+      selection.
+
+  Install-fatso-complete
+      Combined distribution-disk Installer for production Fatso, diagnostics,
+      optional test infrastructure, and optional compactflash.device 1.44.
 
 Important project files
 
@@ -282,10 +288,38 @@ does not mount them automatically.  Check Device, Unit, geometry, and other
 settings before use.  For most MBR disks, leave both choices off and use
 fatso-mount scan mbr instead.
 
+Average and Expert users can ask Installer to add an asynchronous MBR or RDB
+monitor for compactflash.device unit 0 to S:User-Startup.  The default leaves
+startup unchanged.  Installer uses one stable FATSO-MONITOR managed block, so
+later runs replace the command instead of appending duplicates.  The disable
+choice replaces the command with a comment; Installer's two managed marker
+lines remain.  Do not enable both this monitor and a static CF0 DOSDriver for
+the same writable partition.
+
 The same Installer script offers removal.  Handler and tool removal does not
-touch data on FAT/exFAT volumes.  Removing the known DOSDriver example files
-requires another explicit choice, and unrelated files or containing drawers
-are left alone.
+touch data on FAT/exFAT volumes.  It can disable the monitor for the next boot,
+but it cannot stop a monitor that is already running.  Removing the known
+DOSDriver example files requires another explicit choice, and unrelated files
+or containing drawers are left alone.
+
+Combined distribution ADF
+
+fatso-complete-<version>.adf is an 880 KiB distribution disk, not a boot disk.
+Double-click Install-fatso-complete to select production Fatso, diagnostics,
+optional test infrastructure, and stable compactflash.device 1.44.  The safe
+default selects production and diagnostic commands only.  The standard
+Installer command must already be available on the system.
+
+compactflash.device is third-party LGPL software from Jaroslav Pulchart's
+maintained fork, based on work by Torsten Jager and Paul Carter.  Select the
+68000 tier for stock A600 and universal compatibility, or the optimized 68020+
+tier for A1200 and accelerated systems.  Installer version checking preserves
+a newer installed device.  The ADF carries the tagged corresponding-source
+snapshot, LGPL text, and upstream README in ThirdParty/cfd.  It deliberately
+does not install the fork's separate automount components; use Fatso's explicit
+MBR or RDB monitor choice instead.  Fatso removal never deletes
+DEVS:compactflash.device because it may predate Fatso or be used independently.
+The normal production and diagnostic LHA archives do not include this driver.
 
 Manual install
 
@@ -523,6 +557,11 @@ scan when media is initially present or later inserted or changed:
 Start it asynchronously from S:User-Startup so startup can continue:
 
   Run >NIL: C:fatso-monitor rdb compactflash.device 0
+
+The production and combined Installers can manage this command for
+compactflash.device unit 0.  They default to leaving S:User-Startup untouched
+and offer mutually exclusive MBR, RDB, and disable choices.  Disable leaves a
+comment-only FATSO-MONITOR marker block for safe idempotent updates.
 
 It prefers TD_ADDCHANGEINT and TD_CHANGESTATE, with conservative polling when
 those commands are unavailable.  It does not dismount media; an active Fatso

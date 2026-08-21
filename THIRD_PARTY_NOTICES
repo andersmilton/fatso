@@ -13,3 +13,21 @@ submodule sources. Fatso-owned configuration, adapter headers, and the small
 build-time integration patch live under config/fatfs/, src/fatfs/, and
 patches/fatfs/. The MIT License in this repository applies to fatso-owned code
 and documentation, not to upstream FatFs files.
+
+compactflash.device 1.44
+------------------------
+
+The optional combined Fatso distribution ADF includes the full, debug-capable
+68000 and 68020+ builds of compactflash.device 1.44 from Jaroslav Pulchart's
+maintained fork, based on work by Torsten Jager and Paul Carter. The selected
+binary is installed unmodified under the GNU Lesser General Public License
+version 2.1.
+
+Upstream repository: https://github.com/pulchart/cfd
+Pinned release: https://github.com/pulchart/cfd/releases/tag/v20260614
+
+The ADF stores the installable CPU-tier binaries below Drivers/cfd/. The
+complete tagged source snapshot, including build scripts, is provided in
+ThirdParty/cfd/cfd-v20260614-source.tar.gz; the LGPL text and upstream release
+README are also available directly in that drawer. The normal production and
+diagnostic LHA archives do not contain compactflash.device.

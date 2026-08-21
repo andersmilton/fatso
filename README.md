@@ -11,7 +11,7 @@ Copyright in later contributions remains with their respective authors.
 
 fatso-owned source code and documentation are licensed under the MIT License; see `LICENSE`.
 
-fatso uses Elm-Chan FatFs (ChaN) for most on-disk FAT/exFAT handling. FatFs is Copyright (C) ChaN and is redistributed under its own terms in the FatFs source files. The upstream FatFs copyright notices are kept in those source files; see `THIRD_PARTY_NOTICES` for details and the FatFs-attributed source notices in-place.
+fatso uses Elm-Chan FatFs (ChaN) for most on-disk FAT/exFAT handling. FatFs is Copyright (C) ChaN and is redistributed under its own terms in the FatFs source files. The upstream FatFs copyright notices are kept in those source files. The optional combined ADF also redistributes LGPL `compactflash.device` 1.44 from Jaroslav Pulchart's maintained fork, based on work by Torsten Jager and Paul Carter, with its corresponding source snapshot. See `THIRD_PARTY_NOTICES` for details and the FatFs-attributed source notices in-place.
 
 ## Architecture
 
@@ -661,7 +661,11 @@ Workbench `.info` sidecar icons are included for `docs/fatso.guide` and the moun
 
 ## Installing from a release archive
 
-The production archive is `dist/fatso-<version>.lha`. It contains `fatso.guide`, the `Install-fatso` Commodore Installer script and Project icon, `L/fatso`, `C/fatso-format`, `C/fatso-mount`, `C/fatso-monitor`, Workbench icons, and example `DOSDrivers/` entries. Diagnostics are released separately as `dist/fatso-diag-<version>.lha`, containing its own `Install-fatso-diag` Installer entry point, the diagnostic command suite, test-only `fatso-test.device`, experimental `NSDTEST` entry, and `fatso-diag.guide`. Release targets recreate only their `dist/` staging trees and preserve emulator images and other retained artifacts under `build/`.
+The production archive is `dist/fatso-<version>.lha`. It contains `fatso.guide`, the `Install-fatso` Commodore Installer script and Project icon, `L/fatso`, `C/fatso-format`, `C/fatso-mount`, `C/fatso-monitor`, Workbench icons, and example `DOSDrivers/` entries. Diagnostics are released separately as `dist/fatso-diag-<version>.lha`, containing its own `Install-fatso-diag` Installer entry point, the diagnostic command suite, test-only `fatso-test.device`, experimental `NSDTEST` entry, and `fatso-diag.guide`.
+
+A convenience distribution disk is available as `dist/fatso-complete-<version>.adf`. Its single `Install-fatso-complete` project can install production Fatso, diagnostics, optional test infrastructure, and stable `compactflash.device` 1.44 from the maintained `pulchart/cfd` fork. The driver is an unchecked, version-aware option; users select either the compatible 68000 tier or the optimized 68020+ tier, a newer installed version is preserved, and removal deliberately leaves the driver in place because it may be used independently. The ADF carries the tagged corresponding-source snapshot, LGPL text, and upstream README in `ThirdParty/cfd/`. It does not install the fork's separate experimental automount stack, so removable-media discovery remains under the explicitly selected `fatso-monitor` mode. Neither normal LHA archive contains `compactflash.device`. The ADF is a distribution disk, not a boot disk, and still requires the standard Commodore Installer command on the target system.
+
+Release targets recreate only their own `dist/` staging trees and preserve emulator images and other retained artifacts under `build/`.
 
 On AmigaOS, extract the archive and enter the drawer:
 
@@ -678,7 +682,9 @@ Installer Install-fatso "Fatso 0.1-alpha11" AVERAGE AVERAGE
 
 The safe default copies only `L:fatso` and the `C:` tools. Raw/superfloppy and MBR DOSDriver examples are separate unchecked options because their device names, units, and geometry are site-specific. The MBR examples are installed in `DEVS:DOSDrivers/MBR`, where they are not automatically mounted. For most MBR disks, leave both options off and use `fatso-mount scan mbr` instead.
 
-The same Installer script can remove the handler and tools. Removing DOSDriver examples requires another explicit choice and deletes only Fatso's known example filenames; it does not remove unrelated files or the containing drawers.
+Average and Expert users can also ask Installer to manage one stable `FATSO-MONITOR` block in `S:User-Startup`. The default does not change startup; the MBR and RDB choices add an asynchronous `fatso-monitor` command for `compactflash.device` unit 0. The disable choice replaces that command with a harmless comment, retaining only Installer's managed marker block. Do not configure both this monitor and a static `CF0` DOSDriver for the same writable partition.
+
+The same Installer script can remove the handler and tools. It offers to disable the managed monitor command for the next boot, but a monitor already running must still be stopped with `Status` and `Break <process> C`. Removing DOSDriver examples requires another explicit choice and deletes only Fatso's known example filenames; it does not remove unrelated files or the containing drawers.
 
 Manual core install is simply:
 
@@ -793,7 +799,7 @@ The default tool prefix is `m68k-amigaos-`. `CROSS_COMPILE`, `CC`, `CPUFLAGS`, `
 make CROSS_COMPILE=/opt/amiga/bin/m68k-amigaos- clean all
 ```
 
-`NDK32_ROOT` is only used by `make release` to copy stock Workbench icons; it is not used for compilation. Set it to an AmigaOS 3.2 NDK tree when producing a release archive.
+`NDK32_ROOT` is only used by `make release` to copy stock Workbench icons; it is not used for compilation. Set it to an AmigaOS 3.2 NDK tree when producing a release archive. `make release-adf` creates the combined 880 KiB distribution disk with `xdftool`; it verifies the pinned `pulchart/cfd` v20260614 source snapshot and both `compactflash.device` 1.44 CPU-tier checksums before staging them. `make release-all` produces both LHA archives and the ADF.
 
 The default build uses `-std=c99 -Os -flto=auto` for 68000 and links command-line tools against libnix. The handler uses a minimal GCC startup that does not consume the DOS startup packet as a Workbench message. A dedicated linker script merges its code, data, and BSS into one stripped load segment so `build/fatso` remains suitable for both `L:fatso` and RDB `LSEG` embedding.
 

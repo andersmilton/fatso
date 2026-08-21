@@ -9,6 +9,7 @@ normal and selected images.
 | `fatso-diag.info` | Diagnostic package: magnifier |
 | `Install-fatso.info` | Production Installer Project using Fatso artwork |
 | `Install-fatso-diag.info` | Diagnostic Installer Project using diagnostic artwork |
+| `Install-fatso-complete.info` | Combined ADF Installer Project using Fatso artwork |
 
 Regenerate the Installer Project icons from the repository root with:
 

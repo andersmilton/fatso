@@ -5,7 +5,9 @@
 Fatso diagnostic suite
 
 This guide documents the separate fatso-diag-<version>.lha package.
-The production fatso archive does not include these programs.
+The production fatso archive does not include these programs.  The optional
+fatso-complete-<version>.adf distribution disk includes both packages and a
+single combined Installer.
 
   @{"Installing diagnostics" LINK Install}
   @{"Tool overview" LINK Tools}
@@ -45,6 +47,12 @@ documented controlled tests.
 The same Installer script removes the diagnostic commands.  Removing the test
 device and NSDTEST is a separate choice and does not change the production
 Fatso handler or tools.
+
+As an alternative, mount fatso-complete-<version>.adf and double-click
+Install-fatso-complete.  Its safe default selects production Fatso and these
+diagnostic commands.  compactflash.device and fatso-test.device remain
+unchecked options.  The ADF is a distribution disk, not a boot disk, and the
+standard Installer command must already be available.
 
 @ENDNODE
 
@@ -181,7 +189,7 @@ Diagnostic archive contents
   THIRD_PARTY_NOTICES
 
 Large hardfile images and emulator configurations are development artifacts
-and are not included in the archive.  A bootable diagnostic ADF may be added
-in a future release.
+and are not included.  The combined ADF contains release programs and
+installation material only; it is not a bootable diagnostic environment.
 
 @ENDNODE

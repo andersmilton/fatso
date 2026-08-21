@@ -4,7 +4,9 @@
 (set @default-dest "")
 (set #action 0)
 (set #options 0)
+(set #monitor-choice 0)
 (set #remove-examples 0)
+(set #disable-monitor 1)
 
 (welcome
   "Fatso is an AmigaDOS FAT/exFAT filehandler. This procedure can install "
@@ -29,6 +31,7 @@
 (if (= #action 0)
 (
   (if (> @user-level 0)
+  (
     (set #options
       (askoptions
         (prompt "Which optional DOSDriver examples should be installed?")
@@ -41,7 +44,22 @@
           "Raw/superfloppy examples in DEVS:DOSDrivers"
           "MBR examples in DEVS:DOSDrivers/MBR")
         (default 0)))
-  )
+    (set #monitor-choice
+      (askchoice
+        (prompt "Configure automatic CompactFlash monitoring at startup?")
+        (help
+          "The default leaves S:User-Startup unchanged. MBR and RDB choices add "
+          "or replace Fatso's managed FATSO-MONITOR block for "
+          "compactflash.device unit 0. Do not combine this with a static CF0 "
+          "DOSDriver for the same writable partition. Disable leaves a harmless "
+          "managed comment in place and takes effect after reboot.")
+        (choices
+          "Do not change S:User-Startup"
+          "Monitor compactflash.device unit 0 as MBR"
+          "Monitor compactflash.device unit 0 as RDB"
+          "Disable Fatso's managed monitor entry")
+        (default 0)))
+  ))
 
   (transcript "Installing Fatso handler and command-line tools.")
   (complete 10)
@@ -96,6 +114,34 @@
 
   (complete 78)
 
+  (if (= #monitor-choice 1)
+    (startup "FATSO-MONITOR"
+      (prompt "Adding automatic MBR CompactFlash monitoring.")
+      (help
+        "Adds an asynchronous fatso-monitor command to S:User-Startup. It scans "
+        "compactflash.device unit 0 as MBR at boot and after media insertion.")
+      (command "Run >NIL: C:fatso-monitor mbr compactflash.device 0")
+      (confirm))
+  )
+  (if (= #monitor-choice 2)
+    (startup "FATSO-MONITOR"
+      (prompt "Adding automatic RDB CompactFlash monitoring.")
+      (help
+        "Adds an asynchronous fatso-monitor command to S:User-Startup. RDB mode "
+        "imports filesystem metadata and code from media; use only trusted cards.")
+      (command "Run >NIL: C:fatso-monitor rdb compactflash.device 0")
+      (confirm))
+  )
+  (if (= #monitor-choice 3)
+    (startup "FATSO-MONITOR"
+      (prompt "Disabling automatic Fatso monitoring.")
+      (help
+        "Replaces Fatso's managed startup command with a comment. The managed "
+        "marker block remains so a later installation can update it safely.")
+      (command "; Fatso monitor disabled")
+      (confirm))
+  )
+
   (if (<> (BITAND #options 1) 0)
     (copyfiles
       (prompt "Installing raw and superfloppy DOSDriver examples.")
@@ -134,6 +180,7 @@
 )
 (
   (if (> @user-level 0)
+  (
     (set #remove-examples
       (askbool
         (prompt "Also remove Fatso's installed DOSDriver examples?")
@@ -142,11 +189,31 @@
           "Yes removes only FAT12, FAT16, FAT32, EXFAT, and the four named MBR "
           "examples; other DOSDrivers and subdrawer contents are untouched.")
         (default 0)))
-  )
+    (set #disable-monitor
+      (askbool
+        (prompt "Disable Fatso's managed User-Startup monitor command?")
+        (help
+          "Recommended. This replaces the FATSO-MONITOR command with a harmless "
+          "comment for the next boot. Installer retains the managed marker block; "
+          "it does not stop a monitor that is already running.")
+        (default 1)))
+  ))
 
   (transcript
     "Removing Fatso handler and command-line tools. Stop any running "
     "fatso-monitor process first with Status and Break <process> C.")
+  (complete 5)
+
+  (if #disable-monitor
+    (startup "FATSO-MONITOR"
+      (prompt "Disabling automatic Fatso monitoring.")
+      (help
+        "Replaces Fatso's managed startup command with a comment. It does not "
+        "stop a currently running monitor process.")
+      (command "; Fatso monitor disabled")
+      (confirm))
+  )
+
   (complete 10)
 
   (if (exists "L:fatso")

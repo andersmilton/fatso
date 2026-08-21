@@ -52,6 +52,15 @@ def make_project_icon(source: Path, app_name: str) -> bytes:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("output_dir", nargs="?", type=Path, default=Path("icons"))
+    parser.add_argument(
+        "--target",
+        choices=(
+            "Install-fatso.info",
+            "Install-fatso-diag.info",
+            "Install-fatso-complete.info",
+        ),
+        help="generate only the named Installer Project icon",
+    )
     args = parser.parse_args()
 
     version = Path("VERSION").read_text(encoding="ascii").strip()
@@ -62,9 +71,16 @@ def main() -> None:
             "Install-fatso-diag.info",
             f"Fatso diagnostics {version}",
         ),
+        (
+            "fatso.info",
+            "Install-fatso-complete.info",
+            f"Fatso complete {version}",
+        ),
     )
     args.output_dir.mkdir(parents=True, exist_ok=True)
     for source_name, destination_name, app_name in mappings:
+        if args.target is not None and destination_name != args.target:
+            continue
         source = args.output_dir / source_name
         destination = args.output_dir / destination_name
         destination.write_bytes(make_project_icon(source, app_name))
