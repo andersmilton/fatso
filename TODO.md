@@ -117,6 +117,10 @@
 - [x] Add `fatso-format mirror-rdb` converter to inspect compatible RDB FAT/exFAT disks and add PC MBR primary entries/signature when safe.
 - [x] Make `fatso-format mirror-rdb` plan mode tolerate existing non-matching MBR bytes while keeping write mode conservative.
 - [x] Infer FAT12/FAT16 MBR types from validated BPB cluster counts rather than optional boot-sector filesystem-label text.
+- [x] Validate hybrid RDB structures through real `compactflash.device` 1.21: formatting, checksums, PART geometry, embedded 114-block LSEG reconstruction path, matching MBR/FAT32 partition, and static Fatso bootstrap mount all work. The driver does not scan/import RDB at boot or on first open.
+- [x] Extend `fatso-mount` with a strict `rdb` scan/import path that creates FTSO PART DeviceNodes and validates, loads, and registers embedded FSHD/LSEG filesystems for raw drivers such as `compactflash.device` that do not participate in expansion.library RDB discovery.
+- [x] Add a release `DOSDrivers/Examples/CF0` profile with no fixed card size or partition offset, plus an explicit `FTHY`-gated low-sector fallback for `compactflash.device` when `TD_GETGEOMETRY` is unusable.
+- [x] Hardware-test both paths on the 3.9 GiB PCMCIA CF card: generic CF0 mount and write/read/delete; clean-boot RDB LSEG import, resource publication, `FAT32:`/`CFRDB` mount, handler checks, write/read/delete, and repeat-run duplicate suppression.
 
 ### Real-device and media correctness
 

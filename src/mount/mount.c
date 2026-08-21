@@ -58,6 +58,8 @@ struct ExpansionBase *ExpansionBase;
 struct Library *IconBase;
 static const char *g_scan_handler_path = DEFAULT_HANDLER_PATH;
 
+int fatso_mount_rdb(struct FatsoVolume *vol, int argc, char **argv);
+
 struct MbrMountContext {
   const char *handler_path;
   const char *device;
@@ -85,9 +87,10 @@ static void usage(void) {
   printf("usage:\n");
   printf("  fatso-mount [handler-path] [dostype] [device-name|ALL]\n");
   printf("  fatso-mount scan <device> [unit|ALL] [sectors] [flags] [prefix]\n");
+  printf("  fatso-mount rdb <device> [unit|ALL] [sectors] [flags] [prefix]\n");
   printf("  fatso-mount icon-cleanup [APPLY] [alias-prefix]\n");
   printf("defaults: fatso-mount L:fatso 0x4654534f ALL\n");
-  printf("scan defaults: unit=ALL, sectors=0 (TD_GETGEOMETRY), flags=0, "
+  printf("scan/rdb defaults: unit=ALL, sectors=0 (TD_GETGEOMETRY), flags=0, "
          "prefix=FAT\n");
 }
 
@@ -144,9 +147,21 @@ static struct FileSysResource *ensure_filesys_resource(void) {
   return fsr;
 }
 
+static int entry_compatible(struct FileSysEntry *fse, ULONG dostype) {
+  if (fse == NULL || fse->fse_DosType != dostype)
+    return 0;
+  if (dostype != FATSO_RDB_DOSTYPE)
+    return 1;
+  return fse->fse_PatchFlags == FATSO_FS_PATCHFLAGS && fse->fse_Type == 0 &&
+         fse->fse_Task == 0 && fse->fse_Lock == 0 && fse->fse_Handler == 0 &&
+         fse->fse_Startup == 0 && fse->fse_SegList != 0 &&
+         fse->fse_GlobalVec == (BPTR)-1;
+}
+
 static struct FileSysEntry *find_entry(struct FileSysResource *fsr,
                                        ULONG dostype) {
   struct FileSysEntry *fse;
+  struct FileSysEntry *best = NULL;
 
   if (fsr == NULL)
     return NULL;
@@ -154,10 +169,11 @@ static struct FileSysEntry *find_entry(struct FileSysResource *fsr,
   for (fse = (struct FileSysEntry *)fsr->fsr_FileSysEntries.lh_Head;
        fse != NULL && fse->fse_Node.ln_Succ != NULL;
        fse = (struct FileSysEntry *)fse->fse_Node.ln_Succ) {
-    if (fse->fse_DosType == dostype)
-      return fse;
+    if (entry_compatible(fse, dostype) &&
+        (best == NULL || fse->fse_Version > best->fse_Version))
+      best = fse;
   }
-  return NULL;
+  return best;
 }
 
 static struct FileSysEntry *add_entry(ULONG dostype, BPTR seglist) {
@@ -231,6 +247,10 @@ static struct FileSysEntry *ensure_fatso_entry(const char *path, ULONG dostype,
     UnLoadSeg(seglist);
     printf("Could not add FileSystem.resource entry\n");
     return NULL;
+  }
+  if (fse->fse_SegList != seglist) {
+    UnLoadSeg(seglist);
+    seglist = 0;
   }
 
   if (loaded_seglist != NULL)
@@ -1174,9 +1194,7 @@ static int run_patch(int argc, char **argv) {
   if (fse == NULL)
     return RETURN_FAIL;
 
-  Forbid();
   patched = patch_devices(target, dostype, fse);
-  Permit();
 
   if (patched < 0) {
     printf("LockDosList failed\n");
@@ -1231,15 +1249,18 @@ static int run_workbench(struct FatsoVolume *vol, struct WBStartup *wbs) {
     patch_argv[3] = (char *)tooltype_value(dobj, "TARGET", "ALL");
     result = run_patch(4, patch_argv);
   } else {
+    int rdb_mode = strcmp(mode, "RDB") == 0 || strcmp(mode, "rdb") == 0;
+
     g_scan_handler_path = tooltype_value(dobj, "HANDLER", DEFAULT_HANDLER_PATH);
     scan_argv[0] = "fatso-mount";
-    scan_argv[1] = "scan";
+    scan_argv[1] = rdb_mode ? "rdb" : "scan";
     scan_argv[2] = (char *)tooltype_value(dobj, "DEVICE", "uaehf.device");
     scan_argv[3] = (char *)tooltype_value(dobj, "UNIT", "ALL");
     scan_argv[4] = (char *)tooltype_value(dobj, "SECTORS", "0");
     scan_argv[5] = (char *)tooltype_value(dobj, "FLAGS", "0");
     scan_argv[6] = (char *)tooltype_value(dobj, "PREFIX", DEFAULT_PREFIX);
-    result = run_scan(vol, 7, scan_argv);
+    result = rdb_mode ? fatso_mount_rdb(vol, 7, scan_argv)
+                      : run_scan(vol, 7, scan_argv);
   }
 
   FreeDiskObject(dobj);
@@ -1259,6 +1280,8 @@ static int run_main(struct FatsoVolume *vol, int argc, char **argv) {
 
   if (argc > 1 && strcmp(argv[1], "scan") == 0)
     return run_scan(vol, argc, argv);
+  if (argc > 1 && strcmp(argv[1], "rdb") == 0)
+    return fatso_mount_rdb(vol, argc, argv);
   if (argc > 1 && strcmp(argv[1], "icon-cleanup") == 0)
     return run_icon_cleanup(argc, argv);
 

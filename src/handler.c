@@ -792,6 +792,8 @@ static LONG auto_select_single_mbr_partition(struct FatsoVolume *vol,
   if (selected != 1) {
     return 0;
   }
+  if (vol->geometry_provisional)
+    whole_disk_count = selected_start + selected_count;
 
   if (disk_read(0, vbr, selected_start, 1) != RES_OK) {
     return ERROR_SEEK_ERROR;
@@ -814,6 +816,7 @@ static LONG auto_select_single_mbr_partition(struct FatsoVolume *vol,
   vol->block_count = selected_count;
   vol->whole_disk_block_count = whole_disk_count;
   vol->mbr_auto_selected = TRUE;
+  vol->geometry_provisional = FALSE;
   fatso_log("mbr auto-select start=%lu count=%lu", selected_start,
             selected_count);
   return 0;
@@ -910,7 +913,8 @@ LONG fatso_ensure_mounted(struct FatsoVolume *vol) {
     return err;
   }
 
-  if (vol->startup_de.de_LowCyl == 0 && vol->startup_de.de_HighCyl == 0) {
+  if (vol->startup_de.de_LowCyl == 0 && vol->startup_de.de_HighCyl == 0 &&
+      !vol->geometry_provisional) {
     err = fatso_disk_refresh_geometry(vol);
     if (err != 0)
       return err;
@@ -926,6 +930,8 @@ LONG fatso_ensure_mounted(struct FatsoVolume *vol) {
 
     if (probe_err != 0)
       return probe_err;
+    if (vol->geometry_provisional)
+      return ERROR_BAD_NUMBER;
     if (policy_err != 0)
       return policy_err;
   }

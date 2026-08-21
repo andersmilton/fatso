@@ -313,8 +313,8 @@ build/fatso-addfs: src/mount/addfs.c | build
 build/fatso-patchdn: src/mount/patchdn.c | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount/patchdn.c -o $@
 
-build/fatso-mount: src/mount/mount.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c build/io_limits.o build/version.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount/mount.c src/amiga_diskio.c build/io_limits.o -o $@
+build/fatso-mount: src/mount/mount.c src/mount/rdb_mount.c $(FATSO_HEADER_DEPS) src/amiga_diskio.c build/io_limits.o build/version.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) src/mount/mount.c src/mount/rdb_mount.c src/amiga_diskio.c build/io_limits.o -o $@
 
 
 build/io-limits-test: src/host/io_limits_test.c src/io_limits.c src/io_limits.h | build
@@ -366,6 +366,7 @@ release: all icons/Install-fatso.info
 	cp $(NDK32_ROOT)/mumanual/shell_only.info $(DIST_DIR)/DOSDrivers/Examples.info
 	cp misc/DOSDrivers/Examples/fatso.mount.example misc/DOSDrivers/Examples/fatso.mount.example.info $(DIST_DIR)/DOSDrivers/Examples/
 	cp misc/DOSDrivers/Examples/fatso-hdf.mount.example misc/DOSDrivers/Examples/fatso-hdf.mount.example.info $(DIST_DIR)/DOSDrivers/Examples/
+	cp misc/DOSDrivers/Examples/CF0 misc/DOSDrivers/Examples/CF0.info $(DIST_DIR)/DOSDrivers/Examples/
 	$(PYTHON) tools/make_lha_lh0.py $(DIST_LHA) $(DIST_DIR)
 
 release-diag: diag-tools test-device icons/Install-fatso-diag.info

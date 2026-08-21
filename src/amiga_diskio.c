@@ -501,7 +501,8 @@ static ULONG decode_mount_control(struct DosEnvec *de) {
   const UBYTE *text;
 
   if (control == FATSO_CONTROL_LEGACY_REMOVABLE ||
-      control == FATSO_CONTROL_STRICT_REMOVABLE)
+      control == FATSO_CONTROL_STRICT_REMOVABLE ||
+      control == FATSO_CONTROL_ALLOW_HYBRID)
     return control;
   if (control == 0)
     return 0;
@@ -512,6 +513,9 @@ static ULONG decode_mount_control(struct DosEnvec *de) {
   if (control_text_matches(text, "FTSTRICT", 8) ||
       control_text_matches(text, "FTST", 4))
     return FATSO_CONTROL_STRICT_REMOVABLE;
+  if (control_text_matches(text, "FTHYBRID", 8) ||
+      control_text_matches(text, "FTHY", 4))
+    return FATSO_CONTROL_ALLOW_HYBRID;
   return 0;
 }
 
@@ -542,6 +546,8 @@ init_geometry_from_envec(struct FatsoVolume *vol) {
   vol->buf_mem_type_explicit = envec_has_value(vol->de, DE_BUFMEMTYPE);
   vol->buf_mem_type = envec_value(vol->de, DE_BUFMEMTYPE, MEMF_PUBLIC);
   vol->mount_control = decode_mount_control(vol->de);
+  vol->allow_hybrid_mbr = vol->mount_control == FATSO_CONTROL_ALLOW_HYBRID;
+  vol->geometry_provisional = FALSE;
   return result;
 }
 
@@ -739,6 +745,7 @@ static LONG query_device_geometry(struct FatsoVolume *vol) {
   vol->de_copy.de_LowCyl = 0;
   vol->de_copy.de_HighCyl = dg.dg_TotalSectors - 1;
   vol->media_removable = (dg.dg_Flags & DGF_REMOVABLE) != 0;
+  vol->geometry_provisional = FALSE;
   return 0;
 #else
   return ERROR_BAD_NUMBER;
@@ -979,8 +986,27 @@ LONG fatso_disk_open(struct FatsoVolume *vol) {
   if (vol->block_count == 0 || vol->block_size == 0) {
     err = query_device_geometry(vol);
     if (err != 0) {
-      fatso_disk_close(vol);
-      return err;
+      if (vol->mount_control != FATSO_CONTROL_ALLOW_HYBRID) {
+        fatso_disk_close(vol);
+        return err;
+      }
+      /* Some removable drivers expose raw sectors but no usable geometry.
+         FTHY explicitly permits a read-only low-sector partition probe; the
+         caller must replace this provisional extent with a validated MBR/RDB
+         range before normal filesystem I/O. */
+      vol->block_size = 512;
+      vol->first_block = 0;
+      vol->block_count = 0xffffffffUL;
+      vol->de_copy.de_SizeBlock = 128;
+      vol->de_copy.de_Surfaces = 1;
+      vol->de_copy.de_BlocksPerTrack = 1;
+      vol->de_copy.de_SectorPerBlock = 1;
+      vol->de_copy.de_LowCyl = 0;
+      vol->de_copy.de_HighCyl = 0xfffffffeUL;
+      vol->geometry_provisional = TRUE;
+      /* If geometry flags are unavailable too, treat the explicitly probed
+         device as removable until a successful flag query proves otherwise. */
+      vol->media_removable = TRUE;
     }
   }
 
@@ -1044,6 +1070,7 @@ void fatso_disk_close(struct FatsoVolume *vol) {
   vol->legacy_write64_support = FATSO_CAP_UNKNOWN;
   vol->media_removable = FALSE;
   vol->legacy_removable_mode = FATSO_LEGACY_REMOVABLE_NONE;
+  vol->geometry_provisional = FALSE;
 }
 
 LONG fatso_disk_sync(struct FatsoVolume *vol) {

@@ -274,7 +274,7 @@ HighCyl     = <partition start LBA + partition sectors - 1>
 
 The `<mountname:>` form resolves the existing DOSDriver/mount entry and scans exactly that configured geometry, including any `LowCyl` offset. Use the raw `<device> <unit> <sectors>` form when you want to inspect sector 0 of a whole disk for an MBR.
 
-The handler also has conservative automatic single-partition MBR selection: if a DOSDriver points at a whole disk (`LowCyl=0`) and sector 0 contains exactly one supported FAT/exFAT MBR partition, `fatso` verifies that partition's first sector looks like a FAT/exFAT VBR and mounts it automatically. If `HighCyl` is omitted or left as zero with `LowCyl=0`, `fatso` asks the underlying block device for `TD_GETGEOMETRY` and uses the reported whole-device sector count.
+The handler also has conservative automatic single-partition MBR selection: if a DOSDriver points at a whole disk (`LowCyl=0`) and sector 0 contains exactly one supported FAT/exFAT MBR partition, `fatso` verifies that partition's first sector looks like a FAT/exFAT VBR and mounts it automatically. If `HighCyl` is omitted or left as zero with `LowCyl=0`, `fatso` first asks the underlying block device for `TD_GETGEOMETRY`. The release includes `DOSDrivers/Examples/CF0`, a generic `compactflash.device` unit-0 profile with no card size or partition offset. Its explicit `Control="FTHY"` permits a guarded low-sector probe when the driver returns unusable geometry; Fatso then derives the selected range from the one validated MBR partition instead of guessing a size. The same control permits MBR selection on a hybrid MBR/RDB card.
 
 This whole-disk DOSDriver path has been validated on AmigaOS 3.2.2.1 with disposable 64 MiB hybrid FAT32 and exFAT disks. In both cases the DOSDriver retained whole-disk geometry (`LowCyl=0`, `HighCyl=131071`), the filesystem partition began at LBA 2048, the on-disk label was visible through `List`, `fatso-wbtest trace identity` reported matching volume pointers, and the complete `fatso-fstest` suite passed. This validates handler-side MBR selection. Native RDB boot-time discovery of both freshly formatted hybrids was also validated after full emulator-process restarts: AmigaOS received the RDB-created `FAT32:`/`EXFAT:` DeviceNodes from the embedded `FTSO` `FSHD`/`LSEG`, activated each handler, exposed the `FAT32HYB`/`EXFATHYB` volume labels, reported matching identity pointers, and passed both complete `dostest` suites.
 
@@ -467,7 +467,18 @@ fatso-inspect devicenode MBR32:
 List MBR32:
 ```
 
-Expected successful native RDB automount evidence is an `FTSO` entry in `FileSystem.resource` at boot and RDB-created DeviceNodes with the patched handler fields (`dn_StackSize`, `dn_SegList`, and `dn_GlobalVec`) before running `fatso-mount`. `fatso-mount` remains the manual workaround: it defaults to `L:fatso`, `DosType=0x4654534f`, and `ALL`, registers the handler in `FileSystem.resource`, and patches matching existing RDB-created DeviceNodes in one command.
+Expected successful native RDB automount evidence is an `FTSO` entry in `FileSystem.resource` at boot and RDB-created DeviceNodes with the patched handler fields (`dn_StackSize`, `dn_SegList`, and `dn_GlobalVec`). The legacy default `fatso-mount` mode still registers `L:fatso` and patches matching DeviceNodes that already exist. For raw drivers that expose RDB sectors but do not perform discovery, use:
+
+```text
+fatso-mount rdb <device> [unit|ALL] [sectors] [flags] [prefix]
+fatso-mount rdb compactflash.device 0
+```
+
+The RDB mode defaults to `unit=ALL`, `sectors=0`, `flags=0`, and fallback prefix `FAT`. It strictly validates checksums, bounds, cycles, PART environments and overlaps before changing the DOS list. It imports only Fatso's private `FTSO` FSHD/LSEG contract, selects the highest compatible filesystem version, preserves each PART environment and `pb_DevFlags`, prefers the RDB drive name, and starts the resulting DeviceNodes. Running it again detects the same physical device/unit/flags/range and skips the existing node. Do not run `fatso-mount rdb` while a static or generic DOSDriver already has the same writable partition mounted.
+
+RDB checksums detect corruption, not hostile code. Importing an embedded LSEG executes code supplied by the media. RDB mode therefore deliberately refuses arbitrary third-party DosTypes and unsafe FSHD patch fields, but it does not authenticate the embedded Fatso binary.
+
+Real `compactflash.device` 1.21 testing distinguishes raw RDB access from native RDB discovery. On a 68060 A1200, `fatso-format ... hybrid YES` successfully created a checksum-clean 3.9 GiB hybrid card with one `FTSO` PART, an embedded 114-block handler LSEG chain, and matching FAT32 MBR partition. Reboot and first `OpenDevice` did not import that RDB. The new helper successfully scanned it through the physical driver, reconstructed and loaded the embedded handler, published the `FTSO` resource, added `FAT32:`, mounted the `CFRDB` FAT32 volume, passed handler checks and write/read/delete, and skipped the partition as a duplicate on a second invocation.
 
 ### Converting an existing RDB disk to hybrid MBR/RDB
 

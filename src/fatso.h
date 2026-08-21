@@ -68,6 +68,7 @@
 /* Optional DosEnvec Control policies for legacy removable drivers. */
 #define FATSO_CONTROL_LEGACY_REMOVABLE 0x46544c52UL /* 'FTLR' */
 #define FATSO_CONTROL_STRICT_REMOVABLE 0x46545354UL /* 'FTST' */
+#define FATSO_CONTROL_ALLOW_HYBRID 0x46544859UL    /* 'FTHY' */
 
 #define FATSO_LEGACY_REMOVABLE_NONE 0
 #define FATSO_LEGACY_REMOVABLE_AUTOMATIC 1
@@ -221,6 +222,7 @@ struct FatsoVolume {
     BYTE device_node_detached;
     BYTE mbr_auto_selected;
     BYTE allow_hybrid_mbr;
+    BYTE geometry_provisional;
     BYTE last_io_was_64bit;
     ULONG last_io_command;
     LONG last_io_error;

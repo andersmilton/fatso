@@ -115,6 +115,18 @@ For a known unit only:
 
   fatso-mount scan uaehf.device 2 0 0 FAT
 
+For a raw driver that exposes RDB sectors but does not import them:
+
+  fatso-mount rdb compactflash.device 0
+
+Do not run RDB mode while another DOSDriver has the same writable partition
+mounted.
+
+For a generic PCMCIA CF bootstrap, copy DOSDrivers/Examples/CF0 to
+DEVS:DOSDrivers/CF0.  It contains no fixed card size or partition offset.  Its
+explicit FTHY control allows Fatso to derive one validated MBR partition even
+when compactflash.device does not return usable geometry.
+
 For a static DOSDriver from the release drawer, copy or create a
 DOSDrivers file, then mount:
 
@@ -181,8 +193,9 @@ Installed files
       FileSystem = L:fatso.
 
   C:fatso-mount
-      Registers or patches fatso FileSystem.resource entries and can
-      dynamically add devices for MBR FAT/exFAT partitions.
+      Registers or patches fatso FileSystem.resource entries, dynamically adds
+      devices for MBR FAT/exFAT partitions, and can strictly import FTSO
+      PART/FSHD/LSEG metadata from raw RDB devices.
 
   C:fatso-format
       Standalone formatter for raw media, mounted fatso devices, and
@@ -223,6 +236,10 @@ Important project files
 
   misc/DOSDrivers/Examples/fatso-hdf.mount.example
       Older hardfile mount example.
+
+  misc/DOSDrivers/Examples/CF0
+      Generic compactflash.device unit-0 bootstrap.  It queries or derives the
+      card geometry and does not hard-code a partition offset or card size.
 
   icons/fatso-mount.info
       Workbench Tool icon for launching fatso-mount.
@@ -464,10 +481,25 @@ private fatso DosType:
 
   0x4654534f   FTSO
 
-A hybrid disk created by current fatso-format, handler-side Format, or
-the host-side hybrid image generator embeds the canonical fatso handler
-in an RDB FSHD/LSEG chain.  On boot, AmigaOS can import that embedded
-filesystem and mount RDB partitions without running fatso-mount.
+A hybrid disk created by current fatso-format or the host-side hybrid image
+generator embeds the canonical fatso handler in an RDB FSHD/LSEG chain.
+Controllers that participate in native RDB discovery can import it at boot.
+Raw drivers such as compactflash.device 1.21 expose those sectors but do not
+create PART DeviceNodes or import FSHD/LSEG metadata.  Use:
+
+  fatso-mount rdb <device> [unit|ALL] [sectors] [flags] [prefix]
+  fatso-mount rdb compactflash.device 0
+
+RDB mode validates checksums, chain bounds and cycles, FTSO PART geometry and
+no-overlap rules, and the restricted Fatso FSHD patch contract before changing
+the DOS list.  It loads the highest valid embedded Fatso filesystem, preserves
+the complete PART environment and device flags, creates and starts DeviceNodes,
+and skips an already mounted matching physical range.  It intentionally does
+not load arbitrary third-party DosTypes.
+
+Do not mount the same writable partition through both RDB mode and a static or
+generic DOSDriver.  An RDB checksum is not authentication: importing LSEG code
+executes a binary supplied by the media.
 
 The host-side generator normally writes FTSO into both the FSHD and
 partition DosEnvec values.  Its data partitions are automounted but are not
@@ -611,9 +643,14 @@ The RDB side writes RDSK/PART metadata with the private fatso DosType:
   0x4654534f   FTSO
 
 It also embeds L:fatso in a full checksummed RDB FSHD/LSEG chain.  This
-makes the disk self-contained for AmigaOS RDB boot-time filesystem
-import and automounting.  Hybrid formatting fails if L:fatso is missing
-or unreadable, so install the current canonical handler before creating
+makes the disk self-contained when the underlying controller or driver
+participates in AmigaOS RDB discovery.  A raw block driver may expose the RDB
+sectors without scanning PART/FSHD/LSEG or creating DeviceNodes.  Real
+compactflash.device 1.21 testing confirmed that distinction: hybrid formatting
+and structural reads work, but neither reboot nor first OpenDevice imports the
+RDB.  Use fatso-mount rdb for dynamic import, or the release CF0 example for a
+generic single-partition MBR bootstrap.  Hybrid formatting fails if L:fatso is
+missing or unreadable, so install the current canonical handler before creating
 hybrid disks.  exFAT formatting uses the standard Windows/macOS upcase
 table for better host automount compatibility.
 
@@ -1115,6 +1152,18 @@ Examples:
   fatso-mount scan uaehf.device ALL 0 0 FAT
   fatso-mount scan uaehf.device 2 0 0 FAT
 
+fatso-mount rdb
+
+  fatso-mount rdb <device> [unit|ALL] [sectors] [flags] [prefix]
+
+Examples:
+
+  fatso-mount rdb compactflash.device 0
+  fatso-mount rdb uaehf.device ALL 0 0 FAT
+
+RDB mode is FTSO-only and executes the validated embedded Fatso LSEG.  Do not
+run it for a partition already mounted by another DOSDriver.
+
 Workbench tool icon
 
   The source tree keeps this icon as icons/fatso-mount.info.  In the
@@ -1122,7 +1171,7 @@ Workbench tool icon
   fatso-mount from Workbench.  Edit the icon with Workbench
   Information... and change these Tool Types:
 
-    MODE=SCAN          ; SCAN or PATCH
+    MODE=SCAN          ; SCAN, RDB, or PATCH
     DEVICE=uaehf.device
     UNIT=ALL           ; ALL or a numeric unit
     SECTORS=0          ; 0 means TD_GETGEOMETRY
