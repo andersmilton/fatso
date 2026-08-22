@@ -39,8 +39,8 @@ def make_project_icon(source: Path, app_name: str) -> bytes:
 
     tool_types = (
         f"APPNAME={app_name}",
-        "MINUSER=AVERAGE",
-        "DEFUSER=AVERAGE",
+        "MINUSER=NOVICE",
+        "DEFUSER=NOVICE",
     )
     data += counted_string("Installer")
     data += struct.pack(">I", 4 * (len(tool_types) + 1))

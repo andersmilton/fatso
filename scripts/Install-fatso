@@ -262,24 +262,44 @@
   (if #remove-examples
   (
     (if (exists "DEVS:DOSDrivers/FAT12")
-      (delete "DEVS:DOSDrivers/FAT12" (optional "force" "askuser")))
+      (delete "DEVS:DOSDrivers/FAT12"
+        (prompt "Removing the FAT12 DOSDriver example.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/FAT16")
-      (delete "DEVS:DOSDrivers/FAT16" (optional "force" "askuser")))
+      (delete "DEVS:DOSDrivers/FAT16"
+        (prompt "Removing the FAT16 DOSDriver example.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/FAT32")
-      (delete "DEVS:DOSDrivers/FAT32" (optional "force" "askuser")))
+      (delete "DEVS:DOSDrivers/FAT32"
+        (prompt "Removing the FAT32 DOSDriver example.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/EXFAT")
-      (delete "DEVS:DOSDrivers/EXFAT" (optional "force" "askuser")))
+      (delete "DEVS:DOSDrivers/EXFAT"
+        (prompt "Removing the EXFAT DOSDriver example.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/MBR/MBR12")
       (delete "DEVS:DOSDrivers/MBR/MBR12"
+        (prompt "Removing the MBR12 DOSDriver example and its icon.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
         (infos) (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/MBR/MBR16")
       (delete "DEVS:DOSDrivers/MBR/MBR16"
+        (prompt "Removing the MBR16 DOSDriver example and its icon.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
         (infos) (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/MBR/MBR32")
       (delete "DEVS:DOSDrivers/MBR/MBR32"
+        (prompt "Removing the MBR32 DOSDriver example and its icon.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
         (infos) (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/MBR/MBREXF")
       (delete "DEVS:DOSDrivers/MBR/MBREXF"
+        (prompt "Removing the MBREXF DOSDriver example and its icon.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
         (infos) (optional "force" "askuser")))
   ))
 

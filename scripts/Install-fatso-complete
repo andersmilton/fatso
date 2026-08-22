@@ -305,14 +305,25 @@
   (if (<> (BITAND #remove-components 1) 0)
   (
     (if (exists "L:fatso")
-      (delete "L:fatso" (optional "force" "askuser") (confirm 2)))
+      (delete "L:fatso"
+        (prompt "Removing L:fatso.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (optional "force" "askuser") (confirm 2)))
     (if (exists "C:fatso-format")
-      (delete "C:fatso-format" (optional "force" "askuser") (confirm 2)))
+      (delete "C:fatso-format"
+        (prompt "Removing C:fatso-format.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (optional "force" "askuser") (confirm 2)))
     (if (exists "C:fatso-mount")
       (delete "C:fatso-mount"
+        (prompt "Removing C:fatso-mount and its icon.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
         (infos) (optional "force" "askuser") (confirm 2)))
     (if (exists "C:fatso-monitor")
-      (delete "C:fatso-monitor" (optional "force" "askuser") (confirm 2)))
+      (delete "C:fatso-monitor"
+        (prompt "Removing C:fatso-monitor.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (optional "force" "askuser") (confirm 2)))
   ))
 
   (complete 40)
@@ -321,17 +332,34 @@
   (
     (if (exists "C:fatso-diag")
       (delete "C:fatso-diag"
+        (prompt "Removing C:fatso-diag and its icon.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
         (infos) (optional "force" "askuser") (confirm 2)))
     (if (exists "C:fatso-check")
-      (delete "C:fatso-check" (optional "force" "askuser")))
+      (delete "C:fatso-check"
+        (prompt "Removing C:fatso-check.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (optional "force" "askuser")))
     (if (exists "C:fatso-fstest")
-      (delete "C:fatso-fstest" (optional "force" "askuser")))
+      (delete "C:fatso-fstest"
+        (prompt "Removing C:fatso-fstest.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (optional "force" "askuser")))
     (if (exists "C:fatso-devtest")
-      (delete "C:fatso-devtest" (optional "force" "askuser")))
+      (delete "C:fatso-devtest"
+        (prompt "Removing C:fatso-devtest.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (optional "force" "askuser")))
     (if (exists "C:fatso-inspect")
-      (delete "C:fatso-inspect" (optional "force" "askuser")))
+      (delete "C:fatso-inspect"
+        (prompt "Removing C:fatso-inspect.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (optional "force" "askuser")))
     (if (exists "C:fatso-wbtest")
-      (delete "C:fatso-wbtest" (optional "force" "askuser")))
+      (delete "C:fatso-wbtest"
+        (prompt "Removing C:fatso-wbtest.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (optional "force" "askuser")))
   ))
 
   (complete 65)
@@ -340,38 +368,72 @@
   (
     (if (exists "DEVS:fatso-test.device")
       (delete "DEVS:fatso-test.device"
+        (prompt "Removing the experimental Fatso test device.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
         (optional "force" "askuser") (confirm 2)))
     (if (exists "DEVS:DOSDrivers/Experimental/NSDTEST")
       (delete "DEVS:DOSDrivers/Experimental/NSDTEST"
+        (prompt "Removing the experimental NSDTEST entry.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
         (optional "force" "askuser") (confirm 2)))
   ))
 
   (if (<> (BITAND #remove-components 8) 0)
   (
     (if (exists "DEVS:DOSDrivers/FAT12")
-      (delete "DEVS:DOSDrivers/FAT12" (optional "force" "askuser")))
+      (delete "DEVS:DOSDrivers/FAT12"
+        (prompt "Removing the FAT12 DOSDriver example.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/FAT16")
-      (delete "DEVS:DOSDrivers/FAT16" (optional "force" "askuser")))
+      (delete "DEVS:DOSDrivers/FAT16"
+        (prompt "Removing the FAT16 DOSDriver example.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/FAT32")
-      (delete "DEVS:DOSDrivers/FAT32" (optional "force" "askuser")))
+      (delete "DEVS:DOSDrivers/FAT32"
+        (prompt "Removing the FAT32 DOSDriver example.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/EXFAT")
-      (delete "DEVS:DOSDrivers/EXFAT" (optional "force" "askuser")))
+      (delete "DEVS:DOSDrivers/EXFAT"
+        (prompt "Removing the EXFAT DOSDriver example.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/MBR/MBR12")
-      (delete "DEVS:DOSDrivers/MBR/MBR12" (infos) (optional "force" "askuser")))
+      (delete "DEVS:DOSDrivers/MBR/MBR12"
+        (prompt "Removing the MBR12 DOSDriver example and its icon.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (infos) (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/MBR/MBR16")
-      (delete "DEVS:DOSDrivers/MBR/MBR16" (infos) (optional "force" "askuser")))
+      (delete "DEVS:DOSDrivers/MBR/MBR16"
+        (prompt "Removing the MBR16 DOSDriver example and its icon.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (infos) (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/MBR/MBR32")
-      (delete "DEVS:DOSDrivers/MBR/MBR32" (infos) (optional "force" "askuser")))
+      (delete "DEVS:DOSDrivers/MBR/MBR32"
+        (prompt "Removing the MBR32 DOSDriver example and its icon.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (infos) (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/MBR/MBREXF")
-      (delete "DEVS:DOSDrivers/MBR/MBREXF" (infos) (optional "force" "askuser")))
+      (delete "DEVS:DOSDrivers/MBR/MBREXF"
+        (prompt "Removing the MBREXF DOSDriver example and its icon.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
+        (infos) (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/Examples/fatso.mount.example")
       (delete "DEVS:DOSDrivers/Examples/fatso.mount.example"
+        (prompt "Removing the fatso.mount reference example and its icon.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
         (infos) (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/Examples/fatso-hdf.mount.example")
       (delete "DEVS:DOSDrivers/Examples/fatso-hdf.mount.example"
+        (prompt "Removing the fatso-hdf.mount reference example and its icon.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
         (infos) (optional "force" "askuser")))
     (if (exists "DEVS:DOSDrivers/Examples/CF0")
       (delete "DEVS:DOSDrivers/Examples/CF0"
+        (prompt "Removing the CF0 reference example and its icon.")
+        (help "Removes this installed file and, where applicable, its matching icon.")
         (infos) (optional "force" "askuser")))
   ))
 

@@ -116,15 +116,30 @@
       (confirm 2))
   )
   (if (exists "C:fatso-check")
-    (delete "C:fatso-check" (optional "force" "askuser")))
+    (delete "C:fatso-check"
+      (prompt "Removing C:fatso-check.")
+      (help "Removes only the named installed diagnostic command.")
+      (optional "force" "askuser")))
   (if (exists "C:fatso-fstest")
-    (delete "C:fatso-fstest" (optional "force" "askuser")))
+    (delete "C:fatso-fstest"
+      (prompt "Removing C:fatso-fstest.")
+      (help "Removes only the named installed diagnostic command.")
+      (optional "force" "askuser")))
   (if (exists "C:fatso-devtest")
-    (delete "C:fatso-devtest" (optional "force" "askuser")))
+    (delete "C:fatso-devtest"
+      (prompt "Removing C:fatso-devtest.")
+      (help "Removes only the named installed diagnostic command.")
+      (optional "force" "askuser")))
   (if (exists "C:fatso-inspect")
-    (delete "C:fatso-inspect" (optional "force" "askuser")))
+    (delete "C:fatso-inspect"
+      (prompt "Removing C:fatso-inspect.")
+      (help "Removes only the named installed diagnostic command.")
+      (optional "force" "askuser")))
   (if (exists "C:fatso-wbtest")
-    (delete "C:fatso-wbtest" (optional "force" "askuser")))
+    (delete "C:fatso-wbtest"
+      (prompt "Removing C:fatso-wbtest.")
+      (help "Removes only the named installed diagnostic command.")
+      (optional "force" "askuser")))
 
   (complete 75)
 
