@@ -1,0 +1,147 @@
+@DATABASE fatso-diag.guide
+@NODE MAIN "Fatso diagnostics"
+@TITLE "Fatso diagnostics"
+
+Fatso diagnostic suite
+
+This guide documents the separate fatso-diag-<version>.lha package.
+The production fatso archive does not include these programs.  The optional
+fatso-complete-<version>.adf distribution disk includes both packages and a
+single combined Installer.
+
+  @{"Installing diagnostics" LINK Install}
+  @{"Tool overview" LINK Tools}
+  @{"Safety" LINK Safety}
+  @{"Test proxy" LINK Proxy}
+  @{"Release contents" LINK Contents}
+
+@ENDNODE
+
+@NODE Install "Installing diagnostics"
+@TOC MAIN
+Installing diagnostics
+
+Extract the diagnostic archive and double-click the Install-fatso-diag
+Project icon.
+{{include shared/installer-prerequisite.guide.inc}}
+For Shell-based testing, use:
+
+  Installer Install-fatso-diag \
+    "Fatso diagnostics 0.1-alpha11" AVERAGE AVERAGE
+
+Choose Install or update Fatso diagnostics.  The safe default copies only:
+
+  C:fatso-diag
+  C:fatso-check
+  C:fatso-fstest
+  C:fatso-devtest
+  C:fatso-inspect
+  C:fatso-wbtest
+
+The fatso-diag.guide manual is a separate unchecked option.  When selected,
+Installer asks for a destination, preferring HELP:Fatso when HELP: exists and
+otherwise suggesting SYS:Documentation/Fatso.  Removal can target the same
+drawer later.  Workbench 2.0 does not include MultiView and therefore needs a
+compatible third-party AmigaGuide viewer.
+
+The test-only fatso-test.device proxy is a separate unchecked option.  If
+selected, the device is copied to DEVS: and NSDTEST is copied below
+DEVS:DOSDrivers/Experimental.  That subdrawer is not scanned by the normal
+startup mount sequence.  Inspect and invoke NSDTEST manually only for the
+documented controlled tests.
+
+The same Installer script removes the diagnostic commands.  Removing the test
+device and NSDTEST is a separate choice and does not change the production
+Fatso handler or tools.
+
+As an alternative, use the combined distribution:
+
+{{include shared/combined-adf.guide.inc}}
+Its default selects production Fatso; these diagnostic commands,
+fatso-test.device, and both manuals remain unchecked options.  It also selects
+compactflash.device when the bundled probe finds card.resource and installs
+HasPCMCIA automatically with the selected driver.
+
+@ENDNODE
+
+@NODE Tools "Diagnostic tools"
+@TOC MAIN
+Diagnostic tools
+
+{{include shared/diagnostic-tools.guide.inc}}
+
+@ENDNODE
+
+@NODE Safety "Safety"
+@TOC MAIN
+Safety
+
+fatso-check, fatso-devtest iobench, and the ordinary fatso-inspect commands
+are read-only.  iobench bypasses the filesystem cache to read the mounted
+partition directly, so keep the volume idle for stable checksum comparisons.
+
+Some fatso-fstest modes create, modify, or delete files under the selected
+test path.  Use a disposable directory or volume.
+
+fatso-devtest io write64check performs a real physical write, although it
+writes back the same 512 bytes that it read.  It requires a final YES and
+must only be used on disposable, unmounted media.
+
+The devhook and devproxy commands are experimental test infrastructure.
+They are not production block-device drivers.
+
+@ENDNODE
+
+@NODE Proxy "Test proxy"
+@TOC MAIN
+Test-only NSD64/ETD64 proxy
+
+fatso-test.device forwards unit 0 to the configured backing test device and
+can advertise fixed NSD64, removable ETD64, or removable media without
+ETD64.  It supports one-shot IOERR_NOCMD and generation-change injection.
+
+Build it with:
+
+  make test-device
+
+Typical controls are:
+
+  fatso-devtest devproxy fixed
+  fatso-devtest devproxy removable
+  fatso-devtest devproxy removable-noetd
+  fatso-devtest devproxy reset
+  fatso-devtest devproxy status
+  fatso-devtest devproxy arm nocmd nsd-read64 1
+  fatso-devtest devproxy arm generation etd-write64 1
+
+The diagnostic archive places the driver in DEVS/ and the experimental mount
+entry in DOSDrivers/Experimental/.  Archive extraction does not install or
+mount either file.  The Installer can copy them only after explicit selection,
+and places NSDTEST in a non-auto-mounted Experimental subdrawer.
+
+@ENDNODE
+
+@NODE Contents "Release contents"
+@TOC MAIN
+Diagnostic archive contents
+
+  Install-fatso-diag
+  Install-fatso-diag.info
+  C/fatso-diag
+  C/fatso-check
+  C/fatso-fstest
+  C/fatso-devtest
+  C/fatso-inspect
+  C/fatso-wbtest
+  DEVS/fatso-test.device
+  DOSDrivers/Experimental/NSDTEST
+  fatso-diag.guide
+  VERSION
+  LICENSE
+  THIRD_PARTY_NOTICES
+
+Large hardfile images and emulator configurations are development artifacts
+and are not included.  The combined ADF contains release programs and
+installation material only; it is not a bootable diagnostic environment.
+
+@ENDNODE

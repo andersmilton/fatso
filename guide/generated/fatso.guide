@@ -1,0 +1,1375 @@
+@DATABASE fatso.guide
+@INDEX Index
+@NODE MAIN "fatso documentation"
+@TOC MAIN
+fatso - FAT/exFAT filehandler for AmigaOS
+
+fatso is an AmigaOS 2.04+ AmigaDOS filehandler for FAT12,
+FAT16, FAT32, and exFAT filesystems.  It presents FAT/exFAT media as
+normal AmigaDOS volumes.
+
+Emulator/hardfile validation has been completed on AmigaOS 2.05, 3.1,
+and 3.2.2.1.  The full FAT12/FAT16/FAT32/exFAT regression matrix passed
+on all three versions; high-address startup and identity checks also passed
+on 3.2.2.1.  The rebuilt hybrid MBR/RDB image and complete 153-assertion
+FAT16 suite additionally passed on an explicitly configured Rev 6 68060
+profile.  This does not replace the still-pending validation on real Amiga
+block devices.
+
+This guide covers installation, mounting, formatting, partition
+scanning, diagnostics, and common workflows.
+
+Contents
+
+  @{"Quick start" LINK QuickStart}
+  @{"About and license" LINK About}
+  @{"Files and commands" LINK Files}
+  @{"Installing fatso" LINK Install}
+  @{"Building from source" LINK BuildSource}
+  @{"Mounting raw volumes" LINK MountRaw}
+  @{"MBR media and automatic scan" LINK MountMBR}
+  @{"Formatting" LINK Formatting}
+  @{"AmigaDOS Format" LINK OSFormat}
+  @{"Diagnostics and tests" LINK Probe}
+  @{"DOSDriver reference" LINK DOSDriver}
+  @{"Character set notes" LINK Charset}
+  @{"Workbench notes" LINK Workbench}
+  @{"Troubleshooting" LINK Troubleshooting}
+  @{"Command reference" LINK Commands}
+  @{"Index" LINK Index}
+
+Safety note
+
+fatso works with real block devices.  Formatting or writing to the
+wrong unit can destroy data.  Test first with disposable hardfiles.
+
+@ENDNODE
+
+@NODE QuickStart "Quick start"
+@TOC MAIN
+@PREV MAIN
+@NEXT About
+Quick start
+
+Extract the release archive on the Amiga and enter the drawer:
+
+  lha x fatso-0.1-alpha11.lha RAM:
+  CD RAM:fatso-0.1-alpha11
+
+Install the core handler and tools by double-clicking the Install-fatso
+Project icon.  It uses the standard Commodore Installer and can also remove
+an installation.  The Installer command must be available on the Amiga.
+
+Or copy the core drawers manually:
+
+  Copy L/#? L:
+  Copy C/#? C:
+
+For a multi-partition PC/MBR hardfile or removable device on
+uaehf.device, let fatso-mount find all FAT/exFAT partitions:
+
+  fatso-mount scan mbr uaehf.device
+  Assign
+  Info
+  List FAT0:
+
+The scan command probes units 0 through 15 by default.  It adds
+DeviceNodes named FAT0:, FAT1:, and so on for detected FAT/exFAT
+MBR partitions.  Running the scan command again is safe: partitions
+already mounted with the same device, unit, flags, LowCyl, and
+HighCyl are skipped.
+
+Clean Workbench preference planning (experimental)
+
+Classic Workbench may show cosmetic MBR*:MSD fallback icons for hybrid
+RDB FATSO partitions.  The command is explicit and machine-local:
+
+  fatso-mount icon-cleanup
+  fatso-mount icon-cleanup FAT
+  fatso-mount icon-cleanup APPLY
+  fatso-mount icon-cleanup APPLY FAT
+
+Without APPLY, it is planning-only.  The optional alias prefix defaults to
+FAT; APPLY is reserved as the explicit mutation keyword and cannot be used
+as a prefix.
+
+Live mode creates lock-backed Assign aliases, changes only the live
+presentation names, and asks each handler to hide its own temporary RDB
+DeviceNode.  Run it from S:User-Startup before LoadWB: classic Workbench
+retains fallback icons that it already enumerated.  It compares names case-insensitively
+against existing volumes, devices, and Assigns.  A unique label is retained,
+an empty label uses the RDB device name, and collisions use NAME-2, NAME-3,
+and so on.  A disposable duplicate/empty-label test image can be built with:
+
+  python3 tools/make_hybrid_mbr_rdb.py --planner-label-test \
+    --output misc/hybrid_mbr_rdb-planner-labels.hdf
+
+It changes FAT12 to duplabel, FAT16 to DUPLABEL, and clears the FAT32
+label.  Its RDB nodes are named PLAN12: through PLANEX: to identify the
+disposable image.  Planning should retain duplabel, choose DUPLABEL-2 for the
+second label, and fall back to PLAN32 for the empty label.  The report's
+volume field will also be PLAN32 because the handler uses that RDB name as
+its live blank-label fallback.
+
+For a known unit only:
+
+  fatso-mount scan mbr uaehf.device 2 0 0 FAT
+
+For a raw driver that exposes RDB sectors but does not import them:
+
+  fatso-mount scan rdb compactflash.device 0
+
+Do not run RDB mode while another DOSDriver has the same writable partition
+mounted.
+
+For a generic PCMCIA CF bootstrap, copy DOSDrivers/Examples/CF0 to
+DEVS:DOSDrivers/CF0.  It contains no fixed card size or partition offset.  Its
+explicit FTHY control allows Fatso to derive one validated MBR partition even
+when compactflash.device does not return usable geometry.
+
+For a static DOSDriver from the release drawer, copy or create a
+DOSDrivers file, then mount:
+
+  Copy DOSDrivers/FAT32 DEVS:DOSDrivers/FAT32
+  Mount FAT32:
+  List FAT32:
+
+Run the regression test on a mounted volume:
+
+  fatso-fstest FAT0:FS_TEST
+
+@ENDNODE
+
+@NODE About "About and license"
+@TOC MAIN
+@PREV QuickStart
+@NEXT Files
+About and license
+
+fatso is an AmigaOS 2.04+ AmigaDOS filehandler for FAT12, FAT16,
+FAT32, and exFAT media.
+
+Current scope
+
+fatso is intended to be a practical AmigaDOS-compatible FAT/exFAT
+filesystem with Workbench integration and RDB automount support.  It is
+not yet a complete Amiga-native metadata filesystem: file comments,
+full protection-bit preservation, owner/group metadata, links, record
+locking, and boot/install-as-SYS workflows are not yet claimed as fully
+supported.
+
+Project copyright and license
+
+  Copyright (c) 2026 Anders Milton/UHC, for original fatso work.
+  Copyright in later contributions remains with their respective authors.
+
+  fatso-owned source code and documentation are licensed under the
+  MIT License.  See the LICENSE file in the source distribution.
+
+FatFs
+
+  fatso uses Elm-Chan FatFs for FAT/exFAT on-disk filesystem
+  handling.  FatFs is Copyright (C) ChaN and represents a substantial
+  part of this project.  It is redistributed under the FatFs terms
+  included in the FatFs source files.
+
+The fatso source tree keeps the upstream FatFs copyright notices in
+place.  The MIT License applies to fatso-owned files, not to upstream
+FatFs files.  See THIRD_PARTY_NOTICES in the source distribution for
+third-party details.
+
+@ENDNODE
+
+@NODE Files "Files and commands"
+@TOC MAIN
+@PREV About
+@NEXT Install
+Files and commands
+
+Installed files
+
+  L:fatso
+      The AmigaDOS filehandler.  DOSDriver entries normally use
+      FileSystem = L:fatso.
+
+  C:fatso-mount
+      Registers or patches fatso FileSystem.resource entries, dynamically adds
+      devices for MBR FAT/exFAT partitions, and can strictly import FTSO
+      PART/FSHD/LSEG metadata from raw RDB devices.
+
+  C:fatso-monitor
+      Small resident removable-media watcher.  It invokes fatso-mount scan mbr
+      or scan rdb when media is initially present or later inserted.
+
+  C:fatso-format
+      Standalone formatter for raw media, mounted fatso devices, and
+      self-contained hybrid MBR/RDB layouts.
+
+  fatso-format mirror-rdb
+      Formatter subcommand.  It can inspect an RDB FAT/exFAT disk and,
+      when safe, add PC MBR primary partition entries to block 0.
+
+Diagnostic programs are distributed separately in fatso-diag-<version>.lha.
+That archive includes fatso-diag.guide and does not need to be installed for
+normal filesystem use.  The optional fatso-complete-<version>.adf distribution
+disk contains both packages and one combined Installer.
+
+  Install-fatso
+      Commodore Installer script and Project icon included in the production
+      archive.  It installs, updates, or removes the handler and tools.
+      DOSDriver examples and User-Startup monitor changes require explicit
+      selection.
+
+  Install-fatso-complete
+      Combined distribution-disk Installer for production Fatso, diagnostics,
+      optional test infrastructure, and compactflash.device 1.44.  HasPCMCIA
+      selects the driver by default when card.resource is available.
+
+Important project files
+
+  README.md
+      Main developer notes.
+
+  LICENSE
+      MIT License text for fatso-owned files.
+
+  THIRD_PARTY_NOTICES
+      Third-party notices, including Elm-Chan FatFs.
+
+  guide/src/
+      Modular AmigaGuide source and shared sections.
+
+  guide/generated/fatso.guide
+      Generated main AmigaGuide manual.
+
+  misc/DOSDrivers/
+      Test DOSDrivers for raw FAT12/FAT16/FAT32/exFAT images.
+
+  misc/DOSDrivers/Examples/fatso.mount.example
+      Example DOSDriver-style mount file.
+
+  misc/DOSDrivers/Examples/fatso-hdf.mount.example
+      Older hardfile mount example.
+
+  misc/DOSDrivers/Examples/CF0
+      Generic compactflash.device unit-0 bootstrap.  It queries or derives the
+      card geometry and does not hard-code a partition offset or card size.
+
+  icons/fatso-mount.info
+      Workbench Tool icon for launching fatso-mount.
+
+@ENDNODE
+
+@NODE Install "Installing fatso"
+@TOC MAIN
+@PREV Files
+@NEXT BuildSource
+Installing from a release archive
+
+Extract the release archive, then enter the extracted drawer:
+
+  lha x fatso-0.1-alpha11.lha RAM:
+  CD RAM:fatso-0.1-alpha11
+
+The easiest core install is the included Commodore Installer Project.
+Double-click Install-fatso from Workbench.
+The standard Commodore Installer command must be available on the Amiga.
+Fatso does not redistribute that separately licensed executable.
+For Shell-based testing, use:
+
+  Installer Install-fatso "Fatso 0.1-alpha11" AVERAGE AVERAGE
+
+Choose Install or update Fatso.  The safe default copies:
+
+  L/fatso             to L:fatso
+  C/fatso-format      to C:fatso-format
+  C/fatso-mount       to C:fatso-mount
+  C/fatso-monitor     to C:fatso-monitor
+
+AmigaGuide documentation is an unchecked option.  If selected, Installer asks
+for a destination drawer.  HELP:Fatso is suggested when the HELP: assign exists;
+otherwise the fallback is SYS:Documentation/Fatso.  Removal can target the same
+drawer later.  Workbench 2.0 does not include MultiView and therefore needs a
+compatible third-party AmigaGuide viewer.
+
+DOSDrivers are site-specific, so both example groups are unchecked options.
+Raw/superfloppy examples are copied to DEVS:DOSDrivers only when selected.
+MBR examples are copied to DEVS:DOSDrivers/MBR, where the normal startup scan
+does not mount them automatically.  Check Device, Unit, geometry, and other
+settings before use.  For most MBR disks, leave both choices off and use
+fatso-mount scan mbr instead.
+
+Average and Expert users can ask Installer to add an asynchronous MBR or RDB
+monitor for compactflash.device unit 0 to S:User-Startup.  The default leaves
+startup unchanged.  Installer uses one stable FATSO-MONITOR managed block, so
+later runs replace the command instead of appending duplicates.  The remove
+choice deletes the complete managed section from S:User-Startup.  Do not enable
+both this monitor and a static CF0 DOSDriver for
+the same writable partition.
+
+The same Installer script offers removal.  Handler and tool removal does not
+touch data on FAT/exFAT volumes.  It can remove the managed monitor section for
+the next boot, but it cannot stop a monitor that is already running.  Removing the known
+DOSDriver example files requires another explicit choice, and unrelated files
+or containing drawers are left alone.
+
+Combined distribution ADF
+
+fatso-complete-<version>.adf is an 880 KiB distribution disk, not a boot disk.
+Double-click Install-fatso-complete to select production Fatso, diagnostics,
+optional test infrastructure, and stable compactflash.device 1.44.
+The standard Installer command must already be available on the system.
+Before the component page, Installer runs HasPCMCIA from the disk.  Production
+and compactflash.device are selected when card.resource is available; otherwise
+only production is selected.  Diagnostics, test infrastructure, and AmigaGuide
+documentation remain optional.  When the driver is selected, its configuration
+page uses radio buttons for the 68000-compatible and 68020+ CPU tiers.
+HasPCMCIA is installed automatically with the driver on detected PCMCIA systems.
+Documentation installation asks for a destination, preferring HELP:Fatso when
+HELP: exists and otherwise
+suggesting SYS:Documentation/Fatso.  Novice mode uses the detected default and
+installs the universally compatible 68000 driver tier plus the helper.
+
+compactflash.device is third-party LGPL software from Jaroslav Pulchart's
+maintained fork, based on work by Torsten Jager and Paul Carter.  Select the
+68000 tier for stock A600 and universal compatibility, or the optimized 68020+
+tier for A1200 and accelerated systems.  Installer version checking preserves
+a newer installed device.  The ADF carries the tagged corresponding-source
+snapshot, LGPL text, and upstream README in ThirdParty/cfd.  It deliberately
+does not install the fork's separate automount components; use Fatso's explicit
+MBR or RDB monitor choice instead.  Fatso removal never deletes
+DEVS:compactflash.device because it may predate Fatso or be used independently.
+The normal production and diagnostic LHA archives do not include this driver.
+
+HasPCMCIA is a separate UHC utility distributed under the MIT License.  The
+combined ADF includes its 68000-compatible binary and license notice.  Installer
+copies it to C: automatically when compactflash.device is selected on a system
+where the bundled probe detected card.resource.  The source remains in the
+standalone UHC/haspcmcia repository and is not duplicated on
+the ADF.
+
+Manual install
+
+If you prefer to copy manually:
+
+  Copy L/#? L:
+  Copy C/#? C:
+
+For static mounts, install selected DOSDrivers into DEVS:DOSDrivers or
+keep them in Storage/DOSDrivers and mount manually.  Example:
+
+  Copy DOSDrivers/FAT32 DEVS:DOSDrivers/FAT32
+  Mount FAT32:
+
+For dynamic MBR mounting, add a startup command after the handler and
+tools are installed:
+
+  fatso-mount scan mbr uaehf.device
+
+This is often the easiest setup for PC-style disks with one or more
+MBR partitions.
+
+Workbench icons
+
+For normal Workbench use, set ACTIVATE = 1 in static DOSDrivers if
+you want the device to start at boot and show a volume icon without a
+manual Shell access.
+
+Older fatso builds reported MSD\0 through InfoData, which makes classic
+Workbench 3.1 create cosmetic fallback icons such as MBR12:MSD beside
+the real volume. Unknown private InfoData types also trigger a redundant
+device presentation. Current builds report DOS\3 through InfoData,
+following the established PFS3 compatibility convention, while retaining
+MSD\0 on the public volume node. This behavior has been validated on
+AmigaOS 2.05, 3.1, and 3.2.2.1. The icon-cleanup command remains
+available as a fallback for older handlers or systems where redundant
+icons still occur.
+
+@ENDNODE
+
+@NODE BuildSource "Building from source"
+@TOC MAIN
+@PREV Install
+@NEXT MountRaw
+Building from source
+
+End users should normally install from the release archive.  The source
+tree is useful for development, rebuilding tools, and generating test
+images.
+
+The source repository is:
+
+  https://git.uhc.fyi/UHC/fatso.git
+
+Build on a host with m68k-amigaos-gcc and libnix in PATH:
+
+  make clean all
+
+The default tool prefix is m68k-amigaos-.  CROSS_COMPILE, CC,
+CPUFLAGS, CRTFLAGS, LTOFLAGS, CPPFLAGS, CFLAGS, and LDFLAGS can be
+overridden from the command line.  For a toolchain outside PATH, for
+example:
+
+  make CROSS_COMPILE=/opt/amiga/bin/m68k-amigaos- clean all
+
+NDK32_ROOT is only used by make release for stock Workbench icons.
+Set it to an AmigaOS 3.2 NDK tree when creating a release archive.
+
+Command-line tools use the libnix nix20 runtime.  The handler uses a
+minimal startup and a dedicated linker script so its DOS startup packet
+is not consumed as a Workbench message and its binary remains one
+stripped load segment for RDB LSEG embedding.  The handler startup also
+initializes the libnix UtilityBase through utility.library before entering
+C code; GCC's 68000 long-arithmetic helpers require that base.  It does
+not use the normal libnix Workbench/CLI startup path, because that path
+would consume the handler's initial DOS startup packet.  Compilation and
+linking use -flto=auto by default.  Separate RDB handler tasks retain their
+own open-object and FatFs mount state; synchronous device I/O is serialized
+conservatively when handlers share a hardfile backend.
+
+The production build outputs are:
+
+  build/fatso
+  build/fatso-mount
+  build/fatso-monitor
+  build/fatso-format
+
+The separate diagnostic build outputs are fatso-diag, fatso-check,
+fatso-fstest, fatso-devtest, fatso-inspect, and fatso-wbtest.
+
+Create release archives with:
+
+  make release         ; production fatso-<version>.lha
+  make release-diag    ; diagnostic fatso-diag-<version>.lha
+  make release-all     ; both archives
+
+@ENDNODE
+
+@NODE MountRaw "Mounting raw volumes"
+@TOC MAIN
+@PREV BuildSource
+@NEXT MountMBR
+Mounting raw or superfloppy volumes
+
+A raw or superfloppy FAT/exFAT volume has no MBR partition table.
+The filesystem starts at sector 0.  A DOSDriver can mount it by
+pointing directly at the whole block device range.
+
+Typical geometry for a 512-byte-sector raw 64 MiB image:
+
+  Device      = uaehf.device
+  Unit        = 3
+  Flags       = 0
+  FileSystem  = L:fatso
+  StackSize   = 16384
+  Priority    = 10
+  GlobVec     = -1
+  Surfaces    = 1
+  SectorsPerTrack = 1
+  SectorSize  = 512
+  LowCyl      = 0
+  HighCyl     = 131071
+  Buffers     = 30
+  BufMemType  = 0
+  DosType     = 0x4d534400
+  Activate    = 1
+
+If LowCyl is 0 and HighCyl is omitted or 0, fatso asks the underlying
+block device for TD_GETGEOMETRY and uses the whole-device size.  This
+is useful for removable media and emulator hardfiles whose size you do
+not want to hardcode.
+
+The public DosType normally used by fatso DOSDrivers is:
+
+  0x4d534400
+
+This is ID_MSDOS_DISK, also known as MSD\0.
+
+@ENDNODE
+
+@NODE MountMBR "MBR media and automatic scan"
+@TOC MAIN
+@PREV MountRaw
+@NEXT Formatting
+MBR media and automatic scan
+
+PC-formatted disks usually contain an MBR partition table.  fatso has
+two ways to mount these:
+
+  1. Static DOSDrivers with LowCyl and HighCyl set to the partition
+     LBA range.
+
+  2. fatso-mount scan mbr, which dynamically creates DeviceNodes for all
+     detected FAT/exFAT MBR partitions.
+
+Dynamic scan
+
+  fatso-mount scan mbr uaehf.device
+
+This scans units 0 through 15 of uaehf.device.  For each unit that can
+be opened, it reads the MBR, follows primary and extended/logical
+partition entries, verifies that each candidate first sector looks like
+FAT or exFAT, and adds devices named FAT0:, FAT1:, FAT2:, ...  Scan is an
+explicit read-only discovery request, so it permits a guarded low-sector probe
+when a raw removable driver does not return usable geometry.  Real
+compactflash.device 1.21 testing passed dynamic FAT0: creation, CFRDB mounting,
+duplicate suppression, default ALL-unit scanning, fatso-check, and the complete
+filesystem suite.
+
+Explicit unit:
+
+  fatso-mount scan mbr uaehf.device 2 0 0 FAT
+
+Syntax:
+
+  fatso-mount scan mbr <device> [unit|ALL] [sectors] [flags] [prefix]
+
+Defaults:
+
+  unit    = ALL
+  sectors = 0     use TD_GETGEOMETRY
+  flags   = 0
+  prefix  = FAT
+
+Duplicate protection
+
+If you accidentally run fatso-mount scan mbr more than once, it checks
+existing DOS device nodes and skips partitions already mounted with
+the same device, unit, flags, LowCyl, and HighCyl.
+
+Single-partition MBR auto-selection
+
+If a static DOSDriver points at the whole disk with LowCyl = 0 and
+HighCyl = 0 or omitted, and sector 0 contains exactly one supported
+FAT/exFAT MBR partition, the handler internally shifts to that
+partition.  Multi-partition MBR disks are not auto-selected by the
+handler; use fatso-mount scan mbr or static DOSDrivers.
+
+Hybrid MBR/RDB disks
+
+fatso also supports self-contained hybrid disks that carry both a PC
+MBR partition table and Amiga RDB metadata.  The RDB side uses the
+private fatso DosType:
+
+  0x4654534f   FTSO
+
+A hybrid disk created by current fatso-format or the host-side hybrid image
+generator embeds the canonical fatso handler in an RDB FSHD/LSEG chain.
+Controllers that participate in native RDB discovery can import it at boot.
+Raw drivers such as compactflash.device 1.21 expose those sectors but do not
+create PART DeviceNodes or import FSHD/LSEG metadata.  Use:
+
+  fatso-mount scan rdb <device> [unit|ALL] [sectors] [flags] [prefix]
+  fatso-mount scan rdb compactflash.device 0
+
+RDB mode validates checksums, chain bounds and cycles, FTSO PART geometry and
+no-overlap rules, and the restricted Fatso FSHD patch contract before changing
+the DOS list.  It loads the highest valid embedded Fatso filesystem, preserves
+the complete PART environment and device flags, creates and starts DeviceNodes,
+and skips an already mounted matching physical range.  It intentionally does
+not load arbitrary third-party DosTypes.
+
+Do not mount the same writable partition through both RDB mode and a static or
+generic DOSDriver.  An RDB checksum is not authentication: importing LSEG code
+executes a binary supplied by the media.
+
+Removable-media monitor
+
+fatso-monitor waits for one numeric device unit and invokes the corresponding
+scan when media is initially present or later inserted or changed:
+
+  fatso-monitor mbr <device> <unit> [sectors] [flags] [prefix]
+  fatso-monitor rdb <device> <unit> [sectors] [flags] [prefix]
+
+Start it asynchronously from S:User-Startup so startup can continue:
+
+  Run >NIL: C:fatso-monitor rdb compactflash.device 0
+
+The production and combined Installers can manage this command for
+compactflash.device unit 0.  They default to leaving S:User-Startup untouched
+and offer mutually exclusive MBR, RDB, and remove choices.  Remove deletes the
+complete FATSO-MONITOR section from S:User-Startup.
+
+It prefers TD_ADDCHANGEINT and TD_CHANGESTATE, with conservative polling when
+those commands are unavailable.  It does not dismount media; an active Fatso
+handler owns removal handling.  Stop a foreground monitor with Ctrl-C.  For a
+background monitor, use Status to find its process number and then run:
+
+  Break <process-number> C
+
+Stop monitors before replacing or removing fatso-monitor or fatso-mount.
+
+The host-side generator normally writes FTSO into both the FSHD and
+partition DosEnvec values.  Its data partitions are automounted but are not
+marked as RDB boot candidates.  For emulator diagnostics only, --dos-type
+can select a temporary distinct value when another FileSystem.resource
+entry already owns FTSO.  For example:
+
+  python3 tools/make_hybrid_mbr_rdb.py --dos-type 0x44424730 --output misc/hybrid_mbr_rdb_dbg0.hdf
+
+0x44424730 is the ASCII value DBG0.  This changes only RDB filesystem
+selection metadata, not FAT/exFAT payload data.
+
+Windows VHD wrapper
+
+The development test images are raw HDF/IMG-style disk images.  They can
+be regenerated without privileges or host filesystem tools by running:
+
+  AMIGA_GCC=16.1 amiga-gcc-env make test-images
+
+This uses fatso's patched FatFs core to create deterministic FAT12, FAT16,
+FAT32, and exFAT images under build/test-images, composes the mixed MBR and
+hybrid MBR/RDB images, validates their payloads and RDB chains, and writes a
+SHA-256 manifest.  make test-images-repro generates two complete sets and
+compares every image byte-for-byte.  Copy validated images to misc only when
+updating emulator fixtures.
+
+Windows' built-in image mounter expects VHD/VHDX containers, not arbitrary raw
+HDF files.  To try the same sector data on Windows, create a fixed VHD
+on the host:
+
+  python3 tools/make_fixed_vhd.py misc/hybrid_mbr_rdb.hdf misc/hybrid_mbr_rdb.vhd
+
+The VHD contains the unchanged hybrid MBR/RDB image plus a 512-byte fixed
+VHD footer.
+
+Converting an existing RDB disk
+
+fatso-format mirror-rdb is a conservative converter for existing RDB FAT/exFAT
+disks:
+
+  fatso-format mirror-rdb <device> <unit> <sectors> [flags] [plan]
+  fatso-format mirror-rdb <device> <unit> <sectors> [flags] write YES
+
+The default plan mode prints proposed MBR primary entries and writes
+nothing.  Write mode refuses to overwrite existing non-matching MBR
+bytes, refuses RDB checksum areas that overlap the MBR table, and only
+supports the four plain MBR primary slots.
+
+Read-only inspection
+
+Use fatso-inspect mbr to inspect MBR media without mounting:
+
+  fatso-inspect mbr uaehf.device 2 311296
+  fatso-inspect mbr uaehf.device 2 311296 0 dosdrivers FAT
+
+The dosdrivers mode prints MountList-style stanzas named with the
+selected prefix.  Adapt the desired entries for DEVS:DOSDrivers/ or an
+old-style MountList.
+
+@ENDNODE
+
+@NODE Formatting "Formatting"
+@TOC MAIN
+@PREV MountMBR
+@NEXT OSFormat
+Formatting with fatso-format
+
+fatso-format is a standalone destructive formatter.  It opens the
+underlying block device directly and uses FatFs f_mkfs().  Prefer it
+for controlled tests because it does not format through a live mounted
+handler.
+
+Syntax using ACTION_FORMAT on a mounted volume:
+
+  fatso-format action <mountname:> <fat|fat1216|fat32|exfat> <label> YES
+
+Syntax using a mounted device name directly:
+
+  fatso-format <mountname:> <fat|fat1216|fat32|exfat> <label> [raw|hybrid] YES
+
+Syntax using raw device/unit/sectors:
+
+  fatso-format <device> <unit> <sectors> <fat|fat1216|fat32|exfat> <label> [flags] [raw|hybrid] YES
+
+The final YES is required to reduce accidental formatting.
+
+Filesystem modes
+
+  fat
+      Automatic FAT12/FAT16/FAT32 selection by FatFs.  FAT32 is used
+      when the media is too large for FAT16.
+
+  fat1216
+      Automatic FAT12/FAT16 only.
+
+  fat32
+      Explicit FAT32.
+
+  exfat
+      Explicit exFAT.
+
+Layout modes
+
+  default
+      Raw or superfloppy layout for every filesystem mode.
+
+  raw
+      Raw or superfloppy layout.  No MBR/RDB metadata.
+
+  hybrid
+      Repartition the entire raw device with one MBR/RDB partition
+      starting at LBA 2048, embed L:fatso as an RDB filesystem payload,
+      then format inside the partition.  The final YES is mandatory.  Mount-name mode requires LowCyl=0 and a configured
+      sector span that is unknown/zero or equal to TD_GETGEOMETRY;
+      fatso.device and mfm.device
+      are refused for this topology-changing operation.
+
+Examples
+
+  fatso-format action FAT0: exfat NEWEXFAT YES
+  fatso-format FAT0: fat NEWLABEL YES
+  fatso-format FAT32: fat32 FAT32TEST YES
+  fatso-format EXFAT: exfat EXFATTEST YES
+
+  fatso-format uaehf.device 0 2880 fat FAT12TEST YES
+  fatso-format uaehf.device 1 32768 fat FAT16TEST hybrid YES
+  fatso-format uaehf.device 2 131072 fat32 FAT32TEST hybrid YES
+  fatso-format uaehf.device 3 131072 exfat EXFATTEST hybrid YES
+
+Hybrid notes
+
+For hybrid formatting, the MBR partition type is:
+
+  FAT12  0x01
+  FAT16  0x06
+  FAT32  0x0c
+  exFAT  0x07
+
+The RDB side writes RDSK/PART metadata with the private fatso DosType:
+
+  0x4654534f   FTSO
+
+It also embeds L:fatso in a full checksummed RDB FSHD/LSEG chain.  This
+makes the disk self-contained when the underlying controller or driver
+participates in AmigaOS RDB discovery.  A raw block driver may expose the RDB
+sectors without scanning PART/FSHD/LSEG or creating DeviceNodes.  Real
+compactflash.device 1.21 testing confirmed that distinction: hybrid formatting
+and structural reads work, but neither reboot nor first OpenDevice imports the
+RDB.  Use fatso-mount scan rdb for dynamic import, or the release CF0 example for a
+generic single-partition MBR bootstrap.  Hybrid formatting fails if L:fatso is
+missing or unreadable, so install the current canonical handler before creating
+hybrid disks.  exFAT formatting uses the standard Windows/macOS upcase
+table for better host automount compatibility.
+
+@ENDNODE
+
+@NODE OSFormat "AmigaDOS Format"
+@TOC MAIN
+@PREV Formatting
+@NEXT Probe
+AmigaDOS Format support
+
+The handler implements experimental volume-scoped ACTION_FORMAT support, so
+normal Amiga formatting tools can call Format() on a mounted fatso device.
+It never repartitions the containing device.  The fatso-format action wrapper
+requires dos.library V37+, verifies a private fatso handler query before
+inhibition, and reports uninhibit failure.
+
+Examples:
+
+  Format DRIVE FAT32: NAME FAT32TEST
+  Format DRIVE EXFAT: NAME EXFATTEST
+
+QUICK format has also been tested.
+
+Behavior
+
+  - Existing mounts are formatted in place without widening their selected
+    range or changing the containing MBR/RDB layout.
+
+  - Automatic handler-side hybrid conversion was removed after it triggered
+    an AmigaOS Guru.  Creating a self-contained RDB requires reading L:fatso;
+    DOS pathname I/O while servicing a filesystem packet can reenter
+    dos.library and is unsafe.
+
+  - Use standalone hybrid formatting for topology changes.  It runs
+    as an ordinary process, safely reads L:fatso, and publishes sector zero
+    only after the checksummed PART/FSHD/LSEG metadata is complete.
+
+  - If the target already contains readable exFAT, normal handler-side
+    format preserves exFAT.
+
+  - FAT targets use automatic FAT12/FAT16/FAT32 selection from
+    geometry.
+
+  - Explicit selection is available through:
+
+      fatso-format action FAT0: fat LABEL YES
+      fatso-format action FAT0: fat1216 LABEL YES
+      fatso-format action FAT0: fat32 LABEL YES
+      fatso-format action FAT0: exfat LABEL YES
+
+  - All explicit action selectors remain volume-scoped.
+
+  - Topology-changing formatting remains the standalone raw formatter's
+    hybrid mode.
+
+Block transfer constraints
+
+  Fatso conservatively routes every block read and write through one reusable
+  transfer buffer per mounted volume.  The buffer is allocated with the
+  DosEnvec BufMemType, aligned and checked across its full range against Mask,
+  and limited by MaxTransfer.  Allocation starts at no more than 64 KiB and
+  falls back to smaller sector-aligned buffers when memory is tight.  This path
+  has read/write emulator coverage and has passed the complete filesystem suite
+  on a real 68060 A1200 using compactflash.device, public memory,
+  Mask=0xfffffffe, and MaxTransfer=0x1fe00.  Unusual non-contiguous masks can
+  still fail mount cleanly if Exec cannot return a suitable memory range.
+
+Individual file-size policy
+
+  Disk capacity and file capacity are separate.  Classic AmigaDOS file sizes
+  and positions are signed LONG values, so Fatso permits data access only
+  through 0x7fffffff bytes (2 GiB minus one) per file.  Larger host-created
+  files remain visible with a saturated reported size and can be locked,
+  examined, renamed, or deleted.  Input, update, and replacement opens are
+  rejected with ERROR_OBJECT_TOO_LARGE, as are data operations and resizing.
+  Fatso does not expose a readable prefix of an oversized file.
+
+Removable-media safety
+
+  Fatso samples TD_CHANGENUM and TD_CHANGESTATE when the device supports them.
+  Enhanced ETD_READ, ETD_WRITE, and ETD_UPDATE commands carry the sampled media
+  generation so capable removable devices can reject a swap atomically.  Fixed
+  devices may fall back to classic commands.  Removable devices without a usable
+  generation-protected path fail closed unless automatic or explicit legacy mode
+  is available under the constraints below.
+
+  For a removable driver with working TD_CHANGESTATE and a selected range wholly
+  below the 4 GiB byte-offset boundary, Fatso automatically enables a legacy
+  compatibility fallback when generation-protected commands are unavailable.
+  It checks TD_CHANGESTATE before operations, uses classic commands only below
+  4 GiB, and leaves high-offset removable I/O unavailable.  The policy can be
+  selected explicitly or disabled:
+
+      Control = "FTLR"      ; explicitly permit legacy-removable fallback
+      Control = "FTSTRICT"  ; require generation-protected removable I/O
+
+  Legacy mode cannot atomically bind a request to one media generation.  Avoid
+  removing or replacing media during I/O; dismounting remains the safest option
+  but is not mandatory.  Fatso uses change notifications where available,
+  retires a removed medium's volume epoch, rejects stale objects, and publishes a
+  fresh epoch after insertion.  A real 68060 A1200 with compactflash.device 1.21
+  has passed the complete filesystem suite, dismount/remount and reboot
+  persistence, plus asynchronous physical removal/reinsertion with stale locks
+  and a successful replacement-epoch write.
+
+  A detected removal or replacement latches ERROR_NO_DISK or
+  ERROR_DISK_NOT_VALIDATED, invalidates
+  FatFs status, and blocks stale file/lock operations while still allowing
+  handles and locks to be closed.
+
+  Confirmed removal or replacement retires the old DOS volume node and publishes
+  a fresh volume epoch automatically while stale locks and handles remain safely
+  releasable.  trackdisk.device uses a persistent TD_ADDCHANGEINT listener;
+  other removable drivers use lazy fresh-access re-identification until their
+  interrupt behavior is validated.  Emulator swaps cover A-to-empty-to-B and
+  direct A-to-B replacement, stale-object isolation, inhibit deferral, listener
+  teardown, and retired-node cleanup.  Real removable hardware remains pending.
+
+Limitations
+
+  - The standard Format command may not expose fatso's private format
+    type choices.  Use fatso-format when you need explicit exFAT on
+    blank media.
+
+  - The target must not have open files, locks, or Workbench windows.
+    The handler returns object-in-use errors when active objects are
+    present.
+
+  - Always test with disposable media first.
+
+Private format DosTypes for custom callers
+
+  FATSO_FORMAT_DOSTYPE_FAT     'FAT '
+  FATSO_FORMAT_DOSTYPE_FAT32   'FA32'
+  FATSO_FORMAT_DOSTYPE_EXFAT   'EXFA'
+
+@ENDNODE
+
+@NODE Probe "Diagnostics and tests"
+@TOC MAIN
+@PREV OSFormat
+@NEXT DOSDriver
+Diagnostics and regression tests
+
+Diagnostics are distributed separately in fatso-diag-<version>.lha.
+The focused commands are:
+
+  fatso-diag
+      Small index that lists the focused diagnostic programs.
+
+  fatso-check <mountname:>
+      Recommended read-only first-line health check.  It verifies handler
+      identity, root lock/examine, and volume information, then reports the
+      handler release, volume label, FAT/exFAT type, validation and write-
+      protection state, media class, block range, selected high-offset paths,
+      latest I/O, capabilities, fallback count, MaxTransfer, effective transfer-
+      buffer size, Mask/alignment, memory types, block size, unit, device flags,
+      media-change support, and automatic/explicit/strict legacy-removable
+      policy.  It performs no writes or handler-side file logging.  On a very
+      low-memory classic MountList setup, start a lazy handler with one normal
+      volume access before running fatso-check; loading both programs at once
+      may exceed available memory.
+
+  fatso-fstest [mode] [volume:path]
+      AmigaDOS filesystem regression tests.  The explicit fatfs command opens
+      a raw block device through Fatso's FatFs glue.  Optional encoding mode
+      creates and removes an ENC_TEST directory with representative file names:
+
+        fatso-fstest fatfs <device> <unit> <sectors> [flags] [encoding]
+
+  fatso-devtest <command> [...]
+      Low-level OpenDevice and block I/O tests.  Commands are io, iobench,
+      devicequeue, devroute, devhook, and devproxy.  Run without arguments for
+      details.  The media mode reports geometry, removable flags, TD_CHANGENUM,
+      TD_CHANGESTATE, protection status, and drive type without writing:
+
+        fatso-devtest io media <device> <unit> [flags]
+
+      The read64 mode performs a read-only legacy TD_READ64 and prints the first
+      16 bytes.  The explicit write64check mode reads one 512-byte sector with
+      legacy TD_READ64, writes the exact same bytes back with TD_WRITE64, and
+      rereads for comparison.  It requires final YES and must only be used on
+      disposable, unmounted media.
+
+      The read-only iobench resolves an existing mount's device and RDB or
+      MountList limits, including MaxTransfer, Mask, and BufMemType.  It prefers
+      a live Fatso-selected partition range, compares sector-aligned request
+      sizes up to the lesser of MaxTransfer, the selected partition size, and
+      256 KiB, and verifies that every size returns the same bytes:
+
+        fatso-devtest iobench <mountname:>
+
+      It measures performance only and cannot discover a controller's safe
+      maximum transfer size.  Keep the mounted volume idle and do not remove or
+      replace removable media while it runs.  The initial CMD_READ benchmark
+      refuses selected ranges beginning at or above the classic 4 GiB byte-
+      offset boundary and unclassified devices.  It also refuses removable
+      devices unless a live status ABI v4 Fatso handler reports automatic or
+      explicit legacy-removable mode.
+
+  fatso-inspect <command> [...]
+      Read-only structural inspection.  Commands are mbr, rdb, devicenode,
+      filesystems, and volumes.  The mbr command scans raw/VBR/MBR media and can
+      print MountList-style stanzas for static mounting.  The rdb command scans
+      RDB/PART/FSHD/LSEG structures.  PART reports include complete available
+      DosEnvec geometry, MaxTransfer, Mask, BufMemType, buffers, boot priority,
+      DosType, and structural diagnostics for malformed, rounded, or incompatible
+      values.  The devicenode command inspects an AmigaDOS DeviceNode;
+      filesystems inspects FileSystem.resource; volumes inspects the DOS volume
+      list.
+
+  fatso-wbtest <command> [...]
+      Media-change and Workbench integration tests.  Commands are epoch and
+      trace; trace performs a Workbench-style lock and rename sequence.
+
+The test-only build also produces the small standalone fatso-devproxy and
+fatso-iostatus programs for 2 MiB and other low-memory systems that cannot load
+a combined diagnostic after mounting a handler.
+
+Examples
+
+  fatso-devtest io uaehf.device 2
+  fatso-devtest io read64 uaehf.device 2 1 0x200
+  fatso-devtest iobench FAT0:
+  fatso-fstest fatfs uaehf.device 2 131072 0 encoding
+  fatso-inspect mbr uaehf.device 2 311296
+  fatso-inspect rdb uaehf.device 2 311296
+  fatso-inspect devicenode FAT0:
+  fatso-inspect filesystems
+  fatso-fstest FAT0:FS_TEST
+  fatso-check NSD64:
+
+Regression coverage
+
+fatso-fstest covers create, read, write, delete, long names,
+accented names, rename, directory operations, seek, append, large
+chunked I/O, MODE_READWRITE, SetFileSize, SetFileDate, SetProtection,
+Flush, NameFromLock, NameFromFH, SameLock, ExamineFH, DupLockFromFH,
+ParentOfFH, OpenFromLock, and negative/error cases.
+
+Focused semantic modes
+
+  fatso-fstest sharing FAT0:FS_SHARING
+  fatso-fstest names FAT0:FS_NAMES
+  fatso-fstest root FAT0:FS_ROOT
+  fatso-fstest metadata FAT0:FS_METADATA
+  fatso-fstest semantics FAT0:FS_SEMANTICS
+  fatso-fstest observe FAT0:FS_OBSERVE
+  fatso-fstest diskfull FAT12:FS_DISKFULL
+  fatso-fstest writeprotect-create FAT12:FS_WRITEPROTECT
+  ; remount/restart read-only
+  fatso-fstest writeprotect-check FAT12:FS_WRITEPROTECT
+  ; restore writable mode and remount/restart
+  fatso-fstest writeprotect-cleanup FAT12:FS_WRITEPROTECT
+
+The semantics mode combines the other four focused suites.  They cover
+multiple locks and open-object mutation, locked directories and
+children, FAT name characters, component and total-path boundaries,
+forbidden root mutations, protection masks, and FAT timestamp rounding
+and clamping.  OBSERVE lines record behavior whose policy is not yet
+asserted and do not affect the test result.
+
+The observe mode is a non-asserting comparison suite for Fatso, FFS,
+PFS3AIO, and similar handlers.  It records sharing, rename/delete,
+descendant-lock, and root-operation results with IoErr values.  Fixture
+setup and cleanup are still checked, so OBSERVATION SUITE COMPLETED means
+the measurements are usable rather than that a policy was expected.
+
+The diskfull mode is destructive and intended only for a disposable small
+image.  It refuses targets with more than 8 MiB free.  It fills one test
+file, checks short-write ERROR_DISK_FULL reporting and committed data,
+deletes the filler, verifies free-space recovery, and confirms that normal
+writes work afterward.
+
+Write-protected-media coverage has three phases.  Create fixtures while
+writable, remount or restart with the image write-protected and run the
+check, then restore writable mode and run cleanup.  The check verifies
+ID_WRITE_PROTECTED, readable existing data, and rejection of update,
+create, delete, rename, metadata, and ACTION_FORMAT operations with
+ERROR_DISK_WRITE_PROTECTED.  Expected DOS requesters are suppressed.
+
+Persistence mode
+
+  fatso-fstest FAT0:FS_TEST persist-create
+  ; reboot or remount
+  fatso-fstest FAT0:FS_TEST persist-check
+
+@ENDNODE
+
+@NODE DOSDriver "DOSDriver reference"
+@TOC MAIN
+@PREV Probe
+@NEXT Charset
+DOSDriver reference
+
+A typical fatso DOSDriver contains:
+
+  FileSystem  = L:fatso
+  StackSize   = 16384
+  Priority    = 10
+  GlobVec     = -1
+  Device      = uaehf.device
+  Unit        = 0
+  Flags       = 0
+  Surfaces    = 1
+  SectorsPerTrack = 1
+  SectorSize  = 512
+  LowCyl      = 0
+  HighCyl     = 0
+  Buffers     = 30
+  BufMemType  = 0
+  MaxTransfer = 0x0001fe00
+  Mask        = 0x7ffffffe
+  DosType     = 0x4d534400
+  Activate    = 1
+
+Important fields
+
+  FileSystem
+      Usually L:fatso.
+
+  Device, Unit, Flags
+      The underlying Exec block device and unit to open.
+
+  LowCyl, HighCyl
+      With Surfaces = 1 and SectorsPerTrack = 1, these map directly
+      to start and end LBA.  For a raw whole-disk mount, LowCyl is 0.
+      If HighCyl is 0 or omitted, fatso can ask the device for
+      TD_GETGEOMETRY.
+
+  DosType
+      Static DOSDrivers normally use 0x4d534400, ID_MSDOS_DISK.
+      RDB/hybrid helper nodes use fatso's private FTSO type,
+      0x4654534f.
+
+  Activate
+      Set to 1 to start the device at boot.
+
+Device names
+
+The DOSDriver filename usually supplies the public device name.  For
+example, a file named DEVS:DOSDrivers/FAT32 defines FAT32:.  Do not
+put a leading FAT32: label inside a modern single DOSDrivers file;
+that style belongs to old multi-entry mountlists.
+
+@ENDNODE
+
+@NODE Charset "Character set notes"
+@TOC MAIN
+@PREV DOSDriver
+@NEXT Workbench
+Character set notes
+
+FatFs is configured for CP850 at its API boundary:
+
+  FF_CODE_PAGE    850
+  FF_LFN_UNICODE 0
+
+Classic AmigaDOS and Workbench strings are treated as an 8-bit
+Western Latin-1-ish character set.  fatso converts:
+
+  AmigaDOS/Workbench path names and labels -> CP850 for FatFs
+  FatFs names and labels -> Amiga-style bytes for AmigaDOS
+
+ASCII bytes are unchanged.  Western accented names such as cafe with
+accented e, a-ring/a-umlaut/o-umlaut, and u-umlaut have been tested.
+
+This is not full Unicode support.  FAT LFN stores Unicode internally,
+but FatFs converts through CP850 in this configuration.  Arbitrary
+Unicode names would need a different policy, such as a UTF-8 FatFs API
+mode and broader Amiga-side conversion.
+
+@ENDNODE
+
+@NODE Workbench "Workbench notes"
+@TOC MAIN
+@PREV Charset
+@NEXT Troubleshooting
+Workbench notes
+
+fatso integrates with Workbench as a normal volume:
+
+  - volume nodes are registered
+  - disk icons appear as volume icons
+  - ACTIVATE = 1 can start devices at boot
+  - Workbench Rename on the disk icon updates the FAT/exFAT label
+  - file and drawer create, rename, and delete are supported
+
+Suggested Workbench smoke test
+
+  1. Boot with the DOSDriver active or run fatso-mount scan mbr.
+  2. Confirm the volume icon appears.
+  3. Open the volume.
+  4. Create a drawer.
+  5. Rename the drawer.
+  6. Delete the drawer.
+  7. With the volume window open, rename the disk icon and confirm the
+     window remains open, retitles normally, and the label persists
+     after remount.
+  8. Toggle Show All Files and confirm the window remains open.
+
+In current DOS\3 testing, Workbench volume windows remain open both
+when the disk is renamed and when Show All Files is changed.  The earlier
+window-closing behavior was observed with the old InfoData identity and
+is no longer considered a current known caveat.
+
+@ENDNODE
+
+@NODE Troubleshooting "Troubleshooting"
+@TOC MAIN
+@PREV Workbench
+@NEXT Commands
+Troubleshooting
+
+fatso-fstest fatfs reports err=218
+
+  ERROR_DEVICE_NOT_MOUNTED.  Check the underlying device and unit.
+  In FS-UAE, uaehf.device unit numbers can shift when earlier hardfile
+  slots are empty.
+
+  Try:
+
+    fatso-devtest io uaehf.device 0
+    fatso-devtest io uaehf.device 1
+    fatso-devtest io uaehf.device 2
+    fatso-devtest io uaehf.device 3
+
+List says the device is not mounted
+
+  Check that L:fatso exists, the DOSDriver FileSystem path is correct,
+  and the device has been mounted or started.
+
+  Useful commands:
+
+    Assign
+    Info
+    fatso-inspect devicenode FAT0:
+    fatso-inspect filesystems
+
+Running fatso-mount scan mbr again creates extra devices
+
+  Current fatso-mount checks existing device/unit/flags/LowCyl/HighCyl
+  and should skip duplicates.  If duplicates still appear, inspect the
+  nodes:
+
+    fatso-inspect devicenode FAT0:
+    fatso-inspect devicenode FAT4:
+
+  Compare Unit, Flags, Device, LowCyl, and HighCyl.
+
+No Workbench icon appears
+
+  If using static DOSDrivers, check Activate = 1 or access the device
+  from Shell first.  For dynamic MBR partitions, run fatso-mount scan mbr
+  and then check Info and Assign.
+
+Format refuses with object in use
+
+  Close Workbench windows and Shell current directories on the target
+  volume.  Make sure no files or locks are open.
+
+Synthetic overflow tests
+
+  The production DosEnvec geometry and classic CMD_READ/CMD_WRITE transfer
+  arithmetic can be tested natively without allocating large images:
+
+    make check-overflow
+
+  This checks 32-bit add/multiply boundaries, cylinder-count wrapping,
+  first-block and media-range overflow, the last legal classic byte offset,
+  the first illegal sector, and MaxTransfer chunk planning.
+
+Wrong unit in FS-UAE
+
+  FS-UAE may compact uaehf.device units over occupied hardfile slots.
+  If slot 3 is empty and slot 4 is occupied, the hardfile may become
+  unit 2 rather than unit 3.
+
+@ENDNODE
+
+@NODE Commands "Command reference"
+@TOC MAIN
+@PREV Troubleshooting
+@NEXT Index
+Command reference
+
+fatso-mount
+
+  fatso-mount [handler-path] [dostype] [device-name|ALL]
+
+Defaults:
+
+  handler-path = L:fatso
+  dostype      = 0x4654534f
+  device-name  = ALL
+
+Registers L:fatso in FileSystem.resource and patches matching
+existing RDB-created DeviceNodes.
+
+fatso-mount scan
+
+  fatso-mount scan <mbr|rdb> <device> [unit|ALL] [sectors] [flags] [prefix]
+
+Examples:
+
+  fatso-mount scan mbr uaehf.device
+  fatso-mount scan mbr uaehf.device ALL 0 0 FAT
+  fatso-mount scan mbr uaehf.device 2 0 0 FAT
+  fatso-mount scan rdb compactflash.device 0
+  fatso-mount scan rdb uaehf.device ALL 0 0 FAT
+
+RDB mode is FTSO-only and executes the validated embedded Fatso LSEG.  Do not
+run it for a partition already mounted by another DOSDriver.  The older
+fatso-mount scan <device> and fatso-mount rdb forms remain compatibility aliases
+and print a deprecation warning.
+
+fatso-monitor
+
+  fatso-monitor <mbr|rdb> <device> <unit> [sectors] [flags] [prefix]
+
+Examples:
+
+  fatso-monitor mbr compactflash.device 0
+  fatso-monitor rdb compactflash.device 0
+  Run >NIL: C:fatso-monitor rdb compactflash.device 0
+
+The monitor accepts one numeric unit, prefers change notifications, and invokes
+fatso-mount scan when present media needs discovery.  It does not dismount on
+removal.  Stop a foreground monitor with Ctrl-C.  For a background monitor,
+find it with Status and use Break <process-number> C.  Stop monitors before
+updating or removing fatso-monitor or fatso-mount.
+
+Workbench tool icon
+
+  The source tree keeps this icon as icons/fatso-mount.info.  In the
+  release archive it is installed as C/fatso-mount.info and can start
+  fatso-mount from Workbench.  Edit the icon with Workbench
+  Information... and change these Tool Types:
+
+    MODE=SCAN          ; SCAN or PATCH
+    TYPE=MBR           ; MBR or RDB in SCAN mode
+    DEVICE=uaehf.device
+    UNIT=ALL           ; ALL or a numeric unit
+    SECTORS=0          ; 0 means TD_GETGEOMETRY
+    FLAGS=0
+    PREFIX=FAT
+    HANDLER=L:fatso    ; used by PATCH mode and scan registration
+
+  In PATCH mode, optional Tool Types are:
+
+    DOSTYPE=0x4654534f
+    TARGET=ALL
+
+fatso-format
+
+  fatso-format <mountname:> <fat|fat1216|fat32|exfat> <label> [raw|hybrid] YES
+  fatso-format <device> <unit> <sectors> <fat|fat1216|fat32|exfat> <label> [flags] [raw|hybrid] YES
+
+Examples:
+
+  fatso-format FAT0: fat TEST YES
+  fatso-format FAT32: fat32 FAT32TEST raw YES
+  fatso-format EXFAT: exfat EXFATTEST YES
+  fatso-format uaehf.device 2 131072 fat32 FAT32TEST YES
+
+fatso-format mirror-rdb
+
+  fatso-format mirror-rdb <device> <unit> <sectors> [flags] [plan]
+  fatso-format mirror-rdb <device> <unit> <sectors> [flags] write YES
+
+Plan mode inspects an RDB disk and prints proposed MBR primary
+partition entries.  Write mode modifies block 0 only when the existing
+layout is safe and the final YES argument is present.
+
+fatso diagnostic commands
+
+  fatso-diag
+  fatso-check <mountname:>
+  fatso-devtest io <device> <unit> [flags]
+  fatso-devtest io read64 <device> <unit> <offset-high> <offset-low> [flags]
+  fatso-devtest io write64check <device> <unit> <offset-high> <offset-low> [flags] YES
+  fatso-fstest fatfs <device> <unit> <sectors> [flags] [encoding]
+  fatso-inspect mbr <mountname:> [dosdrivers [prefix]]
+  fatso-inspect mbr <device> <unit> <sectors> [flags] [dosdrivers [prefix]]
+  fatso-inspect rdb <device> <unit> <sectors> [flags] [scan_blocks]
+  fatso-inspect rdb plan-mixed
+  fatso-inspect devicenode <device-name:>
+  fatso-inspect filesystems
+  fatso-inspect volumes
+  fatso-fstest [mode] [volume:path]
+      modes: sharing, names, root, metadata, semantics, observe, diskfull,
+             writeprotect-create, writeprotect-check, writeprotect-cleanup,
+             persist-create, persist-check
+  fatso-wbtest trace [volume:path]
+
+@ENDNODE
+
+@NODE Index "Index"
+@TOC MAIN
+@PREV Commands
+Index
+
+  @{"About and license" LINK About}
+  @{"AmigaDOS Format" LINK OSFormat}
+  @{"Building from source" LINK BuildSource}
+  @{"Character set" LINK Charset}
+  @{"Command reference" LINK Commands}
+  @{"Diagnostics" LINK Probe}
+  @{"DOSDrivers" LINK DOSDriver}
+  @{"fatso-format mirror-rdb" LINK Commands}
+  @{"fatso-format" LINK Formatting}
+  @{"fatso-mount" LINK MountMBR}
+  @{"fatso-diag" LINK Probe}
+  @{"FatFs" LINK About}
+  @{"Formatting" LINK Formatting}
+  @{"Installation" LINK Install}
+  @{"MBR scan" LINK MountMBR}
+  @{"Quick start" LINK QuickStart}
+  @{"Raw volumes" LINK MountRaw}
+  @{"Troubleshooting" LINK Troubleshooting}
+  @{"Workbench" LINK Workbench}
+
+@ENDNODE

@@ -4,7 +4,12 @@
 (set @default-dest "")
 (set #action 0)
 (set #install-proxy 0)
+(set #install-docs 0)
 (set #remove-proxy 0)
+(set #remove-docs 0)
+(set #docs-dest "SYS:Documentation/Fatso")
+(if (<> (getassign "HELP" "a") "")
+  (set #docs-dest "HELP:Fatso"))
 
 (welcome
   "This package contains Fatso diagnostic and regression-test commands. "
@@ -38,10 +43,28 @@
           "to DEVS:DOSDrivers/Experimental. The subdrawer prevents automatic "
           "mounting; use it only with controlled disposable test media.")
         (default 0)))
+    (set #install-docs
+      (askbool
+        (prompt "Install the Fatso diagnostic manual?")
+        (help "Copies fatso-diag.guide to a documentation drawer you choose.")
+        (default 0)))
   )
 
   (transcript "Installing Fatso diagnostic commands.")
   (complete 10)
+
+  (if (AND (> @user-level 0) #install-docs)
+  (
+    (set #docs-dest
+      (askdir
+        (prompt "Where should the Fatso documentation be installed?")
+        (help
+          "HELP: is the usual AmigaGuide search location when that assign exists. "
+          "SYS:Documentation/Fatso is used as the fallback. You may choose another drawer. "
+          "Workbench 2.0 requires a separate AmigaGuide viewer; MultiView is not included.")
+        (default #docs-dest)
+        (newpath)))
+  ))
 
   (copyfiles
     (prompt "Installing the Fatso diagnostic commands in C:.")
@@ -51,30 +74,25 @@
       "tests can modify media; read fatso-diag.guide before using them.")
     (source "C")
     (dest "C:")
-    (choices
-      "fatso-diag" "fatso-check" "fatso-fstest" "fatso-devtest"
-      "fatso-inspect" "fatso-wbtest")
+    (choices "fatso-diag" "fatso-check" "fatso-fstest" "fatso-devtest" "fatso-inspect" "fatso-wbtest")
     (files)
     (infos)
     (noposition)
-    (optional "force" "askuser")
-    (confirm 2))
+    (optional "force" "askuser"))
 
   (complete 75)
 
   (if #install-proxy
   (
     (copyfiles
-      (prompt "Installing the experimental test device in DEVS:.")
+      (prompt "Installing the experimental Fatso test device in DEVS:.")
       (help
         "fatso-test.device emulates selected NSD64 and ETD64 behaviors for "
         "controlled regression tests. It must not be used as a production "
         "storage driver.")
       (source "DEVS/fatso-test.device")
       (dest "DEVS:")
-      (optional "force" "askuser")
-      (confirm 2))
-
+      (optional "force" "askuser"))
     (copyfiles
       (prompt "Installing the NSDTEST mount entry in an Experimental subdrawer.")
       (help
@@ -83,8 +101,25 @@
         "manually only when running the documented proxy tests.")
       (source "DOSDrivers/Experimental/NSDTEST")
       (dest "DEVS:DOSDrivers/Experimental")
-      (optional "force" "askuser")
-      (confirm 2))
+      (optional "force" "askuser"))
+  ))
+
+  (if #install-docs
+  (
+    (if (NOT (exists #docs-dest))
+      (makedir #docs-dest
+        (prompt "Creating the documentation drawer.")
+        (help "Creates the selected drawer and any missing parent drawers.")
+        (infos))
+    )
+    (copyfiles
+      (prompt "Installing fatso-diag.guide.")
+      (help "Copies the selected AmigaGuide manual to the documentation drawer.")
+      (source "fatso-diag.guide")
+      (dest #docs-dest)
+        (infos)
+        (noposition)
+      (optional "force" "askuser"))
   ))
 
   (complete 100)
@@ -102,44 +137,66 @@
           "the NSDTEST entry. Choosing Yes does not remove the Experimental "
           "drawer or any other files inside it.")
         (default 1)))
+    (set #remove-docs
+      (askbool
+        (prompt "Also remove the installed diagnostic manual?")
+        (help "Choose the drawer used when fatso-diag.guide was installed.")
+        (default 0)))
   )
 
   (transcript "Removing Fatso diagnostic commands.")
   (complete 10)
+
+  (if (AND (> @user-level 0) #remove-docs)
+  (
+    (set #docs-dest
+      (askdir
+        (prompt "Where should the Fatso documentation be removed from?")
+        (help
+          "HELP: is the usual AmigaGuide search location when that assign exists. "
+          "SYS:Documentation/Fatso is used as the fallback. You may choose another drawer. "
+          "Workbench 2.0 requires a separate AmigaGuide viewer; MultiView is not included.")
+        (default #docs-dest)
+        (newpath)))
+  ))
 
   (if (exists "C:fatso-diag")
     (delete "C:fatso-diag"
       (prompt "Removing C:fatso-diag and its icon.")
       (help "Removes the diagnostic command index and matching icon.")
       (infos)
-      (optional "force" "askuser")
-      (confirm 2))
+      (optional "force" "askuser"))
   )
   (if (exists "C:fatso-check")
     (delete "C:fatso-check"
       (prompt "Removing C:fatso-check.")
       (help "Removes only the named installed diagnostic command.")
-      (optional "force" "askuser")))
+      (optional "force" "askuser"))
+  )
   (if (exists "C:fatso-fstest")
     (delete "C:fatso-fstest"
       (prompt "Removing C:fatso-fstest.")
       (help "Removes only the named installed diagnostic command.")
-      (optional "force" "askuser")))
+      (optional "force" "askuser"))
+  )
   (if (exists "C:fatso-devtest")
     (delete "C:fatso-devtest"
       (prompt "Removing C:fatso-devtest.")
       (help "Removes only the named installed diagnostic command.")
-      (optional "force" "askuser")))
+      (optional "force" "askuser"))
+  )
   (if (exists "C:fatso-inspect")
     (delete "C:fatso-inspect"
       (prompt "Removing C:fatso-inspect.")
       (help "Removes only the named installed diagnostic command.")
-      (optional "force" "askuser")))
+      (optional "force" "askuser"))
+  )
   (if (exists "C:fatso-wbtest")
     (delete "C:fatso-wbtest"
       (prompt "Removing C:fatso-wbtest.")
       (help "Removes only the named installed diagnostic command.")
-      (optional "force" "askuser")))
+      (optional "force" "askuser"))
+  )
 
   (complete 75)
 
@@ -149,14 +206,25 @@
       (delete "DEVS:fatso-test.device"
         (prompt "Removing the experimental Fatso test device.")
         (help "Removes only DEVS:fatso-test.device.")
-        (optional "force" "askuser")
-        (confirm 2)))
+        (optional "force" "askuser"))
+    )
     (if (exists "DEVS:DOSDrivers/Experimental/NSDTEST")
       (delete "DEVS:DOSDrivers/Experimental/NSDTEST"
         (prompt "Removing the experimental NSDTEST entry.")
         (help "Removes only the named NSDTEST file, not its containing drawer.")
-        (optional "force" "askuser")
-        (confirm 2)))
+        (optional "force" "askuser"))
+    )
+  ))
+
+  (if #remove-docs
+  (
+    (if (exists (tackon #docs-dest "fatso-diag.guide"))
+      (delete (tackon #docs-dest "fatso-diag.guide")
+        (prompt "Removing fatso-diag.guide from the documentation drawer.")
+        (help "Removes only this installed Fatso manual and its matching icon, if present.")
+          (infos)
+        (optional "force" "askuser"))
+    )
   ))
 
   (complete 100)

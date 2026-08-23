@@ -31,3 +31,21 @@ complete tagged source snapshot, including build scripts, is provided in
 ThirdParty/cfd/cfd-v20260614-source.tar.gz; the LGPL text and upstream release
 README are also available directly in that drawer. The normal production and
 diagnostic LHA archives do not contain compactflash.device.
+
+HasPCMCIA 1.0
+-------------
+
+The combined distribution ADF includes the 68000-compatible HasPCMCIA 1.0
+command from the separate UHC HasPCMCIA project. It reports whether AmigaOS
+exposes card.resource. The combined Installer uses that result to select
+compactflash.device by default on machines with a PCMCIA interface. The helper
+is copied to C: automatically when the driver is selected and the bundled probe
+detected that interface.
+
+Upstream repository: ssh://git@git.uhc.fyi:64738/UHC/haspcmcia.git
+Pinned commit: 1f894bae97714aa405b7d1b49dc0eb366c2c2714
+
+HasPCMCIA is distributed under the MIT License. The binary is unmodified, and
+its copyright and permission notice are included under ThirdParty/haspcmcia/.
+The standalone source repository remains the canonical source location; its
+source code is not duplicated on the Fatso distribution ADF.

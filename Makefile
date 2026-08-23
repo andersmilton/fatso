@@ -47,6 +47,20 @@ CFD_DEVICE_68020_SHA256 := 623e0707a17e943b2a047c670ba2e8416a4fdf82cdc7a85e79c29
 CFD_LICENSE_SHA256 := 20c17d8b8c48a600800dfd14f95d5cb9ff47066a9641ddeab48dc54aec96e331
 CFD_README_SHA256 := 6230cffcdab199c613af4fda1f4336fe98e10a2faca5426e1e22acde0a547824
 
+HASPCMCIA_DIR := third_party/haspcmcia
+HASPCMCIA_SHA256 := 9dbfb18c4bcdbad05376a5e6c0be3df5556d5cacf5e6c629b9987c201bed21e8
+HASPCMCIA_LICENSE_SHA256 := ccf5601f04bc5da616b903b65ee4bb5c5fad08820ab0f685b39f9505071c4472
+
+INSTALLER_GENERATOR_SOURCES := tools/make_installers.py \
+	$(wildcard installer/*.py installer/components/*.py)
+INSTALLER_SCRIPTS := installer/generated/Install-fatso \
+	installer/generated/Install-fatso-diag \
+	installer/generated/Install-fatso-complete
+
+GUIDE_GENERATOR_SOURCES := tools/make_guides.py \
+	$(wildcard guide/src/*.in guide/src/shared/*.inc)
+GUIDES := guide/generated/fatso.guide guide/generated/fatso-diag.guide
+
 FATFS_DIR := third_party/fatfs
 FATFS_SRC := $(FATFS_DIR)/source
 FATFS_REV := c3362867806263a476c0719cc5b23cc75ae3981b
@@ -96,10 +110,10 @@ DIAG_TOOLS = build/fatso-diag build/fatso-check build/fatso-fstest \
 INSTALLER_ICONS = icons/Install-fatso.info icons/Install-fatso-diag.info \
 	icons/Install-fatso-complete.info
 
-.PHONY: all check-fatfs-submodule check-cfd check-overflow clean release \
-	release-diag release-adf release-all diag diag-tools debug debug-break \
-	debug-break-image device-proof test-device test-images test-images-repro \
-	unsafe-log
+.PHONY: all check-fatfs-submodule check-cfd check-guides check-haspcmcia \
+	check-installers check-overflow clean release release-diag release-adf \
+	release-all diag diag-tools debug debug-break debug-break-image device-proof \
+	test-device test-images test-images-repro unsafe-log
 
 all: check-fatfs-submodule build/fatso build/fatso-format build/fatso-mount build/fatso-monitor
 
@@ -120,6 +134,10 @@ check-cfd:
 	@$(PYTHON) -c 'from hashlib import sha256; from pathlib import Path; expected = {"cfd-v20260614-source.tar.gz": "$(CFD_SOURCE_SHA256)", "compactflash-68000.device": "$(CFD_DEVICE_68000_SHA256)", "compactflash-68020.device": "$(CFD_DEVICE_68020_SHA256)", "LICENSE": "$(CFD_LICENSE_SHA256)", "cfd.readme": "$(CFD_README_SHA256)"}; actual = {name: sha256((Path("$(CFD_DIR)") / name).read_bytes()).hexdigest() for name in expected}; assert actual == expected, actual'
 	@strings $(CFD_DIR)/compactflash-68000.device | grep -Fq '$$VER: compactflash.device 1.44 (04.06.2026) [68000]'
 	@strings $(CFD_DIR)/compactflash-68020.device | grep -Fq '$$VER: compactflash.device 1.44 (04.06.2026) [68020]'
+
+check-haspcmcia:
+	@$(PYTHON) -c 'from hashlib import sha256; from pathlib import Path; expected = {"HasPCMCIA": "$(HASPCMCIA_SHA256)", "LICENSE": "$(HASPCMCIA_LICENSE_SHA256)"}; actual = {name: sha256((Path("$(HASPCMCIA_DIR)") / name).read_bytes()).hexdigest() for name in expected}; assert actual == expected, actual'
+	@strings $(HASPCMCIA_DIR)/HasPCMCIA | grep -Fq '$$VER: HasPCMCIA 1.0 (22.08.2026)'
 
 build: | check-fatfs-submodule
 	mkdir -p build
@@ -361,6 +379,18 @@ test-images-repro: build/fatso-host-format build/fatso
 	done
 	@echo "test-image regeneration is byte-for-byte reproducible"
 
+installer/generated/%: VERSION $(INSTALLER_GENERATOR_SOURCES)
+	$(PYTHON) tools/make_installers.py installer/generated --target $(@F)
+
+check-installers: $(INSTALLER_SCRIPTS)
+	$(PYTHON) tools/make_installers.py --validate-only
+
+guide/generated/%: $(GUIDE_GENERATOR_SOURCES)
+	$(PYTHON) tools/make_guides.py guide/generated --target $(@F)
+
+check-guides: $(GUIDES)
+	$(PYTHON) tools/make_guides.py --validate-only
+
 icons/Install-fatso.info: VERSION icons/fatso.info tools/make_installer_icons.py
 	$(PYTHON) tools/make_installer_icons.py icons --target $(@F)
 
@@ -370,14 +400,17 @@ icons/Install-fatso-diag.info: VERSION icons/fatso-diag.info tools/make_installe
 icons/Install-fatso-complete.info: VERSION icons/fatso.info tools/make_installer_icons.py
 	$(PYTHON) tools/make_installer_icons.py icons --target $(@F)
 
-release: all icons/Install-fatso.info
+release: all installer/generated/Install-fatso guide/generated/fatso.guide \
+	icons/Install-fatso.info
 	rm -rf $(DIST_DIR) $(DIST_DIR).info $(DIST_LHA)
-	mkdir -p $(DIST_DIR)/C $(DIST_DIR)/L $(DIST_DIR)/DOSDrivers/MBR $(DIST_DIR)/DOSDrivers/Examples
+	mkdir -p $(DIST_DIR)/C $(DIST_DIR)/L $(DIST_DIR)/DOSDrivers/MBR \
+		$(DIST_DIR)/DOSDrivers/Examples
 	cp icons/fatso-drawer.info $(DIST_DIR).info
 	cp build/fatso $(DIST_DIR)/L/fatso
 	cp build/fatso-format build/fatso-mount build/fatso-monitor $(DIST_DIR)/C/
 	cp icons/fatso-mount.info $(DIST_DIR)/C/fatso-mount.info
-	cp VERSION LICENSE THIRD_PARTY_NOTICES docs/fatso.guide docs/fatso.guide.info scripts/Install-fatso $(DIST_DIR)/
+	cp VERSION LICENSE THIRD_PARTY_NOTICES guide/generated/fatso.guide \
+		docs/fatso.guide.info installer/generated/Install-fatso $(DIST_DIR)/
 	cp icons/Install-fatso.info $(DIST_DIR)/Install-fatso.info
 	cp misc/DOSDrivers/FAT12 misc/DOSDrivers/FAT16 misc/DOSDrivers/FAT32 misc/DOSDrivers/EXFAT $(DIST_DIR)/DOSDrivers/
 	cp misc/DOSDrivers/MBR/MBR12 misc/DOSDrivers/MBR/MBR16 misc/DOSDrivers/MBR/MBR32 misc/DOSDrivers/MBR/MBREXF $(DIST_DIR)/DOSDrivers/MBR/
@@ -395,7 +428,8 @@ release: all icons/Install-fatso.info
 	cp misc/DOSDrivers/Examples/CF0 misc/DOSDrivers/Examples/CF0.info $(DIST_DIR)/DOSDrivers/Examples/
 	$(PYTHON) tools/make_lha_lh0.py $(DIST_LHA) $(DIST_DIR)
 
-release-diag: diag-tools test-device icons/Install-fatso-diag.info
+release-diag: diag-tools test-device installer/generated/Install-fatso-diag \
+	guide/generated/fatso-diag.guide icons/Install-fatso-diag.info
 	rm -rf $(DIAG_DIST_DIR) $(DIAG_DIST_LHA)
 	mkdir -p $(DIAG_DIST_DIR)/C $(DIAG_DIST_DIR)/DEVS \
 		$(DIAG_DIST_DIR)/DOSDrivers/Experimental
@@ -404,19 +438,25 @@ release-diag: diag-tools test-device icons/Install-fatso-diag.info
 	cp build/fatso-test.device $(DIAG_DIST_DIR)/DEVS/
 	cp misc/DOSDrivers/Experimental/NSDTEST \
 		$(DIAG_DIST_DIR)/DOSDrivers/Experimental/
-	cp VERSION LICENSE THIRD_PARTY_NOTICES docs/fatso-diag.guide scripts/Install-fatso-diag $(DIAG_DIST_DIR)/
+	cp VERSION LICENSE THIRD_PARTY_NOTICES guide/generated/fatso-diag.guide \
+		docs/fatso-diag.guide.info installer/generated/Install-fatso-diag \
+		$(DIAG_DIST_DIR)/
 	cp icons/Install-fatso-diag.info $(DIAG_DIST_DIR)/Install-fatso-diag.info
 	$(PYTHON) tools/make_lha_lh0.py $(DIAG_DIST_LHA) $(DIAG_DIST_DIR)
 
-release-adf: all diag-tools test-device check-cfd icons/Install-fatso-complete.info
+release-adf: all diag-tools test-device check-cfd check-haspcmcia \
+	installer/generated/Install-fatso-complete $(GUIDES) \
+	icons/Install-fatso-complete.info
 	rm -rf $(ADF_DIST_DIR) $(ADF_DIST_ADF)
 	mkdir -p $(ADF_DIST_DIR)/C $(ADF_DIST_DIR)/L $(ADF_DIST_DIR)/DEVS \
 		$(ADF_DIST_DIR)/DOSDrivers/MBR $(ADF_DIST_DIR)/DOSDrivers/Examples \
 		$(ADF_DIST_DIR)/DOSDrivers/Experimental $(ADF_DIST_DIR)/Drivers/cfd/68000 \
-		$(ADF_DIST_DIR)/Drivers/cfd/68020 $(ADF_DIST_DIR)/ThirdParty/cfd
+		$(ADF_DIST_DIR)/Drivers/cfd/68020 $(ADF_DIST_DIR)/ThirdParty/cfd \
+		$(ADF_DIST_DIR)/ThirdParty/haspcmcia $(ADF_DIST_DIR)/Tools
 	cp build/fatso $(ADF_DIST_DIR)/L/fatso
 	cp build/fatso-format build/fatso-mount build/fatso-monitor $(DIAG_TOOLS) \
 		$(ADF_DIST_DIR)/C/
+	cp $(HASPCMCIA_DIR)/HasPCMCIA $(ADF_DIST_DIR)/Tools/
 	cp icons/fatso-mount.info $(ADF_DIST_DIR)/C/fatso-mount.info
 	cp icons/fatso-diag.info $(ADF_DIST_DIR)/C/fatso-diag.info
 	cp build/fatso-test.device $(ADF_DIST_DIR)/DEVS/
@@ -437,11 +477,15 @@ release-adf: all diag-tools test-device check-cfd icons/Install-fatso-complete.i
 		$(ADF_DIST_DIR)/DOSDrivers/Examples/
 	cp misc/DOSDrivers/Experimental/NSDTEST \
 		$(ADF_DIST_DIR)/DOSDrivers/Experimental/
-	cp VERSION LICENSE THIRD_PARTY_NOTICES docs/fatso.guide docs/fatso.guide.info \
-		docs/fatso-diag.guide scripts/Install-fatso-complete $(ADF_DIST_DIR)/
+	cp VERSION LICENSE THIRD_PARTY_NOTICES guide/generated/fatso.guide \
+		guide/generated/fatso-diag.guide docs/fatso.guide.info \
+		docs/fatso-diag.guide.info installer/generated/Install-fatso-complete \
+		$(ADF_DIST_DIR)/
 	cp icons/Install-fatso-complete.info $(ADF_DIST_DIR)/Install-fatso-complete.info
 	cp $(CFD_DIR)/cfd-v20260614-source.tar.gz $(CFD_DIR)/LICENSE \
 		$(CFD_DIR)/cfd.readme $(ADF_DIST_DIR)/ThirdParty/cfd/
+	cp $(HASPCMCIA_DIR)/LICENSE $(HASPCMCIA_DIR)/README.md \
+		$(ADF_DIST_DIR)/ThirdParty/haspcmcia/
 	$(XDFTOOL) $(ADF_DIST_ADF) format FatsoComplete + write $(ADF_DIST_DIR) / add
 	$(PYTHON) -c 'from pathlib import Path; p = Path("$(ADF_DIST_ADF)"); assert p.stat().st_size == 901120, p.stat().st_size'
 	$(XDFTOOL) $(ADF_DIST_ADF) list

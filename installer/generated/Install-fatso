@@ -6,7 +6,11 @@
 (set #options 0)
 (set #monitor-choice 0)
 (set #remove-examples 0)
+(set #remove-docs 0)
 (set #disable-monitor 1)
+(set #docs-dest "SYS:Documentation/Fatso")
+(if (<> (getassign "HELP" "a") "")
+  (set #docs-dest "HELP:Fatso"))
 
 (welcome
   "Fatso is an AmigaDOS FAT/exFAT filehandler. This procedure can install "
@@ -34,15 +38,16 @@
   (
     (set #options
       (askoptions
-        (prompt "Which optional DOSDriver examples should be installed?")
+        (prompt "Which optional extras should be installed?")
         (help
-          "Most users should leave both choices off and use 'fatso-mount scan mbr' "
-          "for MBR disks. Static DOSDrivers contain example device and unit "
-          "settings that must be checked before use. MBR examples are placed "
-          "in a subdrawer and are not mounted automatically.")
+          "Most users should leave the DOSDriver examples off and use "
+          "'fatso-mount scan mbr' for MBR disks. Static DOSDrivers contain example "
+          "device and unit settings that must be checked before use. Documentation "
+          "can be installed independently in a drawer you choose.")
         (choices
           "Raw/superfloppy examples in DEVS:DOSDrivers"
-          "MBR examples in DEVS:DOSDrivers/MBR")
+          "MBR examples in DEVS:DOSDrivers/MBR"
+          "AmigaGuide documentation")
         (default 0)))
     (set #monitor-choice
       (askchoice
@@ -51,14 +56,27 @@
           "The default leaves S:User-Startup unchanged. MBR and RDB choices add "
           "or replace Fatso's managed FATSO-MONITOR block for "
           "compactflash.device unit 0. Do not combine this with a static CF0 "
-          "DOSDriver for the same writable partition. Disable leaves a harmless "
-          "managed comment in place and takes effect after reboot.")
+          "DOSDriver for the same writable partition. Remove deletes Fatso's "
+          "entire managed section from S:User-Startup.")
         (choices
           "Do not change S:User-Startup"
           "Monitor compactflash.device unit 0 as MBR"
           "Monitor compactflash.device unit 0 as RDB"
-          "Disable Fatso's managed monitor entry")
+          "Remove Fatso's managed monitor entry")
         (default 0)))
+  ))
+
+  (if (AND (> @user-level 0) (<> (BITAND #options 4) 0))
+  (
+    (set #docs-dest
+      (askdir
+        (prompt "Where should the Fatso documentation be installed?")
+        (help
+          "HELP: is the usual AmigaGuide search location when that assign exists. "
+          "SYS:Documentation/Fatso is used as the fallback. You may choose another drawer. "
+          "Workbench 2.0 requires a separate AmigaGuide viewer; MultiView is not included.")
+        (default #docs-dest)
+        (newpath)))
   ))
 
   (transcript "Installing Fatso handler and command-line tools.")
@@ -71,8 +89,7 @@
       "by dynamically mounted Fatso volumes.")
     (source "L/fatso")
     (dest "L:")
-    (optional "force" "askuser")
-    (confirm 2))
+    (optional "force" "askuser"))
 
   (complete 35)
 
@@ -83,8 +100,7 @@
       "Formatting operations require explicit command-line confirmation.")
     (source "C/fatso-format")
     (dest "C:")
-    (optional "force" "askuser")
-    (confirm 2))
+    (optional "force" "askuser"))
 
   (complete 55)
 
@@ -97,8 +113,7 @@
     (dest "C:")
     (infos)
     (noposition)
-    (optional "force" "askuser")
-    (confirm 2))
+    (optional "force" "askuser"))
 
   (complete 70)
 
@@ -109,8 +124,7 @@
       "for the selected MBR or RDB discovery mode.")
     (source "C/fatso-monitor")
     (dest "C:")
-    (optional "force" "askuser")
-    (confirm 2))
+    (optional "force" "askuser"))
 
   (complete 78)
 
@@ -134,15 +148,16 @@
   )
   (if (= #monitor-choice 3)
     (startup "FATSO-MONITOR"
-      (prompt "Disabling automatic Fatso monitoring.")
+      (prompt "Removing automatic Fatso monitoring from User-Startup.")
       (help
-        "Replaces Fatso's managed startup command with a comment. The managed "
-        "marker block remains so a later installation can update it safely.")
-      (command "; Fatso monitor disabled")
+        "Removes Fatso's entire managed FATSO-MONITOR section from S:User-Startup. "
+        "It does not stop a fatso-monitor process that is already running.")
+      (command)
       (confirm))
   )
 
   (if (<> (BITAND #options 1) 0)
+  (
     (copyfiles
       (prompt "Installing raw and superfloppy DOSDriver examples.")
       (help
@@ -152,15 +167,15 @@
       (dest "DEVS:DOSDrivers")
       (choices "FAT12" "FAT16" "FAT32" "EXFAT")
       (files)
-      (optional "force" "askuser")
-      (confirm 2))
-  )
+      (optional "force" "askuser"))
+  ))
 
   (complete 88)
 
   (if (<> (BITAND #options 2) 0)
+  (
     (copyfiles
-      (prompt "Installing MBR DOSDriver examples.")
+      (prompt "Installing fixed-offset MBR DOSDriver examples.")
       (help
         "These example entries use fixed partition offsets and must be adapted "
         "to the target disk. The MBR subdrawer prevents automatic mounting.")
@@ -169,9 +184,26 @@
       (all)
       (infos)
       (noposition)
-      (optional "force" "askuser")
-      (confirm 2))
-  )
+      (optional "force" "askuser"))
+  ))
+
+  (if (<> (BITAND #options 4) 0)
+  (
+    (if (NOT (exists #docs-dest))
+      (makedir #docs-dest
+        (prompt "Creating the documentation drawer.")
+        (help "Creates the selected drawer and any missing parent drawers.")
+        (infos))
+    )
+    (copyfiles
+      (prompt "Installing fatso.guide.")
+      (help "Copies the selected AmigaGuide manual to the documentation drawer.")
+      (source "fatso.guide")
+      (dest #docs-dest)
+        (infos)
+        (noposition)
+      (optional "force" "askuser"))
+  ))
 
   (complete 100)
   (exit
@@ -189,14 +221,31 @@
           "Yes removes only FAT12, FAT16, FAT32, EXFAT, and the four named MBR "
           "examples; other DOSDrivers and subdrawer contents are untouched.")
         (default 0)))
+    (set #remove-docs
+      (askbool
+        (prompt "Also remove installed Fatso documentation?")
+        (help "Choose the drawer used when the manual was installed.")
+        (default 0)))
     (set #disable-monitor
       (askbool
-        (prompt "Disable Fatso's managed User-Startup monitor command?")
+        (prompt "Remove Fatso's managed User-Startup monitor section?")
         (help
-          "Recommended. This replaces the FATSO-MONITOR command with a harmless "
-          "comment for the next boot. Installer retains the managed marker block; "
-          "it does not stop a monitor that is already running.")
+          "Recommended. This removes the complete FATSO-MONITOR section from "
+          "S:User-Startup. It does not stop a monitor that is already running.")
         (default 1)))
+  ))
+
+  (if (AND (> @user-level 0) #remove-docs)
+  (
+    (set #docs-dest
+      (askdir
+        (prompt "Where should the Fatso documentation be removed from?")
+        (help
+          "HELP: is the usual AmigaGuide search location when that assign exists. "
+          "SYS:Documentation/Fatso is used as the fallback. You may choose another drawer. "
+          "Workbench 2.0 requires a separate AmigaGuide viewer; MultiView is not included.")
+        (default #docs-dest)
+        (newpath)))
   ))
 
   (transcript
@@ -205,14 +254,15 @@
   (complete 5)
 
   (if #disable-monitor
+  (
     (startup "FATSO-MONITOR"
-      (prompt "Disabling automatic Fatso monitoring.")
+      (prompt "Removing automatic Fatso monitoring from User-Startup.")
       (help
-        "Replaces Fatso's managed startup command with a comment. It does not "
-        "stop a currently running monitor process.")
-      (command "; Fatso monitor disabled")
+        "Removes Fatso's entire managed FATSO-MONITOR section from S:User-Startup. "
+        "It does not stop a fatso-monitor process that is already running.")
+      (command)
       (confirm))
-  )
+  ))
 
   (complete 10)
 
@@ -220,8 +270,7 @@
     (delete "L:fatso"
       (prompt "Removing L:fatso.")
       (help "Removes the installed Fatso filehandler program.")
-      (optional "force" "askuser")
-      (confirm 2))
+      (optional "force" "askuser"))
   )
 
   (complete 35)
@@ -230,8 +279,7 @@
     (delete "C:fatso-format"
       (prompt "Removing C:fatso-format.")
       (help "Removes the installed Fatso formatting command.")
-      (optional "force" "askuser")
-      (confirm 2))
+      (optional "force" "askuser"))
   )
 
   (complete 50)
@@ -241,8 +289,7 @@
       (prompt "Removing C:fatso-mount and its icon.")
       (help "Removes the installed Fatso mounting command and matching icon.")
       (infos)
-      (optional "force" "askuser")
-      (confirm 2))
+      (optional "force" "askuser"))
   )
 
   (complete 65)
@@ -253,8 +300,7 @@
       (help
         "Stop every running fatso-monitor process before removal. Use Status "
         "to find its process number, then Break <process> C.")
-      (optional "force" "askuser")
-      (confirm 2))
+      (optional "force" "askuser"))
   )
 
   (complete 75)
@@ -265,42 +311,65 @@
       (delete "DEVS:DOSDrivers/FAT12"
         (prompt "Removing the FAT12 DOSDriver example.")
         (help "Removes this installed example and, where applicable, its matching icon.")
-        (optional "force" "askuser")))
+        (optional "force" "askuser"))
+    )
     (if (exists "DEVS:DOSDrivers/FAT16")
       (delete "DEVS:DOSDrivers/FAT16"
         (prompt "Removing the FAT16 DOSDriver example.")
         (help "Removes this installed example and, where applicable, its matching icon.")
-        (optional "force" "askuser")))
+        (optional "force" "askuser"))
+    )
     (if (exists "DEVS:DOSDrivers/FAT32")
       (delete "DEVS:DOSDrivers/FAT32"
         (prompt "Removing the FAT32 DOSDriver example.")
         (help "Removes this installed example and, where applicable, its matching icon.")
-        (optional "force" "askuser")))
+        (optional "force" "askuser"))
+    )
     (if (exists "DEVS:DOSDrivers/EXFAT")
       (delete "DEVS:DOSDrivers/EXFAT"
         (prompt "Removing the EXFAT DOSDriver example.")
         (help "Removes this installed example and, where applicable, its matching icon.")
-        (optional "force" "askuser")))
+        (optional "force" "askuser"))
+    )
     (if (exists "DEVS:DOSDrivers/MBR/MBR12")
       (delete "DEVS:DOSDrivers/MBR/MBR12"
         (prompt "Removing the MBR12 DOSDriver example and its icon.")
         (help "Removes this installed example and, where applicable, its matching icon.")
-        (infos) (optional "force" "askuser")))
+        (infos)
+        (optional "force" "askuser"))
+    )
     (if (exists "DEVS:DOSDrivers/MBR/MBR16")
       (delete "DEVS:DOSDrivers/MBR/MBR16"
         (prompt "Removing the MBR16 DOSDriver example and its icon.")
         (help "Removes this installed example and, where applicable, its matching icon.")
-        (infos) (optional "force" "askuser")))
+        (infos)
+        (optional "force" "askuser"))
+    )
     (if (exists "DEVS:DOSDrivers/MBR/MBR32")
       (delete "DEVS:DOSDrivers/MBR/MBR32"
         (prompt "Removing the MBR32 DOSDriver example and its icon.")
         (help "Removes this installed example and, where applicable, its matching icon.")
-        (infos) (optional "force" "askuser")))
+        (infos)
+        (optional "force" "askuser"))
+    )
     (if (exists "DEVS:DOSDrivers/MBR/MBREXF")
       (delete "DEVS:DOSDrivers/MBR/MBREXF"
         (prompt "Removing the MBREXF DOSDriver example and its icon.")
         (help "Removes this installed example and, where applicable, its matching icon.")
-        (infos) (optional "force" "askuser")))
+        (infos)
+        (optional "force" "askuser"))
+    )
+  ))
+
+  (if #remove-docs
+  (
+    (if (exists (tackon #docs-dest "fatso.guide"))
+      (delete (tackon #docs-dest "fatso.guide")
+        (prompt "Removing fatso.guide from the documentation drawer.")
+        (help "Removes only this installed Fatso manual and its matching icon, if present.")
+          (infos)
+        (optional "force" "askuser"))
+    )
   ))
 
   (complete 100)

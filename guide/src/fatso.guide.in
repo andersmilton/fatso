@@ -222,7 +222,8 @@ disk contains both packages and one combined Installer.
 
   Install-fatso-complete
       Combined distribution-disk Installer for production Fatso, diagnostics,
-      optional test infrastructure, and optional compactflash.device 1.44.
+      optional test infrastructure, and compactflash.device 1.44.  HasPCMCIA
+      selects the driver by default when card.resource is available.
 
 Important project files
 
@@ -235,8 +236,11 @@ Important project files
   THIRD_PARTY_NOTICES
       Third-party notices, including Elm-Chan FatFs.
 
-  docs/fatso.guide
-      AmigaGuide documentation source.
+  guide/src/
+      Modular AmigaGuide source and shared sections.
+
+  guide/generated/fatso.guide
+      Generated main AmigaGuide manual.
 
   misc/DOSDrivers/
       Test DOSDrivers for raw FAT12/FAT16/FAT32/exFAT images.
@@ -268,9 +272,9 @@ Extract the release archive, then enter the extracted drawer:
   CD RAM:fatso-0.1-alpha11
 
 The easiest core install is the included Commodore Installer Project.
-Double-click Install-fatso from Workbench.  The Installer command must be
-available on the Amiga; Fatso does not redistribute the separately licensed
-Installer executable.  For Shell-based testing, use:
+Double-click Install-fatso from Workbench.
+{{include shared/installer-prerequisite.guide.inc}}
+For Shell-based testing, use:
 
   Installer Install-fatso "Fatso 0.1-alpha11" AVERAGE AVERAGE
 
@@ -280,6 +284,12 @@ Choose Install or update Fatso.  The safe default copies:
   C/fatso-format      to C:fatso-format
   C/fatso-mount       to C:fatso-mount
   C/fatso-monitor     to C:fatso-monitor
+
+AmigaGuide documentation is an unchecked option.  If selected, Installer asks
+for a destination drawer.  HELP:Fatso is suggested when the HELP: assign exists;
+otherwise the fallback is SYS:Documentation/Fatso.  Removal can target the same
+drawer later.  Workbench 2.0 does not include MultiView and therefore needs a
+compatible third-party AmigaGuide viewer.
 
 DOSDrivers are site-specific, so both example groups are unchecked options.
 Raw/superfloppy examples are copied to DEVS:DOSDrivers only when selected.
@@ -291,24 +301,30 @@ fatso-mount scan mbr instead.
 Average and Expert users can ask Installer to add an asynchronous MBR or RDB
 monitor for compactflash.device unit 0 to S:User-Startup.  The default leaves
 startup unchanged.  Installer uses one stable FATSO-MONITOR managed block, so
-later runs replace the command instead of appending duplicates.  The disable
-choice replaces the command with a comment; Installer's two managed marker
-lines remain.  Do not enable both this monitor and a static CF0 DOSDriver for
+later runs replace the command instead of appending duplicates.  The remove
+choice deletes the complete managed section from S:User-Startup.  Do not enable
+both this monitor and a static CF0 DOSDriver for
 the same writable partition.
 
 The same Installer script offers removal.  Handler and tool removal does not
-touch data on FAT/exFAT volumes.  It can disable the monitor for the next boot,
-but it cannot stop a monitor that is already running.  Removing the known
+touch data on FAT/exFAT volumes.  It can remove the managed monitor section for
+the next boot, but it cannot stop a monitor that is already running.  Removing the known
 DOSDriver example files requires another explicit choice, and unrelated files
 or containing drawers are left alone.
 
 Combined distribution ADF
 
-fatso-complete-<version>.adf is an 880 KiB distribution disk, not a boot disk.
-Double-click Install-fatso-complete to select production Fatso, diagnostics,
-optional test infrastructure, and stable compactflash.device 1.44.  The safe
-default selects production and diagnostic commands only.  The standard
-Installer command must already be available on the system.
+{{include shared/combined-adf.guide.inc}}
+Before the component page, Installer runs HasPCMCIA from the disk.  Production
+and compactflash.device are selected when card.resource is available; otherwise
+only production is selected.  Diagnostics, test infrastructure, and AmigaGuide
+documentation remain optional.  When the driver is selected, its configuration
+page uses radio buttons for the 68000-compatible and 68020+ CPU tiers.
+HasPCMCIA is installed automatically with the driver on detected PCMCIA systems.
+Documentation installation asks for a destination, preferring HELP:Fatso when
+HELP: exists and otherwise
+suggesting SYS:Documentation/Fatso.  Novice mode uses the detected default and
+installs the universally compatible 68000 driver tier plus the helper.
 
 compactflash.device is third-party LGPL software from Jaroslav Pulchart's
 maintained fork, based on work by Torsten Jager and Paul Carter.  Select the
@@ -320,6 +336,13 @@ does not install the fork's separate automount components; use Fatso's explicit
 MBR or RDB monitor choice instead.  Fatso removal never deletes
 DEVS:compactflash.device because it may predate Fatso or be used independently.
 The normal production and diagnostic LHA archives do not include this driver.
+
+HasPCMCIA is a separate UHC utility distributed under the MIT License.  The
+combined ADF includes its 68000-compatible binary and license notice.  Installer
+copies it to C: automatically when compactflash.device is selected on a system
+where the bundled probe detected card.resource.  The source remains in the
+standalone UHC/haspcmcia repository and is not duplicated on
+the ADF.
 
 Manual install
 
@@ -560,8 +583,8 @@ Start it asynchronously from S:User-Startup so startup can continue:
 
 The production and combined Installers can manage this command for
 compactflash.device unit 0.  They default to leaving S:User-Startup untouched
-and offer mutually exclusive MBR, RDB, and disable choices.  Disable leaves a
-comment-only FATSO-MONITOR marker block for safe idempotent updates.
+and offer mutually exclusive MBR, RDB, and remove choices.  Remove deletes the
+complete FATSO-MONITOR section from S:User-Startup.
 
 It prefers TD_ADDCHANGEINT and TD_CHANGESTATE, with conservative polling when
 those commands are unavailable.  It does not dismount media; an active Fatso
@@ -868,70 +891,9 @@ Private format DosTypes for custom callers
 Diagnostics and regression tests
 
 Diagnostics are distributed separately in fatso-diag-<version>.lha.
-fatso-diag is a small index; the focused commands are:
+The focused commands are:
 
-  fatso-devtest io
-      Low-level OpenDevice and CMD_READ probe.  The media mode reports geometry,
-      removable flags, TD_CHANGENUM, TD_CHANGESTATE, protection status, and
-      drive type without writing.  The read64 mode performs a read-only legacy
-      TD_READ64 and prints the first 16 bytes.  The explicit
-      write64check mode reads one 512-byte sector with legacy TD_READ64,
-      writes the exact same bytes back with TD_WRITE64, and rereads for
-      comparison.  It requires final YES and must only be used on disposable
-      unmounted media.
-
-  fatso-devtest iobench
-      Read-only request-size benchmark for an existing DOS mount.  It resolves
-      the DeviceNode's device, unit, MaxTransfer, Mask, and BufMemType, prefers
-      a live Fatso-selected partition range, compares sector-aligned maximum
-      request sizes through the lesser of MaxTransfer, selected partition size,
-      and 256 KiB, and verifies matching checksums.  It measures performance,
-      not the controller's safe maximum.  Keep the volume idle.  The initial
-      CMD_READ implementation refuses selected ranges beginning at or above the
-      classic 4 GiB boundary, unclassified devices, and removable devices unless
-      a live status ABI v4 handler reports automatic or explicit legacy mode.
-
-  fatso-fstest fatfs
-      Opens a device through fatso's block I/O glue and asks FatFs to
-      mount it.  Optional encoding mode creates and removes a temporary
-      ENC_TEST directory with representative file names.
-
-  fatso-inspect mbr
-      Read-only raw/VBR/MBR scanner.  Can print MountList-style
-      stanzas for static mounting.
-
-  fatso-inspect rdb
-      Read-only RDB/PART/FSHD/LSEG scanner.  PART reports include complete
-      available DosEnvec geometry and transfer settings, plus structural and
-      MaxTransfer diagnostics.
-
-  fatso-inspect devicenode
-      Inspect an AmigaDOS DeviceNode.
-
-  fatso-inspect filesystems
-      Inspect FileSystem.resource.
-
-  fatso-inspect volumes
-      Inspect the DOS volume list.
-
-  fatso-fstest
-      AmigaDOS filesystem regression test suite.
-
-  fatso-wbtest trace
-      Workbench-style lock and rename trace.
-
-  fatso-check
-      Recommended read-only first-line health check.  It verifies handler
-      identity, root lock/examine, and volume information, then reports the
-      handler release, FAT/exFAT type, validation state, media class, block
-      range, selected high-offset paths, latest I/O, capabilities, fallback
-      count, MaxTransfer, effective transfer-buffer size, Mask/alignment,
-      memory types, block size, unit, device flags, media-change capabilities,
-      and automatic/explicit/strict legacy-removable policy.  It performs no
-      writes or handler-side file logging.
-      The test-only make test-device target also builds small standalone
-      fatso-devproxy and fatso-iostatus tools for 2 MiB test systems that
-      cannot load a grouped diagnostic after the handler has mounted.
+{{include shared/diagnostic-tools.guide.inc}}
 
 Examples
 

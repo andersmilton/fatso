@@ -1,0 +1,587 @@
+; $VER: Install-fatso-complete 0.1-alpha11 (16.08.2026)
+; Commodore Installer script for the combined Fatso distribution ADF.
+
+(set @default-dest "")
+(set #action 0)
+(set #components 1)
+(set #cfd-cpu 0)
+(set #examples 0)
+(set #monitor-choice 0)
+(set #remove-components 1)
+(set #disable-monitor 1)
+(set #docs-dest "SYS:Documentation/Fatso")
+(if (<> (getassign "HELP" "a") "")
+  (set #docs-dest "HELP:Fatso"))
+
+(welcome
+  "This disk contains the Fatso filesystem, its diagnostic commands, optional "
+  "test infrastructure, and the maintained third-party compactflash.device 1.44. "
+  "Safe defaults install production Fatso without changing startup. On PCMCIA "
+  "systems the CompactFlash driver and helper are also selected automatically.")
+
+(complete 0)
+
+(set #pcmcia-result
+  (run "Tools/HasPCMCIA QUIET"
+    (prompt "Checking whether this Amiga has a PCMCIA slot.")
+    (help
+      "Runs HasPCMCIA from the distribution media. A detected PCMCIA slot "
+      "selects compactflash.device by default and installs the probe with it.")
+    (safe)))
+
+(if (= #pcmcia-result 0)
+  (set #components 17)
+  (set #components 1))
+
+(if (> @user-level 0)
+  (set #action
+    (askchoice
+      (prompt "What would you like to do?")
+      (help
+        "Install or update lets you select production, diagnostic, and optional "
+        "components. Remove deletes selected Fatso-owned files. The third-party "
+        "compactflash.device is never removed automatically.")
+      (choices "Install or update components" "Remove Fatso components")
+      (default 0)))
+)
+
+(if (= #action 0)
+(
+  (if (> @user-level 0)
+    (set #components
+      (askoptions
+        (prompt "Which components should be installed or updated?")
+        (help
+          "Production Fatso is selected by default; diagnostics, test infrastructure, "
+          "and documentation are optional. compactflash.device 1.44 is also selected "
+          "when this Amiga has a PCMCIA slot. Its CPU tier is chosen on the next page; "
+          "HasPCMCIA is installed automatically with it on detected PCMCIA systems.")
+        (choices
+          "Fatso filesystem handler and tools"
+          "Fatso diagnostic commands"
+          "Fatso AmigaGuide documentation"
+          "Experimental fatso-test.device and NSDTEST"
+          "Third-party compactflash.device (V1.44)")
+        (default #components)))
+  )
+
+  (if (<> (BITAND #components 16) 0)
+    (if (> @user-level 0)
+      (set #cfd-cpu
+        (askchoice
+          (prompt "Which compactflash.device CPU tier should be installed?")
+          (help
+            "The 68000 build runs on stock A600 systems and all later 68k CPUs. "
+            "The 68020+ build is optimized for stock A1200 and accelerated "
+            "systems. Both are the full debug-capable 1.44 build; serial output "
+            "is enabled only when the DOSDriver uses Flags=8.")
+          (choices
+            "68000-compatible (A600 and all later 68k CPUs)"
+            "68020+ optimized (A1200 and accelerators)")
+          (default 0)))
+    )
+  )
+
+  (if (AND (> @user-level 0) (<> (BITAND #components 4) 0))
+  (
+    (set #docs-dest
+      (askdir
+        (prompt "Where should the Fatso documentation be installed?")
+        (help
+          "HELP: is the usual AmigaGuide search location when that assign exists. "
+          "SYS:Documentation/Fatso is used as the fallback. You may choose another drawer. "
+          "Workbench 2.0 requires a separate AmigaGuide viewer; MultiView is not included.")
+        (default #docs-dest)
+        (newpath)))
+  ))
+
+  (if (<> (BITAND #components 1) 0)
+  (
+    (if (> @user-level 0)
+    (
+      (set #examples
+        (askoptions
+          (prompt "Which optional DOSDriver examples should be installed?")
+          (help
+            "Most users should leave these choices off. Static DOSDrivers must be "
+            "checked for the target device and unit before use. Subdrawer entries "
+            "are not mounted automatically.")
+          (choices
+            "Raw/superfloppy examples in DEVS:DOSDrivers"
+            "Fixed-offset MBR examples in DEVS:DOSDrivers/MBR"
+            "Reference configurations in DEVS:DOSDrivers/Examples")
+          (default 0)))
+      (if (<> (BITAND #components 16) 0)
+        (set #monitor-choice
+          (askchoice
+            (prompt "Configure automatic CompactFlash monitoring at startup?")
+            (help
+              "The default leaves S:User-Startup unchanged. MBR and RDB choices add "
+              "or replace Fatso's managed FATSO-MONITOR block for "
+              "compactflash.device unit 0. Do not also enable a static CF0 entry for "
+              "the same writable partition. Remove deletes Fatso's entire managed section.")
+            (choices
+              "Do not change S:User-Startup"
+              "Monitor compactflash.device unit 0 as MBR"
+              "Monitor compactflash.device unit 0 as RDB"
+              "Remove Fatso's managed monitor entry")
+            (default 0)))
+      )
+    ))
+
+    (transcript "Installing the production Fatso handler and tools.")
+    (complete 10)
+
+    (copyfiles
+      (prompt "Installing the Fatso filehandler in L:.")
+      (help
+        "L:fatso is the filesystem handler referenced by Fatso DOSDrivers and "
+        "by dynamically mounted Fatso volumes.")
+      (source "L/fatso")
+      (dest "L:")
+      (optional "force" "askuser"))
+    (copyfiles
+      (prompt "Installing the production Fatso commands in C:.")
+      (help
+        "Installs fatso-format, fatso-mount, and fatso-monitor. The fatso-mount "
+        "Workbench icon is installed with the command.")
+      (source "C")
+      (dest "C:")
+      (choices "fatso-format" "fatso-mount" "fatso-monitor")
+      (files)
+      (infos)
+      (noposition)
+      (optional "force" "askuser"))
+
+    (if (= #monitor-choice 1)
+      (startup "FATSO-MONITOR"
+        (prompt "Adding automatic MBR CompactFlash monitoring.")
+        (help
+          "Adds an asynchronous fatso-monitor command to S:User-Startup. It scans "
+          "compactflash.device unit 0 as MBR at boot and after media insertion.")
+        (command "Run >NIL: C:fatso-monitor mbr compactflash.device 0")
+        (confirm))
+    )
+    (if (= #monitor-choice 2)
+      (startup "FATSO-MONITOR"
+        (prompt "Adding automatic RDB CompactFlash monitoring.")
+        (help
+          "Adds an asynchronous fatso-monitor command to S:User-Startup. RDB mode "
+          "imports filesystem metadata and code from media; use only trusted cards.")
+        (command "Run >NIL: C:fatso-monitor rdb compactflash.device 0")
+        (confirm))
+    )
+    (if (= #monitor-choice 3)
+      (startup "FATSO-MONITOR"
+        (prompt "Removing automatic Fatso monitoring from User-Startup.")
+        (help
+          "Removes Fatso's entire managed FATSO-MONITOR section from S:User-Startup. "
+          "It does not stop a fatso-monitor process that is already running.")
+        (command)
+        (confirm))
+    )
+
+    (if (<> (BITAND #examples 1) 0)
+    (
+      (copyfiles
+        (prompt "Installing raw and superfloppy DOSDriver examples.")
+        (help
+          "These entries are examples. Check Device, Unit, geometry, and other "
+          "settings before mounting them. They are installed with Activate=0.")
+        (source "DOSDrivers")
+        (dest "DEVS:DOSDrivers")
+        (choices "FAT12" "FAT16" "FAT32" "EXFAT")
+        (files)
+        (optional "force" "askuser"))
+    ))
+
+    (if (<> (BITAND #examples 2) 0)
+    (
+      (copyfiles
+        (prompt "Installing fixed-offset MBR DOSDriver examples.")
+        (help
+          "These example entries use fixed partition offsets and must be adapted "
+          "to the target disk. The MBR subdrawer prevents automatic mounting.")
+        (source "DOSDrivers/MBR")
+        (dest "DEVS:DOSDrivers/MBR")
+        (all)
+        (infos)
+        (noposition)
+        (optional "force" "askuser"))
+    ))
+
+    (if (<> (BITAND #examples 4) 0)
+    (
+      (copyfiles
+        (prompt "Installing reference DOSDriver configurations.")
+        (help
+          "Includes CF0 and general mount examples in a non-auto-mounted "
+          "Examples subdrawer. Review Device and Unit before use.")
+        (source "DOSDrivers/Examples")
+        (dest "DEVS:DOSDrivers/Examples")
+        (all)
+        (infos)
+        (noposition)
+        (optional "force" "askuser"))
+    ))
+  ))
+
+  (if (<> (BITAND #components 2) 0)
+  (
+    (complete 45)
+    (copyfiles
+      (prompt "Installing the Fatso diagnostic commands in C:.")
+      (help
+        "Installs fatso-diag, fatso-check, fatso-fstest, fatso-devtest, "
+        "fatso-inspect, and fatso-wbtest. The fatso-diag icon is included. Some "
+        "tests can modify media; read fatso-diag.guide before using them.")
+      (source "C")
+      (dest "C:")
+      (choices "fatso-diag" "fatso-check" "fatso-fstest" "fatso-devtest" "fatso-inspect" "fatso-wbtest")
+      (files)
+      (infos)
+      (noposition)
+      (optional "force" "askuser"))
+  ))
+
+  (if (<> (BITAND #components 16) 0)
+  (
+    (complete 65)
+    (if (= #cfd-cpu 0)
+      (copylib
+        (prompt "Installing compactflash.device 1.44 for 68000+ in DEVS:.")
+        (help
+          "Installs the 68000-compatible build. Version checking "
+          "preserves a newer installed driver. Reboot before relying on it.")
+        (source "Drivers/cfd/68000/compactflash.device")
+        (dest "DEVS:")
+        (optional "force" "askuser"))
+    )
+    (if (= #cfd-cpu 1)
+      (copylib
+        (prompt "Installing compactflash.device 1.44 for 68020+ in DEVS:.")
+        (help
+          "Installs the 68020+ build for A1200 and accelerated "
+          "A600 systems. Version checking preserves a newer installed driver. Reboot "
+          "before relying on it.")
+        (source "Drivers/cfd/68020/compactflash.device")
+        (dest "DEVS:")
+        (optional "force" "askuser"))
+    )
+  ))
+
+  (if (AND (<> (BITAND #components 16) 0) (= #pcmcia-result 0))
+  (
+    (complete 70)
+    (copyfiles
+      (prompt "Installing HasPCMCIA in C:.")
+      (help
+        "Installs the MIT-licensed PCMCIA capability probe alongside "
+        "compactflash.device on detected PCMCIA systems.")
+      (source "Tools/HasPCMCIA")
+      (dest "C:")
+      (optional "force" "askuser"))
+  ))
+
+  (if (<> (BITAND #components 8) 0)
+  (
+    (complete 75)
+    (copyfiles
+      (prompt "Installing the experimental Fatso test device in DEVS:.")
+      (help
+        "fatso-test.device emulates selected NSD64 and ETD64 behaviors for "
+        "controlled regression tests. It must not be used as a production "
+        "storage driver.")
+      (source "DEVS/fatso-test.device")
+      (dest "DEVS:")
+      (optional "force" "askuser"))
+    (copyfiles
+      (prompt "Installing the NSDTEST mount entry in an Experimental subdrawer.")
+      (help
+        "NSDTEST is deliberately placed below DEVS:DOSDrivers/Experimental, "
+        "where normal startup mounting does not scan it. Inspect and invoke it "
+        "manually only when running the documented proxy tests.")
+      (source "DOSDrivers/Experimental/NSDTEST")
+      (dest "DEVS:DOSDrivers/Experimental")
+      (optional "force" "askuser"))
+  ))
+
+  (if (<> (BITAND #components 4) 0)
+  (
+    (if (NOT (exists #docs-dest))
+      (makedir #docs-dest
+        (prompt "Creating the documentation drawer.")
+        (help "Creates the selected drawer and any missing parent drawers.")
+        (infos))
+    )
+    (copyfiles
+      (prompt "Installing fatso.guide.")
+      (help "Copies the selected AmigaGuide manual to the documentation drawer.")
+      (source "fatso.guide")
+      (dest #docs-dest)
+        (infos)
+        (noposition)
+      (optional "force" "askuser"))
+    (copyfiles
+      (prompt "Installing fatso-diag.guide.")
+      (help "Copies the selected AmigaGuide manual to the documentation drawer.")
+      (source "fatso-diag.guide")
+      (dest #docs-dest)
+        (infos)
+        (noposition)
+      (optional "force" "askuser"))
+  ))
+
+  (complete 100)
+  (exit
+    "Selected components are installed. Startup changes apply after reboot. "
+    "Read fatso.guide and fatso-diag.guide before configuring media or tests.")
+)
+(
+  (if (> @user-level 0)
+  (
+    (set #remove-components
+      (askoptions
+        (prompt "Which Fatso components should be removed?")
+        (help
+          "Production files are selected by default. Diagnostics, test infrastructure, "
+          "and examples are separate. compactflash.device and its HasPCMCIA helper "
+          "are always left installed.")
+        (choices
+          "Production Fatso handler and tools"
+          "Fatso diagnostic commands"
+          "Experimental fatso-test.device and NSDTEST"
+          "Known Fatso DOSDriver example files"
+          "Installed AmigaGuide documentation")
+        (default 1)))
+    (set #disable-monitor
+      (askbool
+        (prompt "Remove Fatso's managed User-Startup monitor section?")
+        (help
+          "Recommended. This removes the complete FATSO-MONITOR section from "
+          "S:User-Startup. It does not stop a running monitor.")
+        (default 1)))
+  ))
+
+  (transcript
+    "Removing selected Fatso components. Stop running fatso-monitor processes "
+    "first with Status and Break <process> C.")
+  (complete 5)
+
+  (if (AND (> @user-level 0) (<> (BITAND #remove-components 16) 0))
+  (
+    (set #docs-dest
+      (askdir
+        (prompt "Where should the Fatso documentation be removed from?")
+        (help
+          "HELP: is the usual AmigaGuide search location when that assign exists. "
+          "SYS:Documentation/Fatso is used as the fallback. You may choose another drawer. "
+          "Workbench 2.0 requires a separate AmigaGuide viewer; MultiView is not included.")
+        (default #docs-dest)
+        (newpath)))
+  ))
+
+  (if #disable-monitor
+  (
+    (startup "FATSO-MONITOR"
+      (prompt "Removing automatic Fatso monitoring from User-Startup.")
+      (help
+        "Removes Fatso's entire managed FATSO-MONITOR section from S:User-Startup. "
+        "It does not stop a fatso-monitor process that is already running.")
+      (command)
+      (confirm))
+  ))
+
+  (if (<> (BITAND #remove-components 1) 0)
+  (
+    (if (exists "L:fatso")
+      (delete "L:fatso"
+        (prompt "Removing L:fatso.")
+        (help "Removes the installed Fatso filehandler program.")
+        (optional "force" "askuser"))
+    )
+    (if (exists "C:fatso-format")
+      (delete "C:fatso-format"
+        (prompt "Removing C:fatso-format.")
+        (help "Removes the installed Fatso formatting command.")
+        (optional "force" "askuser"))
+    )
+    (if (exists "C:fatso-mount")
+      (delete "C:fatso-mount"
+        (prompt "Removing C:fatso-mount and its icon.")
+        (help "Removes the installed Fatso mounting command and matching icon.")
+        (infos)
+        (optional "force" "askuser"))
+    )
+    (if (exists "C:fatso-monitor")
+      (delete "C:fatso-monitor"
+        (prompt "Removing C:fatso-monitor.")
+        (help
+          "Stop every running fatso-monitor process before removal. Use Status "
+          "to find its process number, then Break <process> C.")
+        (optional "force" "askuser"))
+    )
+  ))
+
+  (complete 40)
+
+  (if (<> (BITAND #remove-components 2) 0)
+  (
+    (if (exists "C:fatso-diag")
+      (delete "C:fatso-diag"
+        (prompt "Removing C:fatso-diag and its icon.")
+        (help "Removes the diagnostic command index and matching icon.")
+        (infos)
+        (optional "force" "askuser"))
+    )
+    (if (exists "C:fatso-check")
+      (delete "C:fatso-check"
+        (prompt "Removing C:fatso-check.")
+        (help "Removes only the named installed diagnostic command.")
+        (optional "force" "askuser"))
+    )
+    (if (exists "C:fatso-fstest")
+      (delete "C:fatso-fstest"
+        (prompt "Removing C:fatso-fstest.")
+        (help "Removes only the named installed diagnostic command.")
+        (optional "force" "askuser"))
+    )
+    (if (exists "C:fatso-devtest")
+      (delete "C:fatso-devtest"
+        (prompt "Removing C:fatso-devtest.")
+        (help "Removes only the named installed diagnostic command.")
+        (optional "force" "askuser"))
+    )
+    (if (exists "C:fatso-inspect")
+      (delete "C:fatso-inspect"
+        (prompt "Removing C:fatso-inspect.")
+        (help "Removes only the named installed diagnostic command.")
+        (optional "force" "askuser"))
+    )
+    (if (exists "C:fatso-wbtest")
+      (delete "C:fatso-wbtest"
+        (prompt "Removing C:fatso-wbtest.")
+        (help "Removes only the named installed diagnostic command.")
+        (optional "force" "askuser"))
+    )
+  ))
+
+  (complete 65)
+
+  (if (<> (BITAND #remove-components 4) 0)
+  (
+    (if (exists "DEVS:fatso-test.device")
+      (delete "DEVS:fatso-test.device"
+        (prompt "Removing the experimental Fatso test device.")
+        (help "Removes only DEVS:fatso-test.device.")
+        (optional "force" "askuser"))
+    )
+    (if (exists "DEVS:DOSDrivers/Experimental/NSDTEST")
+      (delete "DEVS:DOSDrivers/Experimental/NSDTEST"
+        (prompt "Removing the experimental NSDTEST entry.")
+        (help "Removes only the named NSDTEST file, not its containing drawer.")
+        (optional "force" "askuser"))
+    )
+  ))
+
+  (if (<> (BITAND #remove-components 8) 0)
+  (
+    (if (exists "DEVS:DOSDrivers/FAT12")
+      (delete "DEVS:DOSDrivers/FAT12"
+        (prompt "Removing the FAT12 DOSDriver example.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (optional "force" "askuser"))
+    )
+    (if (exists "DEVS:DOSDrivers/FAT16")
+      (delete "DEVS:DOSDrivers/FAT16"
+        (prompt "Removing the FAT16 DOSDriver example.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (optional "force" "askuser"))
+    )
+    (if (exists "DEVS:DOSDrivers/FAT32")
+      (delete "DEVS:DOSDrivers/FAT32"
+        (prompt "Removing the FAT32 DOSDriver example.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (optional "force" "askuser"))
+    )
+    (if (exists "DEVS:DOSDrivers/EXFAT")
+      (delete "DEVS:DOSDrivers/EXFAT"
+        (prompt "Removing the EXFAT DOSDriver example.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (optional "force" "askuser"))
+    )
+    (if (exists "DEVS:DOSDrivers/MBR/MBR12")
+      (delete "DEVS:DOSDrivers/MBR/MBR12"
+        (prompt "Removing the MBR12 DOSDriver example and its icon.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (infos)
+        (optional "force" "askuser"))
+    )
+    (if (exists "DEVS:DOSDrivers/MBR/MBR16")
+      (delete "DEVS:DOSDrivers/MBR/MBR16"
+        (prompt "Removing the MBR16 DOSDriver example and its icon.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (infos)
+        (optional "force" "askuser"))
+    )
+    (if (exists "DEVS:DOSDrivers/MBR/MBR32")
+      (delete "DEVS:DOSDrivers/MBR/MBR32"
+        (prompt "Removing the MBR32 DOSDriver example and its icon.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (infos)
+        (optional "force" "askuser"))
+    )
+    (if (exists "DEVS:DOSDrivers/MBR/MBREXF")
+      (delete "DEVS:DOSDrivers/MBR/MBREXF"
+        (prompt "Removing the MBREXF DOSDriver example and its icon.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (infos)
+        (optional "force" "askuser"))
+    )
+    (if (exists "DEVS:DOSDrivers/Examples/fatso.mount.example")
+      (delete "DEVS:DOSDrivers/Examples/fatso.mount.example"
+        (prompt "Removing the fatso.mount reference example and its icon.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (infos)
+        (optional "force" "askuser"))
+    )
+    (if (exists "DEVS:DOSDrivers/Examples/fatso-hdf.mount.example")
+      (delete "DEVS:DOSDrivers/Examples/fatso-hdf.mount.example"
+        (prompt "Removing the fatso-hdf.mount reference example and its icon.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (infos)
+        (optional "force" "askuser"))
+    )
+    (if (exists "DEVS:DOSDrivers/Examples/CF0")
+      (delete "DEVS:DOSDrivers/Examples/CF0"
+        (prompt "Removing the CF0 reference example and its icon.")
+        (help "Removes this installed example and, where applicable, its matching icon.")
+        (infos)
+        (optional "force" "askuser"))
+    )
+  ))
+
+  (if (<> (BITAND #remove-components 16) 0)
+  (
+    (if (exists (tackon #docs-dest "fatso.guide"))
+      (delete (tackon #docs-dest "fatso.guide")
+        (prompt "Removing fatso.guide from the documentation drawer.")
+        (help "Removes only this installed Fatso manual and its matching icon, if present.")
+          (infos)
+        (optional "force" "askuser"))
+    )
+    (if (exists (tackon #docs-dest "fatso-diag.guide"))
+      (delete (tackon #docs-dest "fatso-diag.guide")
+        (prompt "Removing fatso-diag.guide from the documentation drawer.")
+        (help "Removes only this installed Fatso manual and its matching icon, if present.")
+          (infos)
+        (optional "force" "askuser"))
+    )
+  ))
+
+  (complete 100)
+  (exit
+    "Selected Fatso components were removed. DEVS:compactflash.device and "
+    "C:HasPCMCIA were left installed for independent use.")
+)
+)
