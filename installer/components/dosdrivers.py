@@ -84,16 +84,16 @@ def remove(*, include_references: bool) -> str:
     specs.extend(
         (
             f"DEVS:DOSDrivers/MBR/{name}",
-            f"Removing the {name} DOSDriver example and its icon.",
+            f"Removing the {name} DOSDriver example.",
             True,
         )
         for name in MBR_NAMES
     )
     if include_references:
         descriptions = (
-            "Removing the fatso.mount reference example and its icon.",
-            "Removing the fatso-hdf.mount reference example and its icon.",
-            "Removing the CF0 reference example and its icon.",
+            "Removing the fatso.mount reference example.",
+            "Removing the fatso-hdf.mount reference example.",
+            "Removing the CF0 reference example.",
         )
         specs.extend(
             (

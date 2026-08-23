@@ -28,8 +28,8 @@ def install() -> str:
         prompt="Installing the Fatso diagnostic commands in C:.",
         help=(
             "Installs fatso-diag, fatso-check, fatso-fstest, fatso-devtest, ",
-            "fatso-inspect, and fatso-wbtest. The fatso-diag icon is included. Some ",
-            "tests can modify media; read fatso-diag.guide before using them.",
+            "fatso-inspect, and fatso-wbtest. Some ",
+            "tests can modify media; read Fatso Diag. Manual before using them.",
         ),
         source="C",
         dest="C:",
@@ -47,8 +47,8 @@ def remove() -> str:
     specs = (
         (
             "C:fatso-diag",
-            "Removing C:fatso-diag and its icon.",
-            ("Removes the diagnostic command index and matching icon.",),
+            "Removing C:fatso-diag.",
+            ("Removes the diagnostic command.",),
             True,
             False,
         ),

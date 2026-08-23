@@ -46,7 +46,7 @@
     (set #install-docs
       (askbool
         (prompt "Install the Fatso diagnostic manual?")
-        (help "Copies fatso-diag.guide to a documentation drawer you choose.")
+        (help "Copies Fatso Diag. Manual to a documentation drawer you choose.")
         (default 0)))
   )
 
@@ -70,8 +70,8 @@
     (prompt "Installing the Fatso diagnostic commands in C:.")
     (help
       "Installs fatso-diag, fatso-check, fatso-fstest, fatso-devtest, "
-      "fatso-inspect, and fatso-wbtest. The fatso-diag icon is included. Some "
-      "tests can modify media; read fatso-diag.guide before using them.")
+      "fatso-inspect, and fatso-wbtest. Some "
+      "tests can modify media; read Fatso Diag. Manual before using them.")
     (source "C")
     (dest "C:")
     (choices "fatso-diag" "fatso-check" "fatso-fstest" "fatso-devtest" "fatso-inspect" "fatso-wbtest")
@@ -113,9 +113,9 @@
         (infos))
     )
     (copyfiles
-      (prompt "Installing fatso-diag.guide.")
+      (prompt "Installing Fatso Diag. Manual.")
       (help "Copies the selected AmigaGuide manual to the documentation drawer.")
-      (source "fatso-diag.guide")
+      (source "Fatso Diag. Manual")
       (dest #docs-dest)
         (infos)
         (noposition)
@@ -140,7 +140,7 @@
     (set #remove-docs
       (askbool
         (prompt "Also remove the installed diagnostic manual?")
-        (help "Choose the drawer used when fatso-diag.guide was installed.")
+        (help "Choose the drawer used when Fatso Diag. Manual was installed.")
         (default 0)))
   )
 
@@ -162,8 +162,8 @@
 
   (if (exists "C:fatso-diag")
     (delete "C:fatso-diag"
-      (prompt "Removing C:fatso-diag and its icon.")
-      (help "Removes the diagnostic command index and matching icon.")
+      (prompt "Removing C:fatso-diag.")
+      (help "Removes the diagnostic command.")
       (infos)
       (optional "force" "askuser"))
   )
@@ -218,10 +218,10 @@
 
   (if #remove-docs
   (
-    (if (exists (tackon #docs-dest "fatso-diag.guide"))
-      (delete (tackon #docs-dest "fatso-diag.guide")
-        (prompt "Removing fatso-diag.guide from the documentation drawer.")
-        (help "Removes only this installed Fatso manual and its matching icon, if present.")
+    (if (exists (tackon #docs-dest "Fatso Diag. Manual"))
+      (delete (tackon #docs-dest "Fatso Diag. Manual")
+        (prompt "Removing Fatso Diag. Manual from the documentation drawer.")
+        (help "Removes only this installed Fatso manual, if present.")
           (infos)
         (optional "force" "askuser"))
     )

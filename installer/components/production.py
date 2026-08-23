@@ -19,10 +19,10 @@ COMMANDS = ("fatso-format", "fatso-mount", "fatso-monitor")
 def install_actions(*, combined_commands: bool) -> tuple[str, ...]:
     """Return production copy forms from one shared component definition."""
     handler = copyfiles(
-        prompt="Installing the Fatso filehandler in L:.",
+        prompt="Installing the Fatso filesystem handler in L:.",
         help=(
             "L:fatso is the filesystem handler referenced by Fatso DOSDrivers and ",
-            "by dynamically mounted Fatso volumes.",
+            "by dynamically mounted FAT12, FAT16, FAT32 and exFAT volumes.",
         ),
         source="L/fatso",
         dest="L:",
@@ -32,8 +32,7 @@ def install_actions(*, combined_commands: bool) -> tuple[str, ...]:
         commands = copyfiles(
             prompt="Installing the production Fatso commands in C:.",
             help=(
-                "Installs fatso-format, fatso-mount, and fatso-monitor. The fatso-mount ",
-                "Workbench icon is installed with the command.",
+                "Installs fatso-format, fatso-mount, and fatso-monitor.",
             ),
             source="C",
             dest="C:",
@@ -62,7 +61,7 @@ def install_actions(*, combined_commands: bool) -> tuple[str, ...]:
             prompt="Installing fatso-mount in C:.",
             help=(
                 "fatso-mount discovers and mounts FAT/exFAT media, including partitions ",
-                "inside PC MBR disks. Its Workbench icon is installed with it.",
+                "inside PC MBR disks.",
             ),
             source="C/fatso-mount",
             dest="C:",
@@ -108,7 +107,7 @@ def remove_actions() -> tuple[str, ...]:
         (
             "C:fatso-mount",
             "Removing C:fatso-mount and its icon.",
-            ("Removes the installed Fatso mounting command and matching icon.",),
+            ("Removes the installed Fatso mounting command.",),
             True,
         ),
         (

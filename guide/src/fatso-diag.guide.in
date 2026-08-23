@@ -21,12 +21,11 @@ single combined Installer.
 @TOC MAIN
 Installing diagnostics
 
-Extract the diagnostic archive and double-click the Install-fatso-diag
-Project icon.
+Extract the diagnostic archive and double-click the Project named Install Fatso Diag.
 {{include shared/installer-prerequisite.guide.inc}}
 For Shell-based testing, use:
 
-  Installer Install-fatso-diag \
+  Installer "Install Fatso Diag." \
     "Fatso diagnostics 0.1-alpha11" AVERAGE AVERAGE
 
 Choose Install or update Fatso diagnostics.  The safe default copies only:
@@ -38,7 +37,7 @@ Choose Install or update Fatso diagnostics.  The safe default copies only:
   C:fatso-inspect
   C:fatso-wbtest
 
-The fatso-diag.guide manual is a separate unchecked option.  When selected,
+The Fatso Diag. Manual is a separate unchecked option.  When selected,
 Installer asks for a destination, preferring HELP:Fatso when HELP: exists and
 otherwise suggesting SYS:Documentation/Fatso.  Removal can target the same
 drawer later.  Workbench 2.0 does not include MultiView and therefore needs a
@@ -125,8 +124,8 @@ and places NSDTEST in a non-auto-mounted Experimental subdrawer.
 @TOC MAIN
 Diagnostic archive contents
 
-  Install-fatso-diag
-  Install-fatso-diag.info
+  Install Fatso Diag.
+  Install Fatso Diag..info
   C/fatso-diag
   C/fatso-check
   C/fatso-fstest
@@ -135,7 +134,7 @@ Diagnostic archive contents
   C/fatso-wbtest
   DEVS/fatso-test.device
   DOSDrivers/Experimental/NSDTEST
-  fatso-diag.guide
+  Fatso Diag. Manual
   VERSION
   LICENSE
   THIRD_PARTY_NOTICES

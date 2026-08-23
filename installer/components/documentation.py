@@ -59,7 +59,7 @@ def _delete(filename: str, *, infos: bool) -> str:
     infos_clause = "\n    (infos)" if infos else ""
     delete = f"""(delete {path}
   (prompt \"Removing {filename} from the documentation drawer.\")
-  (help \"Removes only this installed Fatso manual and its matching icon, if present.\"){infos_clause}
+  (help \"Removes only this installed Fatso manual, if present.\"){infos_clause}
   (optional \"force\" \"askuser\"))"""
     return f"(if (exists {path})\n{indent(delete, 2)}\n)"
 

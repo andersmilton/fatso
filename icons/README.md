@@ -1,24 +1,23 @@
-# Fatso Workbench icons
+# Fatso Workbench icon artwork
 
-These are classic two-bitplane, four-pen Amiga Workbench icons with distinct
-normal and selected images.
+`icons/` contains the six authored, classic Amiga Workbench icon assets. Release-specific icon types, names, positions, drawer geometry, Default Tools, and Tool Types are generated under `build/generated/icons/`; generated derivatives are not kept in this directory.
 
-| File | Subject |
+| File | Use |
 | --- | --- |
-| `fatso.info` | Fatso filesystem driver: floppy/volume with a large F |
-| `fatso-diag.info` | Diagnostic package: magnifier |
-| `Install-fatso.info` | Production Installer Project using Fatso artwork |
-| `Install-fatso-diag.info` | Diagnostic Installer Project using diagnostic artwork |
-| `Install-fatso-complete.info` | Combined ADF Installer Project using Fatso artwork |
+| `Fatso.info` | General Fatso artwork for the production drawer and `fatso-mount` |
+| `Fatso Diagnostics.info` | Diagnostic drawer and command artwork |
+| `Fatso Installer.info` | Production and complete Installer artwork; complete ADF disk artwork |
+| `Fatso Diag. Installer.info` | Diagnostic Installer artwork |
+| `FatsoToolBox.info` | Reserved for the future FatsoToolBox GUI partitioner/formatter |
+| `FatsoToolBox Installer.info` | Reserved for the future FatsoToolBox Installer |
 
-Regenerate the Installer Project icons from the repository root with:
+Generate and validate all release derivatives from the repository root with:
 
 ```sh
-python3 tools/make_installer_icons.py icons
+python3 tools/make_installer_icons.py build/generated/icons
+python3 tools/make_installer_icons.py --validate-only
 ```
 
-The Installer Project icons retain Fatso-owned artwork and add `Installer` as
-the Default Tool plus the standard `APPNAME`, `MINUSER`, and `DEFUSER` Tool
-Types. They do not redistribute Commodore/ESCOM's separately licensed
-Installer icon or executable. The native `fatso.info` and `fatso-diag.info`
-artwork is maintained directly on the final bitplane grid.
+The generated Installer Project icons use `Installer` as their Default Tool and include `APPNAME`, `MINUSER`, and `DEFUSER` Tool Types. Package-specific manual sidecars preserve the distinct complete-ADF and LHA drawer layouts. The generated `fatso-mount.info` retains the supported Workbench launch settings for `MODE`, `TYPE`, `DEVICE`, `UNIT`, `SECTORS`, `FLAGS`, `PREFIX`, and `HANDLER`.
+
+No Commodore/ESCOM icon or executable is redistributed.

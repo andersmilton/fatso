@@ -651,21 +651,21 @@ The examples use `DosType = 0x4d534400` (`ID_MSDOS_DISK`, `MSD\0`). If you alrea
 
 ## Documentation
 
-`guide/generated/fatso.guide` is the generated AmigaGuide manual covering installation, mounting, MBR scanning, formatting, diagnostics, DOSDriver fields, Workbench notes, and troubleshooting. Shared source sections live under `guide/src/` and are rendered with `tools/make_guides.py`. In the release archive it is copied to the archive root as `fatso.guide`; on AmigaOS, open it with AmigaGuide or MultiView, for example:
+`guide/generated/fatso.guide` is the generated AmigaGuide manual covering installation, mounting, MBR scanning, formatting, diagnostics, DOSDriver fields, Workbench notes, and troubleshooting. Shared source sections live under `guide/src/` and are rendered with `tools/make_guides.py`. In the release archive it is copied to the archive root as `Fatso Manual`; on AmigaOS, open it with AmigaGuide or MultiView, for example:
 
 ```text
-MultiView fatso.guide
+MultiView "Fatso Manual"
 ```
 
 Workbench 2.0 does not include MultiView, so it requires a compatible third-party AmigaGuide viewer. The Fatso distributions include the manuals and their icons, but do not redistribute a viewer.
 
-Workbench `.info` sidecar icons are included for both generated manuals and the mount examples. The source tree keeps the `fatso-mount.info` Tool icon in `icons/`; the release archive installs it as `C/fatso-mount.info`. Edit its Tool Types with Workbench `Information...` to configure `MODE=SCAN`, `TYPE=MBR|RDB`, `DEVICE`, `UNIT`, `SECTORS`, `FLAGS`, `PREFIX`, or `HANDLER` for Workbench-launched scans.
+Workbench `.info` sidecar icons are included for both generated manuals and the mount examples. The authored icon artwork lives under `icons/`; release-specific Drawer, Tool, Project, and Disk icons are generated under `build/generated/icons/`. The production archive installs the Fatso Tool artwork as `C/fatso-mount.info`. Edit its Tool Types with Workbench `Information...` to configure `MODE=SCAN`, `TYPE=MBR|RDB`, `DEVICE`, `UNIT`, `SECTORS`, `FLAGS`, `PREFIX`, or `HANDLER` for Workbench-launched scans.
 
 ## Installing from a release archive
 
-The production archive is `dist/fatso-<version>.lha`. It contains `fatso.guide`, the `Install-fatso` Commodore Installer script and Project icon, `L/fatso`, `C/fatso-format`, `C/fatso-mount`, `C/fatso-monitor`, Workbench icons, and example `DOSDrivers/` entries. Diagnostics are released separately as `dist/fatso-diag-<version>.lha`, containing its own `Install-fatso-diag` Installer entry point, the diagnostic command suite, test-only `fatso-test.device`, experimental `NSDTEST` entry, and `fatso-diag.guide` with its Workbench icon.
+The production archive is `dist/fatso-<version>.lha`. It contains `Fatso Manual`, the `Install Fatso` Commodore Installer script and Project icon, `L/fatso`, `C/fatso-format`, `C/fatso-mount`, `C/fatso-monitor`, Workbench icons, and example `DOSDrivers/` entries. Diagnostics are released separately as `dist/fatso-diag-<version>.lha`, containing its own `Install Fatso Diag.` Installer entry point, the diagnostic command suite, test-only `fatso-test.device`, experimental `NSDTEST` entry, and `Fatso Diag. Manual` with its Workbench icon.
 
-A convenience distribution disk is available as `dist/fatso-complete-<version>.adf`. Its single `Install-fatso-complete` project can install production Fatso, diagnostics, optional test infrastructure, and stable `compactflash.device` 1.44 from the maintained `pulchart/cfd` fork. The Installer runs `HasPCMCIA QUIET` from the disk and selects the version-aware driver option by default when AmigaOS exposes `card.resource`; it remains unchecked on machines without that interface, diagnostics remain optional in both cases, and Average or Expert users can override the selections. When the driver is selected, its configuration page uses radio buttons for the compatible 68000 tier or optimized 68020+ tier. On a detected PCMCIA system, `HasPCMCIA` is installed automatically with the driver; Novice mode uses the compatible 68000 build. A newer installed version is preserved, and removal deliberately leaves the driver and helper in place because they may be used independently. The ADF carries the tagged corresponding-source snapshot, LGPL text, and upstream README in `ThirdParty/cfd/`. It does not install the fork's separate experimental automount stack, so removable-media discovery remains under the explicitly selected `fatso-monitor` mode. Neither normal LHA archive contains `compactflash.device`. The ADF is a distribution disk, not a boot disk, and still requires the standard Commodore Installer command on the target system.
+A convenience distribution disk is available as `dist/fatso-complete-<version>.adf`. Its single `Install Fatso` project can install production Fatso, diagnostics, optional test infrastructure, and stable `compactflash.device` 1.44 from the maintained `pulchart/cfd` fork. The Installer runs `HasPCMCIA QUIET` from the disk and selects the version-aware driver option by default when AmigaOS exposes `card.resource`; it remains unchecked on machines without that interface, diagnostics remain optional in both cases, and Average or Expert users can override the selections. When the driver is selected, its configuration page uses radio buttons for the compatible 68000 tier or optimized 68020+ tier. On a detected PCMCIA system, `HasPCMCIA` is installed automatically with the driver; Novice mode uses the compatible 68000 build. A newer installed version is preserved, and removal deliberately leaves the driver and helper in place because they may be used independently. The ADF carries the tagged corresponding-source snapshot, LGPL text, and upstream README in `ThirdParty/cfd/`. It does not install the fork's separate experimental automount stack, so removable-media discovery remains under the explicitly selected `fatso-monitor` mode. Neither normal LHA archive contains `compactflash.device`. The ADF is a distribution disk, not a boot disk, and still requires the standard Commodore Installer command on the target system.
 
 Release targets generate the three final Installer scripts from shared modules under `installer/`, recreate only their own `dist/` staging trees, and preserve emulator images and other retained artifacts under `build/`. Run `make check-installers` to regenerate and structurally validate the scripts.
 
@@ -676,10 +676,10 @@ lha x fatso-0.1-alpha11.lha RAM:
 CD RAM:fatso-0.1-alpha11
 ```
 
-From Workbench, double-click the `Install-fatso` Project icon. It uses the standard Commodore Installer and supports both installation/update and removal. The `Installer` command must be available on the Amiga; Fatso does not redistribute the separately licensed Installer executable. For Shell-based testing, the equivalent invocation is:
+From Workbench, double-click the `Install Fatso` Project icon. It uses the standard Commodore Installer and supports both installation/update and removal. The `Installer` command must be available on the Amiga; Fatso does not redistribute the separately licensed Installer executable. For Shell-based testing, the equivalent invocation is:
 
 ```text
-Installer Install-fatso "Fatso 0.1-alpha11" AVERAGE AVERAGE
+Installer "Install Fatso" "Fatso 0.1-alpha11" AVERAGE AVERAGE
 ```
 
 The safe production default copies only `L:fatso` and the Fatso `C:` tools. AmigaGuide documentation is a separate unchecked option. When selected, Installer asks for a drawer, preferring `HELP:Fatso` when the `HELP:` assign exists and otherwise suggesting `SYS:Documentation/Fatso`. Raw/superfloppy and MBR DOSDriver examples are separate unchecked options because their device names, units, and geometry are site-specific. The MBR examples are installed in `DEVS:DOSDrivers/MBR`, where they are not automatically mounted. For most MBR disks, leave both options off and use `fatso-mount scan mbr` instead.
@@ -811,7 +811,7 @@ The FatFs configuration is size/memory oriented while keeping write, exFAT, LFN,
 
 ## Amiga-side diagnostics and regression tests
 
-Diagnostics are distributed separately in `fatso-diag-<version>.lha`. Its `Install-fatso-diag` Project installs only the six `C:` commands by default. The test-only `fatso-test.device` and `NSDTEST` entry require explicit selection, and `NSDTEST` is placed in `DEVS:DOSDrivers/Experimental` so it is not mounted by the normal startup scan. `fatso-diag` is a small index that points to focused commands:
+Diagnostics are distributed separately in `fatso-diag-<version>.lha`. Its `Install Fatso Diag.` Project installs only the six `C:` commands by default. The test-only `fatso-test.device` and `NSDTEST` entry require explicit selection, and `NSDTEST` is placed in `DEVS:DOSDrivers/Experimental` so it is not mounted by the normal startup scan. `fatso-diag` is a small index that points to focused commands:
 
 ```text
 fatso-check <mountname:>     ; read-only handler/media/I/O-path status

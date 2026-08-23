@@ -123,6 +123,37 @@ def _head(form: list[SExpression]) -> Atom | None:
     return form[0] if form and isinstance(form[0], Atom) else None
 
 
+def _direct_clause(form: list[SExpression], name: str) -> list[SExpression] | None:
+    for child in form[1:]:
+        if isinstance(child, list) and (head := _head(child)) is not None:
+            if head.value.lower() == name.lower():
+                return child
+    return None
+
+
+def _set_expression(
+    roots: list[SExpression], symbol: str, expression_head: str
+) -> list[SExpression]:
+    matches = []
+    for root in roots:
+        for form in _walk(root):
+            head = _head(form)
+            if head is None or head.value.lower() != "set" or len(form) != 3:
+                continue
+            variable, expression = form[1:]
+            if not isinstance(variable, Atom) or variable.value != symbol:
+                continue
+            if not isinstance(expression, list) or (nested_head := _head(expression)) is None:
+                continue
+            if nested_head.value.lower() == expression_head.lower():
+                matches.append(expression)
+    if len(matches) != 1:
+        raise ValueError(
+            f"expected one {expression_head} assignment to {symbol}, got {len(matches)}"
+        )
+    return matches[0]
+
+
 def validate_script(filename: str, source: str) -> None:
     if not source.endswith("\n"):
         raise ValueError(f"{filename}: generated script must end with one newline")
@@ -177,21 +208,38 @@ def validate_all(scripts: dict[str, str]) -> None:
         "(set #components 1)",
         "(default #components)",
         "(set #cfd-cpu 0)",
-        '(prompt "Which compactflash.device CPU tier should be installed?")',
         "(if (<> (BITAND #components 16) 0)\n        (set #monitor-choice",
-        '"68000-compatible (A600 and all later 68k CPUs)"',
-        '"68020+ optimized (A1200 and accelerators)"',
-        '"Fatso AmigaGuide documentation"',
-        '"Experimental fatso-test.device and NSDTEST"',
-        '"Third-party compactflash.device (V1.44)"',
         "(AND (<> (BITAND #components 16) 0) (= #pcmcia-result 0))",
         "(command)",
     )
     for fragment in required_complete_fragments:
         if fragment not in complete:
             raise ValueError(f"Install-fatso-complete lacks required fragment: {fragment}")
+    complete_roots = parse(complete)
+    component_options = _set_expression(complete_roots, "#components", "askoptions")
+    component_choices = _direct_clause(component_options, "choices")
+    component_default = _direct_clause(component_options, "default")
+    if component_choices is None or len(component_choices) != 6:
+        raise ValueError("complete Installer component selector must have five choices")
+    if component_default is None or len(component_default) != 2:
+        raise ValueError("complete Installer component selector must use #components default")
+    component_default_value = component_default[1]
+    if not isinstance(component_default_value, Atom) or component_default_value.value != "#components":
+        raise ValueError("complete Installer component selector must use #components default")
+
+    cfd_choice = _set_expression(complete_roots, "#cfd-cpu", "askchoice")
+    cfd_choices = _direct_clause(cfd_choice, "choices")
+    cfd_default = _direct_clause(cfd_choice, "default")
+    if cfd_choices is None or len(cfd_choices) != 3:
+        raise ValueError("compactflash.device CPU selector must have two radio choices")
+    if cfd_default is None or len(cfd_default) != 2:
+        raise ValueError("compactflash.device CPU selector must have a default")
+    default_value = cfd_default[1]
+    if not isinstance(default_value, Atom) or default_value.value != "0":
+        raise ValueError("compactflash.device CPU selector must default to the 68000 tier")
+
     if complete.index('(run "Tools/HasPCMCIA QUIET"') > complete.index(
-        '(prompt "Which components should be installed or updated?")'
+        "(set #components\n"
     ):
         raise ValueError("HasPCMCIA detection must precede component selection")
     forbidden_complete_fragments = (

@@ -61,7 +61,7 @@ def render_production(version: str) -> str:
 {indent(documentation.defaults(), 8)}
 
         (welcome
-          "Fatso is an AmigaDOS FAT/exFAT filehandler. This procedure can install "
+          "Fatso is an AmigaDOS FAT/exFAT filesystem handler. This procedure can install "
           "or remove the handler and command-line tools. DOSDriver examples are "
           "optional because device names and unit numbers are specific to each system.")
 
@@ -129,7 +129,7 @@ def render_production(version: str) -> str:
     )
     install_body = _script(
         action_chooser,
-        '(transcript "Installing Fatso handler and command-line tools.")\n(complete 10)',
+        '(transcript "Installing the Fatso filesystem handler and command-line tools.")\n(complete 10)',
         handler,
         "(complete 35)",
         formatter,
@@ -144,13 +144,13 @@ def render_production(version: str) -> str:
         _if_group("(<> (BITAND #options 2) 0)", dosdrivers.install_mbr()),
         _if_group(
             "(<> (BITAND #options 4) 0)",
-            documentation.install((("fatso.guide", True),)),
+            documentation.install((("Fatso Manual", True),)),
         ),
         _literal(
             """
             (complete 100)
             (exit
-              "Fatso installation is complete. Read fatso.guide before configuring a "
+              "Fatso installation is complete. Read Fatso Manual before configuring a "
               "static mount. For most MBR media, start with 'fatso-mount scan mbr'.")
             """
         ),
@@ -198,7 +198,7 @@ def render_production(version: str) -> str:
         _literal(
             """
             (transcript
-              "Removing Fatso handler and command-line tools. Stop any running "
+              "Removing the Fatso filesystem handler and command-line tools. Stop any running "
               "fatso-monitor process first with Status and Break <process> C.")
             (complete 5)
             """
@@ -215,7 +215,7 @@ def render_production(version: str) -> str:
         "(complete 75)",
         _if_group("#remove-examples", dosdrivers.remove(include_references=False)),
         _if_group(
-            "#remove-docs", documentation.remove((("fatso.guide", True),))
+            "#remove-docs", documentation.remove((("Fatso Manual", True),))
         ),
         _literal(
             """
@@ -280,7 +280,7 @@ def render_diagnostics(version: str) -> str:
               (set #install-docs
                 (askbool
                   (prompt "Install the Fatso diagnostic manual?")
-                  (help "Copies fatso-diag.guide to a documentation drawer you choose.")
+                  (help "Copies Fatso Diag. Manual to a documentation drawer you choose.")
                   (default 0)))
             )
 
@@ -297,7 +297,7 @@ def render_diagnostics(version: str) -> str:
         _if_group("#install-proxy", test_device.install()),
         _if_group(
             "#install-docs",
-            documentation.install((("fatso-diag.guide", True),)),
+            documentation.install((("Fatso Diag. Manual", True),))
         ),
         _literal(
             """
@@ -323,7 +323,7 @@ def render_diagnostics(version: str) -> str:
               (set #remove-docs
                 (askbool
                   (prompt "Also remove the installed diagnostic manual?")
-                  (help "Choose the drawer used when fatso-diag.guide was installed.")
+                  (help "Choose the drawer used when Fatso Diag. Manual was installed.")
                   (default 0)))
             )
 
@@ -340,7 +340,7 @@ def render_diagnostics(version: str) -> str:
         _if_group("#remove-proxy", test_device.remove()),
         _if_group(
             "#remove-docs",
-            documentation.remove((("fatso-diag.guide", True),)),
+            documentation.remove((("Fatso Diag. Manual", True),))
         ),
         _literal(
             """
@@ -380,8 +380,8 @@ def render_complete(version: str) -> str:
 {indent(documentation.defaults(), 12)}
 
             (welcome
-              "This disk contains the Fatso filesystem, its diagnostic commands, optional "
-              "test infrastructure, and the maintained third-party compactflash.device 1.44. "
+              "This disk contains the Fatso filesystem handler, its diagnostic commands, optional "
+              "test infrastructure, and the third-party compactflash.device 1.44. "
               "Safe defaults install production Fatso without changing startup. On PCMCIA "
               "systems the CompactFlash driver and helper are also selected automatically.")
 
@@ -417,7 +417,7 @@ def render_complete(version: str) -> str:
             (askoptions
               (prompt "Which components should be installed or updated?")
               (help
-                "Production Fatso is selected by default; diagnostics, test infrastructure, "
+                "The Fatso filesystem handler is selected by default; diagnostics, test infrastructure, "
                 "and documentation are optional. compactflash.device 1.44 is also selected "
                 "when this Amiga has a PCMCIA slot. Its CPU tier is chosen on the next page; "
                 "HasPCMCIA is installed automatically with it on detected PCMCIA systems.")
@@ -436,13 +436,13 @@ def render_complete(version: str) -> str:
               (askchoice
                 (prompt "Which compactflash.device CPU tier should be installed?")
                 (help
-                  "The 68000 build runs on stock A600 systems and all later 68k CPUs. "
+                  "The 68000 build runs on stock A600 systems and all later 68k CPUs. It's a safe choice. "
                   "The 68020+ build is optimized for stock A1200 and accelerated "
-                  "systems. Both are the full debug-capable 1.44 build; serial output "
+                  "A600's. Both are the full debug-capable 1.44 build; serial output "
                   "is enabled only when the DOSDriver uses Flags=8.")
                 (choices
-                  "68000-compatible (A600 and all later 68k CPUs)"
-                  "68020+ optimized (A1200 and accelerators)")
+                  "68000-compatible (Stock A600)"
+                  "68020+ optimized (A1200 and accelerated A600)")
                 (default 0)))
           )
         )
@@ -492,7 +492,7 @@ def render_complete(version: str) -> str:
     )
     production_install = _script(
         production_options,
-        '(transcript "Installing the production Fatso handler and tools.")\n(complete 10)',
+        '(transcript "Installing the Fatso filesystem handler and tools.")\n(complete 10)',
         production.install(combined_commands=True),
         startup.configure(),
         _if_group("(<> (BITAND #examples 1) 0)", dosdrivers.install_raw()),
@@ -521,7 +521,7 @@ def render_complete(version: str) -> str:
         _if_group(
             "(<> (BITAND #components 4) 0)",
             documentation.install(
-                (("fatso.guide", True), ("fatso-diag.guide", True))
+                (("Fatso Manual", True), ("Fatso Diag. Manual", True))
             ),
         ),
         _literal(
@@ -529,7 +529,7 @@ def render_complete(version: str) -> str:
             (complete 100)
             (exit
               "Selected components are installed. Startup changes apply after reboot. "
-              "Read fatso.guide and fatso-diag.guide before configuring media or tests.")
+              "Read Fatso Manual and Fatso Diag. Manual before configuring media or tests.")
             """
         ),
     ).rstrip()
@@ -542,11 +542,11 @@ def render_complete(version: str) -> str:
             (askoptions
               (prompt "Which Fatso components should be removed?")
               (help
-                "Production files are selected by default. Diagnostics, test infrastructure, "
+                "Filesystem handler and tools are selected by default. Diagnostics, test infrastructure, "
                 "and examples are separate. compactflash.device and its HasPCMCIA helper "
                 "are always left installed.")
               (choices
-                "Production Fatso handler and tools"
+                "Fatso filesystem handler and tools"
                 "Fatso diagnostic commands"
                 "Experimental fatso-test.device and NSDTEST"
                 "Known Fatso DOSDriver example files"
@@ -589,7 +589,7 @@ def render_complete(version: str) -> str:
         _if_group(
             "(<> (BITAND #remove-components 16) 0)",
             documentation.remove(
-                (("fatso.guide", True), ("fatso-diag.guide", True))
+                (("Fatso Manual", True), ("Fatso Diag. Manual", True))
             ),
         ),
         _literal(

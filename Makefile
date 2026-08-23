@@ -106,12 +106,20 @@ TEST_DEVICE_STARTUP_OBJ = build/fatso_test_device_startup.o
 TEST_DEVICE_OBJ = build/fatso_test_device.o
 
 DIAG_TOOLS = build/fatso-diag build/fatso-check build/fatso-fstest \
-	build/fatso-devtest build/fatso-inspect build/fatso-wbtest
-INSTALLER_ICONS = icons/Install-fatso.info icons/Install-fatso-diag.info \
-	icons/Install-fatso-complete.info
+		build/fatso-devtest build/fatso-inspect build/fatso-wbtest
+ICON_SOURCES := icons/Fatso.info icons/Fatso\ Diagnostics.info \
+	icons/Fatso\ Installer.info icons/Fatso\ Diag.\ Installer.info \
+	icons/FatsoToolBox.info icons/FatsoToolBox\ Installer.info \
+	docs/fatso.guide.info docs/fatso-diag.guide.info
+GENERATED_ICON_DIR := build/generated/icons
+GENERATED_ICONS := $(addprefix $(GENERATED_ICON_DIR)/,fatso-drawer.info \
+	fatso-diag-drawer.info fatso-mount.info fatso-diag.info \
+	Install-fatso.info Install-fatso-diag.info Install-fatso-complete.info \
+	fatso-manual.info fatso-diag-manual.info fatso-complete-manual.info \
+	fatso-complete-diag-manual.info Disk.info)
 
 .PHONY: all check-fatfs-submodule check-cfd check-guides check-haspcmcia \
-	check-installers check-overflow clean release release-diag release-adf \
+	check-icons check-installers check-overflow clean release release-diag release-adf \
 	release-all diag diag-tools debug debug-break debug-break-image device-proof \
 	test-device test-images test-images-repro unsafe-log
 
@@ -391,36 +399,35 @@ guide/generated/%: $(GUIDE_GENERATOR_SOURCES)
 check-guides: $(GUIDES)
 	$(PYTHON) tools/make_guides.py --validate-only
 
-icons/Install-fatso.info: VERSION icons/fatso.info tools/make_installer_icons.py
-	$(PYTHON) tools/make_installer_icons.py icons --target $(@F)
+$(GENERATED_ICON_DIR)/%.info: VERSION $(ICON_SOURCES) tools/make_installer_icons.py
+	$(PYTHON) tools/make_installer_icons.py $(GENERATED_ICON_DIR) --target $(@F)
 
-icons/Install-fatso-diag.info: VERSION icons/fatso-diag.info tools/make_installer_icons.py
-	$(PYTHON) tools/make_installer_icons.py icons --target $(@F)
-
-icons/Install-fatso-complete.info: VERSION icons/fatso.info tools/make_installer_icons.py
-	$(PYTHON) tools/make_installer_icons.py icons --target $(@F)
+check-icons: $(GENERATED_ICONS)
+	$(PYTHON) tools/make_installer_icons.py --validate-only
 
 release: all installer/generated/Install-fatso guide/generated/fatso.guide \
-	icons/Install-fatso.info
+	$(GENERATED_ICON_DIR)/fatso-drawer.info \
+	$(GENERATED_ICON_DIR)/fatso-mount.info \
+	$(GENERATED_ICON_DIR)/Install-fatso.info \
+	$(GENERATED_ICON_DIR)/fatso-manual.info
 	rm -rf $(DIST_DIR) $(DIST_DIR).info $(DIST_LHA)
 	mkdir -p $(DIST_DIR)/C $(DIST_DIR)/L $(DIST_DIR)/DOSDrivers/MBR \
 		$(DIST_DIR)/DOSDrivers/Examples
-	cp icons/fatso-drawer.info $(DIST_DIR).info
+	cp $(GENERATED_ICON_DIR)/fatso-drawer.info $(DIST_DIR).info
 	cp build/fatso $(DIST_DIR)/L/fatso
 	cp build/fatso-format build/fatso-mount build/fatso-monitor $(DIST_DIR)/C/
-	cp icons/fatso-mount.info $(DIST_DIR)/C/fatso-mount.info
-	cp VERSION LICENSE THIRD_PARTY_NOTICES guide/generated/fatso.guide \
-		docs/fatso.guide.info installer/generated/Install-fatso $(DIST_DIR)/
-	cp icons/Install-fatso.info $(DIST_DIR)/Install-fatso.info
+	cp $(GENERATED_ICON_DIR)/fatso-mount.info $(DIST_DIR)/C/fatso-mount.info
+	cp VERSION LICENSE THIRD_PARTY_NOTICES $(DIST_DIR)/
+	cp guide/generated/fatso.guide "$(DIST_DIR)/Fatso Manual"
+	cp $(GENERATED_ICON_DIR)/fatso-manual.info "$(DIST_DIR)/Fatso Manual.info"
+	cp installer/generated/Install-fatso "$(DIST_DIR)/Install Fatso"
+	cp $(GENERATED_ICON_DIR)/Install-fatso.info "$(DIST_DIR)/Install Fatso.info"
 	cp misc/DOSDrivers/FAT12 misc/DOSDrivers/FAT16 misc/DOSDrivers/FAT32 misc/DOSDrivers/EXFAT $(DIST_DIR)/DOSDrivers/
 	cp misc/DOSDrivers/MBR/MBR12 misc/DOSDrivers/MBR/MBR16 misc/DOSDrivers/MBR/MBR32 misc/DOSDrivers/MBR/MBREXF $(DIST_DIR)/DOSDrivers/MBR/
 	cp $(NDK32_ROOT)/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR12.info
 	cp $(NDK32_ROOT)/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR16.info
 	cp $(NDK32_ROOT)/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBR32.info
 	cp $(NDK32_ROOT)/mutools/mulink.readme.info $(DIST_DIR)/DOSDrivers/MBR/MBREXF.info
-	cp $(NDK32_ROOT)/mumanual/c_sources.info $(DIST_DIR)/C.info
-	cp $(NDK32_ROOT)/mumanual/include.info $(DIST_DIR)/L.info
-	cp $(NDK32_ROOT)/mumanual/manual.info $(DIST_DIR)/DOSDrivers.info
 	cp $(NDK32_ROOT)/mumanual/autodocs.info $(DIST_DIR)/DOSDrivers/MBR.info
 	cp $(NDK32_ROOT)/mumanual/shell_only.info $(DIST_DIR)/DOSDrivers/Examples.info
 	cp misc/DOSDrivers/Examples/fatso.mount.example misc/DOSDrivers/Examples/fatso.mount.example.info $(DIST_DIR)/DOSDrivers/Examples/
@@ -429,24 +436,36 @@ release: all installer/generated/Install-fatso guide/generated/fatso.guide \
 	$(PYTHON) tools/make_lha_lh0.py $(DIST_LHA) $(DIST_DIR)
 
 release-diag: diag-tools test-device installer/generated/Install-fatso-diag \
-	guide/generated/fatso-diag.guide icons/Install-fatso-diag.info
-	rm -rf $(DIAG_DIST_DIR) $(DIAG_DIST_LHA)
+	guide/generated/fatso-diag.guide $(GENERATED_ICON_DIR)/fatso-diag-drawer.info \
+	$(GENERATED_ICON_DIR)/fatso-diag.info \
+	$(GENERATED_ICON_DIR)/Install-fatso-diag.info \
+	$(GENERATED_ICON_DIR)/fatso-diag-manual.info
+	rm -rf $(DIAG_DIST_DIR) $(DIAG_DIST_DIR).info $(DIAG_DIST_LHA)
 	mkdir -p $(DIAG_DIST_DIR)/C $(DIAG_DIST_DIR)/DEVS \
 		$(DIAG_DIST_DIR)/DOSDrivers/Experimental
 	cp $(DIAG_TOOLS) $(DIAG_DIST_DIR)/C/
-	cp icons/fatso-diag.info $(DIAG_DIST_DIR)/C/fatso-diag.info
+	cp $(GENERATED_ICON_DIR)/fatso-diag-drawer.info $(DIAG_DIST_DIR).info
+	cp $(GENERATED_ICON_DIR)/fatso-diag.info $(DIAG_DIST_DIR)/C/fatso-diag.info
 	cp build/fatso-test.device $(DIAG_DIST_DIR)/DEVS/
 	cp misc/DOSDrivers/Experimental/NSDTEST \
 		$(DIAG_DIST_DIR)/DOSDrivers/Experimental/
-	cp VERSION LICENSE THIRD_PARTY_NOTICES guide/generated/fatso-diag.guide \
-		docs/fatso-diag.guide.info installer/generated/Install-fatso-diag \
-		$(DIAG_DIST_DIR)/
-	cp icons/Install-fatso-diag.info $(DIAG_DIST_DIR)/Install-fatso-diag.info
+	cp VERSION LICENSE THIRD_PARTY_NOTICES $(DIAG_DIST_DIR)/
+	cp guide/generated/fatso-diag.guide "$(DIAG_DIST_DIR)/Fatso Diag. Manual"
+	cp $(GENERATED_ICON_DIR)/fatso-diag-manual.info \
+		"$(DIAG_DIST_DIR)/Fatso Diag. Manual.info"
+	cp installer/generated/Install-fatso-diag \
+		"$(DIAG_DIST_DIR)/Install Fatso Diag."
+	cp $(GENERATED_ICON_DIR)/Install-fatso-diag.info \
+		"$(DIAG_DIST_DIR)/Install Fatso Diag..info"
 	$(PYTHON) tools/make_lha_lh0.py $(DIAG_DIST_LHA) $(DIAG_DIST_DIR)
 
 release-adf: all diag-tools test-device check-cfd check-haspcmcia \
 	installer/generated/Install-fatso-complete $(GUIDES) \
-	icons/Install-fatso-complete.info
+	$(GENERATED_ICON_DIR)/fatso-mount.info $(GENERATED_ICON_DIR)/fatso-diag.info \
+	$(GENERATED_ICON_DIR)/Install-fatso-complete.info \
+	$(GENERATED_ICON_DIR)/fatso-complete-manual.info \
+	$(GENERATED_ICON_DIR)/fatso-complete-diag-manual.info \
+	$(GENERATED_ICON_DIR)/Disk.info
 	rm -rf $(ADF_DIST_DIR) $(ADF_DIST_ADF)
 	mkdir -p $(ADF_DIST_DIR)/C $(ADF_DIST_DIR)/L $(ADF_DIST_DIR)/DEVS \
 		$(ADF_DIST_DIR)/DOSDrivers/MBR $(ADF_DIST_DIR)/DOSDrivers/Examples \
@@ -457,8 +476,8 @@ release-adf: all diag-tools test-device check-cfd check-haspcmcia \
 	cp build/fatso-format build/fatso-mount build/fatso-monitor $(DIAG_TOOLS) \
 		$(ADF_DIST_DIR)/C/
 	cp $(HASPCMCIA_DIR)/HasPCMCIA $(ADF_DIST_DIR)/Tools/
-	cp icons/fatso-mount.info $(ADF_DIST_DIR)/C/fatso-mount.info
-	cp icons/fatso-diag.info $(ADF_DIST_DIR)/C/fatso-diag.info
+	cp $(GENERATED_ICON_DIR)/fatso-mount.info $(ADF_DIST_DIR)/C/fatso-mount.info
+	cp $(GENERATED_ICON_DIR)/fatso-diag.info $(ADF_DIST_DIR)/C/fatso-diag.info
 	cp build/fatso-test.device $(ADF_DIST_DIR)/DEVS/
 	cp $(CFD_DIR)/compactflash-68000.device \
 		$(ADF_DIST_DIR)/Drivers/cfd/68000/compactflash.device
@@ -477,11 +496,17 @@ release-adf: all diag-tools test-device check-cfd check-haspcmcia \
 		$(ADF_DIST_DIR)/DOSDrivers/Examples/
 	cp misc/DOSDrivers/Experimental/NSDTEST \
 		$(ADF_DIST_DIR)/DOSDrivers/Experimental/
-	cp VERSION LICENSE THIRD_PARTY_NOTICES guide/generated/fatso.guide \
-		guide/generated/fatso-diag.guide docs/fatso.guide.info \
-		docs/fatso-diag.guide.info installer/generated/Install-fatso-complete \
-		$(ADF_DIST_DIR)/
-	cp icons/Install-fatso-complete.info $(ADF_DIST_DIR)/Install-fatso-complete.info
+	cp VERSION LICENSE THIRD_PARTY_NOTICES $(ADF_DIST_DIR)/
+	cp guide/generated/fatso.guide "$(ADF_DIST_DIR)/Fatso Manual"
+	cp $(GENERATED_ICON_DIR)/fatso-complete-manual.info \
+		"$(ADF_DIST_DIR)/Fatso Manual.info"
+	cp guide/generated/fatso-diag.guide "$(ADF_DIST_DIR)/Fatso Diag. Manual"
+	cp $(GENERATED_ICON_DIR)/fatso-complete-diag-manual.info \
+		"$(ADF_DIST_DIR)/Fatso Diag. Manual.info"
+	cp installer/generated/Install-fatso-complete "$(ADF_DIST_DIR)/Install Fatso"
+	cp $(GENERATED_ICON_DIR)/Install-fatso-complete.info \
+		"$(ADF_DIST_DIR)/Install Fatso.info"
+	cp $(GENERATED_ICON_DIR)/Disk.info $(ADF_DIST_DIR)/Disk.info
 	cp $(CFD_DIR)/cfd-v20260614-source.tar.gz $(CFD_DIR)/LICENSE \
 		$(CFD_DIR)/cfd.readme $(ADF_DIST_DIR)/ThirdParty/cfd/
 	cp $(HASPCMCIA_DIR)/LICENSE $(HASPCMCIA_DIR)/README.md \

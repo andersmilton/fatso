@@ -56,7 +56,7 @@ Extract the release archive on the Amiga and enter the drawer:
   lha x fatso-0.1-alpha11.lha RAM:
   CD RAM:fatso-0.1-alpha11
 
-Install the core handler and tools by double-clicking the Install-fatso
+Install the core handler and tools by double-clicking the Install Fatso
 Project icon.  It uses the standard Commodore Installer and can also remove
 an installation.  The Installer command must be available on the Amiga.
 
@@ -210,17 +210,17 @@ Installed files
       when safe, add PC MBR primary partition entries to block 0.
 
 Diagnostic programs are distributed separately in fatso-diag-<version>.lha.
-That archive includes fatso-diag.guide and does not need to be installed for
+That archive includes Fatso Diag. Manual and does not need to be installed for
 normal filesystem use.  The optional fatso-complete-<version>.adf distribution
 disk contains both packages and one combined Installer.
 
-  Install-fatso
+  Install Fatso
       Commodore Installer script and Project icon included in the production
       archive.  It installs, updates, or removes the handler and tools.
       DOSDriver examples and User-Startup monitor changes require explicit
       selection.
 
-  Install-fatso-complete
+  Install Fatso
       Combined distribution-disk Installer for production Fatso, diagnostics,
       optional test infrastructure, and compactflash.device 1.44.  HasPCMCIA
       selects the driver by default when card.resource is available.
@@ -272,12 +272,12 @@ Extract the release archive, then enter the extracted drawer:
   CD RAM:fatso-0.1-alpha11
 
 The easiest core install is the included Commodore Installer Project.
-Double-click Install-fatso from Workbench.
+Double-click Install Fatso from Workbench.
 The standard Commodore Installer command must be available on the Amiga.
 Fatso does not redistribute that separately licensed executable.
 For Shell-based testing, use:
 
-  Installer Install-fatso "Fatso 0.1-alpha11" AVERAGE AVERAGE
+  Installer "Install Fatso" "Fatso 0.1-alpha11" AVERAGE AVERAGE
 
 Choose Install or update Fatso.  The safe default copies:
 
@@ -316,7 +316,7 @@ or containing drawers are left alone.
 Combined distribution ADF
 
 fatso-complete-<version>.adf is an 880 KiB distribution disk, not a boot disk.
-Double-click Install-fatso-complete to select production Fatso, diagnostics,
+Double-click Install Fatso to select production Fatso, diagnostics,
 optional test infrastructure, and stable compactflash.device 1.44.
 The standard Installer command must already be available on the system.
 Before the component page, Installer runs HasPCMCIA from the disk.  Production
