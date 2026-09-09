@@ -1,5 +1,11 @@
 # Optional SCSI-direct block backend
 
+[Getting started](../README.md#getting-started) · [Development guide](development.md)
+
+Developer design proposal. SCSI-direct is not an available backend in the current release.
+
+[Backend policy](#backend-policy) · [Probe sequence](#probe-sequence) · [Test plan](#test-plan-without-hardware)
+
 ## Status
 
 **Design work only. Do not add SCSI-direct to the final 0.1 release unless real hardware demonstrates a device that needs it.**

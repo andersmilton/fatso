@@ -1,32 +1,87 @@
 @DATABASE fatso-diag.guide
 @NODE MAIN "Fatso diagnostics"
-@TITLE "Fatso diagnostics"
+@TOC MAIN
+@NEXT QuickStart
+Fatso diagnostics
 
-Fatso diagnostic suite
+Start with a read-only health check of a mounted Fatso volume.  Use the
+filesystem and raw-device tests only when investigating a specific issue.
 
-This guide documents the separate fatso-diag-<version>.lha package.
-The production fatso archive does not include these programs.  The optional
-fatso-complete-<version>.adf distribution disk includes both packages and a
-single combined Installer.
+These programs are in fatso-diag-<version>.lha, separate from production
+Fatso.  The combined distribution ADF offers both packages.
 
-  @{"Installing diagnostics" LINK Install}
+  @{"Getting started with diagnostics" LINK QuickStart}
+  @{"Installation and removal" LINK Install}
   @{"Tool overview" LINK Tools}
-  @{"Safety" LINK Safety}
-  @{"Test proxy" LINK Proxy}
+  @{"Health report and inspection" LINK Health}
+  @{"I/O benchmark" LINK Benchmark}
+  @{"Raw device tests" LINK RawIO}
+  @{"Which tests write to media?" LINK Safety}
+  @{"Test-only device proxy" LINK Proxy}
   @{"Release contents" LINK Contents}
+
+@ENDNODE
+
+@NODE QuickStart "Getting started with diagnostics"
+@TOC MAIN
+@PREV MAIN
+@NEXT Install
+Getting started with diagnostics
+
+1. Install the optional diagnostic commands
+
+Extract fatso-diag-<version>.lha, open its drawer in Workbench, and
+double-click Install Fatso Diag.  The standard Commodore Installer must be
+available.  Keep the default command selection.  The test proxy and
+experimental DOSDriver are not needed for an ordinary health check. Select
+Fatso Diag. Manual if you also want this guide installed.
+
+  @{"Installation details" LINK Install}
+
+2. Check a mounted volume
+
+In an Amiga Shell, replace FAT0: with your mounted Fatso device name:
+
+  List FAT0:
+  fatso-check FAT0:
+
+Expect a directory listing, then a report identifying Fatso, the FAT/exFAT
+type, and the media state.  Accessing the volume first also helps systems
+with little memory avoid loading the handler and checker together. These
+commands do not write test files.
+
+If List fails, check Info, Assign, the block-device name, and its unit.
+Return to the production manual's mounting instructions before trying write
+tests or formatting.
+
+3. Choose a deeper check only if needed
+
+  - Configuration or partition question: use fatso-inspect.
+  - Request-size performance comparison: use fatso-devtest iobench.
+  - Deliberate filesystem write test on disposable media:
+
+      fatso-fstest FAT0:FS_TEST
+
+    Use a new test directory.  Expect ALL TESTS PASSED.  This suite
+    creates, changes, and deletes files.
+
+  @{"Health report" LINK Health}  @{"Benchmark" LINK Benchmark}
+  @{"Tests that write" LINK Safety}
 
 @ENDNODE
 
 @NODE Install "Installing diagnostics"
 @TOC MAIN
+@PREV QuickStart
+@NEXT Tools
 Installing diagnostics
 
-Extract the diagnostic archive and double-click the Project named Install Fatso Diag.
+Extract the diagnostic archive and double-click the Project named Install
+Fatso Diag.
 {{include shared/installer-prerequisite.guide.inc}}
-For Shell-based testing, use:
+From the extracted drawer, the Shell equivalent is:
 
-  Installer "Install Fatso Diag." \
-    "Fatso diagnostics 0.1-alpha11" AVERAGE AVERAGE
+  Installer "Install Fatso Diag." "Fatso diagnostics 0.1-alpha11" AVERAGE AVERAGE
 
 Choose Install or update Fatso diagnostics.  The safe default copies only:
 
@@ -38,10 +93,10 @@ Choose Install or update Fatso diagnostics.  The safe default copies only:
   C:fatso-wbtest
 
 The Fatso Diag. Manual is a separate unchecked option.  When selected,
-Installer asks for a destination, preferring HELP:Fatso when HELP: exists and
-otherwise suggesting SYS:Documentation/Fatso.  Removal can target the same
-drawer later.  Workbench 2.0 does not include MultiView and therefore needs a
-compatible third-party AmigaGuide viewer.
+Installer asks for a destination, preferring HELP:Fatso when HELP: exists
+and otherwise suggesting SYS:Documentation/Fatso.  Removal can target the
+same drawer later.  Workbench 2.0 does not include MultiView and therefore
+needs a compatible third-party AmigaGuide viewer.
 
 The test-only fatso-test.device proxy is a separate unchecked option.  If
 selected, the device is copied to DEVS: and NSDTEST is copied below
@@ -49,30 +104,132 @@ DEVS:DOSDrivers/Experimental.  That subdrawer is not scanned by the normal
 startup mount sequence.  Inspect and invoke NSDTEST manually only for the
 documented controlled tests.
 
-The same Installer script removes the diagnostic commands.  Removing the test
-device and NSDTEST is a separate choice and does not change the production
-Fatso handler or tools.
+The same Installer script removes the diagnostic commands.  Removing the
+test device and NSDTEST is a separate choice and does not change the
+production Fatso handler or tools.
 
 As an alternative, use the combined distribution:
 
 {{include shared/combined-adf.guide.inc}}
 Its default selects production Fatso; these diagnostic commands,
-fatso-test.device, and both manuals remain unchecked options.  It also selects
-compactflash.device when the bundled probe finds card.resource and installs
-HasPCMCIA automatically with the selected driver.
+fatso-test.device, and both manuals remain unchecked options.  It also
+selects compactflash.device when the bundled probe finds card.resource and
+installs HasPCMCIA automatically with the selected driver.
 
 @ENDNODE
 
 @NODE Tools "Diagnostic tools"
 @TOC MAIN
+@PREV Install
+@NEXT Health
 Diagnostic tools
 
 {{include shared/diagnostic-tools.guide.inc}}
+
+For command details, see:
+
+  @{"Health and inspection" LINK Health}  @{"Benchmark" LINK Benchmark}
+  @{"Raw device tests" LINK RawIO}  @{"Test proxy" LINK Proxy}
+
+@ENDNODE
+
+@NODE Health "Health report and inspection"
+@TOC MAIN
+@PREV Tools
+@NEXT Benchmark
+Health report and inspection
+
+  fatso-check <mountname:>
+      Recommended read-only first-line health check.  It verifies handler
+      identity, root lock/examine, and volume information, then reports the
+      handler release, volume label, FAT/exFAT type, validation and write-
+      protection state, media class, block range, selected high-offset paths,
+      latest I/O, capabilities, fallback count, MaxTransfer, effective transfer-
+      buffer size, Mask/alignment, memory types, block size, unit, device flags,
+      media-change support, and automatic/explicit/strict legacy-removable
+      policy.  It performs no writes or handler-side file logging.  On a very
+      low-memory classic MountList setup, start a lazy handler with one normal
+      volume access before running fatso-check; loading both programs at once
+      may exceed available memory.
+
+  fatso-inspect <command> [...]
+      Read-only structural inspection.  Commands are mbr, rdb, devicenode,
+      filesystems, and volumes.  The mbr command scans raw/VBR/MBR media and can
+      print MountList-style stanzas for static mounting.  The rdb command scans
+      RDB/PART/FSHD/LSEG structures.  PART reports include complete available
+      DosEnvec geometry, MaxTransfer, Mask, BufMemType, buffers, boot priority,
+      DosType, and structural diagnostics for malformed, rounded, or incompatible
+      values.  The devicenode command inspects an AmigaDOS DeviceNode;
+      filesystems inspects FileSystem.resource; volumes inspects the DOS volume
+      list.
+
+@ENDNODE
+
+@NODE Benchmark "Read-only I/O benchmark"
+@TOC MAIN
+@PREV Health
+@NEXT RawIO
+Read-only I/O benchmark
+
+Use this to compare request sizes within the device limits you already know
+are valid.  It is not a way to discover a safe MaxTransfer setting.
+
+      The read-only iobench resolves an existing mount's device and RDB or
+      MountList limits, including MaxTransfer, Mask, and BufMemType.  It prefers
+      a live Fatso-selected partition range, compares sector-aligned request
+      sizes up to the lesser of MaxTransfer, the selected partition size, and
+      256 KiB, and verifies that every size returns the same bytes:
+
+        fatso-devtest iobench <mountname:>
+
+      It measures performance only and cannot discover a controller's safe
+      maximum transfer size.  Keep the mounted volume idle and do not remove or
+      replace removable media while it runs.  The initial CMD_READ benchmark
+      refuses selected ranges beginning at or above the classic 4 GiB byte-
+      offset boundary and unclassified devices.  It also refuses removable
+      devices unless a live status ABI v4 Fatso handler reports automatic or
+      explicit legacy-removable mode.
+
+@ENDNODE
+
+@NODE RawIO "Raw device tests"
+@TOC MAIN
+@PREV Benchmark
+@NEXT Safety
+Raw device tests
+
+These commands address the underlying block device.  Verify the device,
+unit, and offsets before running them.
+
+  fatso-devtest <command> [...]
+      Low-level OpenDevice and block I/O tests.  Commands are io, iobench,
+      devicequeue, devroute, devhook, and devproxy.  Run without arguments for
+      details.  The media mode reports geometry, removable flags, TD_CHANGENUM,
+      TD_CHANGESTATE, protection status, and drive type without writing:
+
+        fatso-devtest io media <device> <unit> [flags]
+
+      The read64 mode performs a read-only legacy TD_READ64 and prints the first
+      16 bytes.  The explicit write64check mode reads one 512-byte sector with
+      legacy TD_READ64, writes the exact same bytes back with TD_WRITE64, and
+      rereads for comparison.  It requires final YES and must only be used on
+      disposable, unmounted media.
+
+
+Direct FatFs probe
+
+  fatso-fstest fatfs <device> <unit> <sectors> [flags] [encoding]
+
+The optional encoding mode creates and removes an ENC_TEST directory with
+representative filenames.  Use disposable, unmounted media for raw
+write/encoding tests; do not run them alongside a writable mount.
 
 @ENDNODE
 
 @NODE Safety "Safety"
 @TOC MAIN
+@PREV RawIO
+@NEXT Proxy
 Safety
 
 fatso-check, fatso-devtest iobench, and the ordinary fatso-inspect commands
@@ -86,13 +243,15 @@ fatso-devtest io write64check performs a real physical write, although it
 writes back the same 512 bytes that it read.  It requires a final YES and
 must only be used on disposable, unmounted media.
 
-The devhook and devproxy commands are experimental test infrastructure.
-They are not production block-device drivers.
+The devhook and devproxy commands are experimental test infrastructure. They
+are not production block-device drivers.
 
 @ENDNODE
 
 @NODE Proxy "Test proxy"
 @TOC MAIN
+@PREV Safety
+@NEXT Contents
 Test-only NSD64/ETD64 proxy
 
 fatso-test.device forwards unit 0 to the configured backing test device and
@@ -115,13 +274,14 @@ Typical controls are:
 
 The diagnostic archive places the driver in DEVS/ and the experimental mount
 entry in DOSDrivers/Experimental/.  Archive extraction does not install or
-mount either file.  The Installer can copy them only after explicit selection,
-and places NSDTEST in a non-auto-mounted Experimental subdrawer.
+mount either file.  The Installer can copy them only after explicit
+selection, and places NSDTEST in a non-auto-mounted Experimental subdrawer.
 
 @ENDNODE
 
 @NODE Contents "Release contents"
 @TOC MAIN
+@PREV Proxy
 Diagnostic archive contents
 
   Install Fatso Diag.

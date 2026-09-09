@@ -1,5 +1,11 @@
 # Unicode and legacy filename policy
 
+[Getting started](../README.md#getting-started) · [Development guide](development.md)
+
+Current filename behavior and a deferred Unicode design. The frontend modes below are proposals, not available configuration options.
+
+[Current behavior](#current-behavior) · [Limitations](#current-limitations) · [Proposed architecture](#preferred-architecture)
+
 ## Status
 
 **Policy/design work only. Defer production encoding changes until after the final 0.1 release.**
@@ -48,7 +54,7 @@ Classic AmigaDOS interfaces expose byte strings and fixed-size fields. UTF-8 use
 
 - BSTR component length.
 - `FileInfoBlock.fib_FileName`.
-- `FATSO_MAX_PATH` and per-lock/per-file path storage.
+- `FATSO_MAX_PATH`, the full internal path limit used by per-lock/per-file storage; this is distinct from FatFs's per-component `FF_MAX_LFN` limit.
 - Volume-label buffers.
 - FatFs `FF_LFN_BUF` and `FILINFO` size.
 - The handler's 16 KiB stack.

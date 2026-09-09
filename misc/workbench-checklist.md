@@ -2,6 +2,8 @@
 
 Use this after installing the latest `build/fatso` as `L:fatso` and installing the DOSDriver as `DEVS:DOSDrivers/FAT0` or equivalent.
 
+Use a disposable test volume: this checklist creates, renames, and deletes files and changes the volume label. For a read-only first check, see [Testing and diagnostics](../docs/testing.md#first-check).
+
 ## Setup
 
 - [ ] Copy latest handler:
@@ -13,7 +15,7 @@ Use this after installing the latest `build/fatso` as `L:fatso` and installing t
 - [ ] Confirm the DOSDriver uses the expected settings:
 
   ```text
-  Handler = L:fatso
+  FileSystem = L:fatso
   DosType = 0x4d534400
   Activate = 1
   ```

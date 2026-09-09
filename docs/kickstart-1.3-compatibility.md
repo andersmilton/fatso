@@ -1,5 +1,11 @@
 # Kickstart 1.3 compatibility plan
 
+[Getting started](../README.md#getting-started) · [Development guide](development.md)
+
+Developer design proposal. The current handler requires AmigaOS 2.04 or newer; there is no released Kickstart 1.3 compatibility module.
+
+[Current incompatibilities](#current-incompatibilities) · [Proposed design](#preferred-rdb-selector-architecture) · [Limitations](#important-limitations)
+
 ## Status
 
 **Deferred until after the final 0.1 release.**
